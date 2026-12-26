@@ -1,8 +1,8 @@
 //! Drives the real view headlessly: layout, input and state together.
 
 use auren_core::{Appearance, Browser, InternalPage, Location, TabId, ThemePreference};
-use auren_ui::{Command, Engine, EngineEvent, Shell, app};
-use rune::{Env, Key, KeyEvent, Mods, NativeView, Runtime};
+use auren_ui::{Command, Engine, EngineEvent, Opening, Placed, Shell, app};
+use rune::{Env, Key, KeyEvent, Mods, NativeView, Runtime, Waker};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -14,7 +14,8 @@ fn web(url: &str) -> Location {
 }
 
 fn open_with(shell: Shell, size: (f32, f32)) -> Runtime<Shell> {
-    let mut rt = app(move || shell, None).headless_runtime(size, Env { system_dark: true, scale: 1.0 });
+    let mut rt =
+        app(move || shell, Opening::Centered(None)).headless_runtime(size, Env { system_dark: true, scale: 1.0 });
     rt.frame(0.0);
     rest(&mut rt);
     rt
@@ -332,6 +333,7 @@ impl Engine for Fake {
     fn description(&self) -> String {
         "Fake".into()
     }
+    fn attach(&mut self, _: Waker) {}
     fn navigate(&mut self, tab: TabId, _: &NativeView, url: &str) {
         self.note(format!("navigate {} {url}", tab.get()));
     }
@@ -352,6 +354,8 @@ impl Engine for Fake {
         self.note(format!("zoom {} {factor}", tab.get()));
     }
     fn focus(&mut self, _: TabId) {}
+    fn unfocus(&mut self) {}
+    fn place(&self, _: &[Placed]) {}
     fn set_visible(&mut self, _: &[TabId]) {}
     fn poll(&mut self) -> Vec<(TabId, EngineEvent)> {
         std::mem::take(&mut self.0.borrow_mut().events)

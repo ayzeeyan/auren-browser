@@ -5,7 +5,7 @@
 //! through it. Auren runs without one: web locations then say plainly that they cannot be shown.
 
 use auren_core::TabId;
-use rune::NativeView;
+use rune::{NativeView, Waker};
 
 use crate::command::Command;
 
@@ -16,6 +16,8 @@ pub enum EngineEvent {
     Title(String),
     Started,
     Finished,
+    /// The load was stopped before it finished.
+    Stopped,
     /// The load failed. The text is for a person.
     Failed(String),
     History {
@@ -30,9 +32,22 @@ pub enum EngineEvent {
     Focused,
 }
 
+/// Where a page is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+    pub tab: TabId,
+    /// Left, top, width and height in the window, in physical pixels.
+    pub rect: [f32; 4],
+    /// False while something of Auren's, such as a menu, has the pointer to itself.
+    pub live: bool,
+}
+
 pub trait Engine {
     /// Shown on the About page.
     fn description(&self) -> String;
+
+    /// Gives the engine the means to have [`Engine::poll`] called when something has happened.
+    fn attach(&mut self, waker: Waker);
 
     /// Loads `url` in a tab, creating the page inside `slot` if the tab has none.
     fn navigate(&mut self, tab: TabId, slot: &NativeView, url: &str);
@@ -48,6 +63,13 @@ pub trait Engine {
 
     /// Gives the page the keyboard.
     fn focus(&mut self, tab: TabId);
+
+    /// Takes the keyboard back from whichever page has it.
+    fn unfocus(&mut self);
+
+    /// Says where the pages on screen are. Called after every drawn frame, so a page follows the
+    /// interface through resizes and animations.
+    fn place(&self, pages: &[Placed]);
 
     /// Says which pages are on screen. The rest may be throttled.
     fn set_visible(&mut self, tabs: &[TabId]);

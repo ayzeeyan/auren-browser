@@ -20,11 +20,12 @@ use auren_core::{
 };
 use rune::tok::motion;
 use rune::{
-    App, AppSpec, ColorScheme, Cx, El, Key, KeyEvent, NativeView, TextEdit, Titlebar, Tx, WindowPlacement, col, row,
+    App, AppSpec, ColorScheme, Cx, El, Key, KeyEvent, NativeView, NativeViewDraw, TextEdit, Titlebar, Tx,
+    WindowPlacement, col, row,
 };
 
 pub use command::{Command, ZoomStep};
-pub use engine::{Engine, EngineEvent};
+pub use engine::{Engine, EngineEvent, Placed};
 use finder::Finder;
 use overlay::{Menu, MenuKind, Overlay};
 use theme::Theme;
@@ -246,6 +247,9 @@ impl Shell {
             self.filter = TextEdit::default();
         }
         self.sync_pages();
+        if self.overlay.is_some() || self.rename.is_some() {
+            self.with_engine(|engine| engine.unfocus());
+        }
         self.changed(tx);
     }
 
@@ -370,6 +374,19 @@ impl Shell {
         self.with_engine(|engine| engine.set_visible(&shown));
     }
 
+    /// Tells the engine where this frame put its pages.
+    fn place_pages(&self, drawn: &[NativeViewDraw]) {
+        let Some(engine) = &self.engine else { return };
+        let placed: Vec<Placed> = drawn
+            .iter()
+            .filter_map(|draw| {
+                let (&tab, _) = self.pages.iter().find(|(_, page)| page.slot.id() == draw.view_id)?;
+                Some(Placed { tab, rect: draw.rect, live: !draw.inert && self.overlay.is_none() })
+            })
+            .collect();
+        engine.place(&placed);
+    }
+
     fn zoom(&mut self, id: TabId, step: ZoomStep) {
         const STEPS: [f64; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
         let Some(page) = self.pages.get_mut(&id) else { return };
@@ -416,6 +433,7 @@ impl Shell {
                     b.library.record_visit(&url, &title, now);
                 }
             }
+            EngineEvent::Stopped => drop(b.set_load(id, Load::Idle)),
             EngineEvent::Failed(reason) => drop(b.set_load(id, Load::Failed(reason))),
             EngineEvent::History { back, forward } => drop(b.set_engine_history(id, back, forward)),
             EngineEvent::OpenTab(url) => {
@@ -567,7 +585,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if prefs.sidebar_open {
         root = root.child(sidebar::resizer(sidebar_w));
     }
-    match overlay::view(s, sidebar_w, &t) {
+    match overlay::view(s, sidebar_w, cx.chrome_insets(), &t) {
         Some(overlay) => root.child(overlay),
         None => root,
     }
@@ -587,33 +605,43 @@ fn on_placement(s: &mut Shell, now: WindowPlacement, tx: &mut Tx) -> bool {
     false
 }
 
-/// The window's first size: the usual one, or what the screen has room for.
-fn first_size() -> (f32, f32) {
-    let displays = rune::displays();
-    let Some(display) = displays.iter().find(|d| d.primary) else { return SIZE };
-    let points = |pixels: u32| pixels as f32 / display.scale.max(1.0) as f32;
-    // Leaves room for the taskbar and a margin.
-    let width = SIZE.0.min(points(display.size.0) * 0.92);
-    let height = SIZE.1.min((points(display.size.1) - 48.0) * 0.94);
-    (width.max(MIN_SIZE.0), height.max(MIN_SIZE.1))
+/// The usual size, or what the screen has room for. Leaves room for the window's own border.
+fn first_size(work_area: Option<(f32, f32)>) -> (f32, f32) {
+    let Some((width, height)) = work_area else { return SIZE };
+    (SIZE.0.min(width * 0.92).max(MIN_SIZE.0), SIZE.1.min(height * 0.92).max(MIN_SIZE.1))
 }
 
-/// The Auren window, ready to run or to drive headlessly in a test. `frame` is where it was last.
-pub fn app(init: impl FnOnce() -> Shell + 'static, frame: Option<WindowFrame>) -> App<Shell> {
+/// Where the window opens.
+#[derive(Clone, Copy, Debug)]
+pub enum Opening {
+    /// Where it was last.
+    At(WindowFrame),
+    /// Centred, fitting a work area of this size in points if it is known.
+    Centered(Option<(f32, f32)>),
+}
+
+/// The Auren window, ready to run or to drive headlessly in a test.
+pub fn app(init: impl FnOnce() -> Shell + 'static, opening: Opening) -> App<Shell> {
+    let size = match opening {
+        Opening::At(_) => SIZE,
+        Opening::Centered(area) => first_size(area),
+    };
     let app = App::new(AppSpec::<Shell> {
         min_size: Some(MIN_SIZE),
         families: theme::FAMILIES,
         scenes: scenes::SCENES,
+        setup: Some(|s, waker| s.with_engine(|engine| engine.attach(waker))),
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new("Auren", if frame.is_some() { SIZE } else { first_size() }, Shell::default, view)
+        ..AppSpec::new("Auren", size, Shell::default, view)
     })
     .init(init)
     .titlebar(Titlebar::new(theme::TOOLBAR_H))
     .on_key_capture(on_key_capture)
-    .on_placement(on_placement);
-    match frame {
-        Some(frame) => app.window_placement(WindowPlacement {
+    .on_placement(on_placement)
+    .on_frame_drawn(|rt| rt.state.place_pages(rt.native_views()));
+    match opening {
+        Opening::At(frame) => app.window_placement(WindowPlacement {
             position: frame.position,
             content_position: frame.position,
             content_size: frame.size,
@@ -621,7 +649,7 @@ pub fn app(init: impl FnOnce() -> Shell + 'static, frame: Option<WindowFrame>) -
             maximized: frame.maximized,
             ..WindowPlacement::default()
         }),
-        None => app.centered(),
+        Opening::Centered(_) => app.centered(),
     }
 }
 

@@ -1,7 +1,7 @@
 //! What floats above the window: the finder, menus and confirmations. One at a time.
 
 use auren_core::{Browser, TabId, Workspace, WorkspaceId};
-use rune::{Align, El, Side, TextEdit, Tx, col, el, row, text};
+use rune::{Align, ChromeInsets, El, Side, TextEdit, Tx, col, el, row, text};
 
 use crate::Shell;
 use crate::command::Command;
@@ -141,7 +141,7 @@ fn workspace_items(b: &Browser) -> Vec<MenuItem> {
     items
 }
 
-pub fn view(s: &Shell, sidebar_w: f32, t: &Theme) -> Option<El> {
+pub fn view(s: &Shell, sidebar_w: f32, insets: ChromeInsets, t: &Theme) -> Option<El> {
     let layer = || el().absolute(0.0, 0.0).w_full().h_full();
     Some(match s.overlay.as_ref()? {
         Overlay::Finder(finder) => {
@@ -152,7 +152,7 @@ pub fn view(s: &Shell, sidebar_w: f32, t: &Theme) -> Option<El> {
             let mut layer = layer()
                 .key("finder-layer")
                 .pl(sidebar_w + 24.0)
-                .pr(24.0)
+                .pr(if finder.mode == FinderMode::Address { insets.trailing + 12.0 } else { 24.0 })
                 .pt(top)
                 .child(row().w_full().items_start().justify_center().child(finder_card(finder, &s.browser, t)));
             if let Some(scrim) = scrim {

@@ -16,6 +16,7 @@ tooling = ["rune/tooling"]
 [dependencies]
 auren-core.workspace = true
 auren-ui.workspace = true
+auren-platform.workspace = true
 procwatch.workspace = true
 rune.workspace = true
 serde.workspace = true

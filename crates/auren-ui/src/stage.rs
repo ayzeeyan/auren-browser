@@ -20,6 +20,7 @@ pub fn view(s: &Shell, stage_w: f32, sidebar_w: f32, t: &Theme) -> El {
         .w_full()
         .min_h(0.0)
         .corners([STAGE_RADIUS, 0.0, 0.0, 0.0])
+        .clip_corners([STAGE_RADIUS, 0.0, 0.0, 0.0])
         .fill(t.stage)
         .shadow(0.0, 12.0, t.shadow);
     let workspace = s.browser.workspace();
@@ -72,7 +73,7 @@ fn page(s: &Shell, tab: &Tab, t: &Theme) -> El {
         Location::Internal(page) => (page.title(), pages::view(*page, s, t)),
         Location::Web(url) => match (&tab.load, s.slot(tab.id())) {
             (Load::Failed(reason), _) => ("failed", failed(url, reason, t)),
-            (_, Some(slot)) => ("web", el().w_full().h_full().native_view_under(slot)),
+            (_, Some(slot)) => ("web", el().w_full().h_full().fill(t.stage).native_view_under(slot)),
             _ => ("no-engine", no_engine(url, t)),
         },
     };

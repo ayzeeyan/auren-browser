@@ -1,0 +1,281 @@
+//! Mouse input for pages drawn by composition.
+//!
+//! Such a page is a picture under Auren's canvas, not a window, so Windows sends its mouse input
+//! to Auren's window. This takes the part meant for a page and hands it over; everything else, and
+//! everything while a menu is open, goes on to Rune untouched.
+
+use std::cell::RefCell;
+
+use auren_core::TabId;
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_MOUSE_EVENT_KIND, COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS,
+    COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+    ICoreWebView2CompositionController, ICoreWebView2Controller,
+};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, ReleaseCapture, SetCapture, SetFocus};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DM_POINTERHITTEST, GetCursorPos, HCURSOR, HTCLIENT, SetCursor, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
+};
+use windows::core::Interface;
+
+/// A page on screen, in client pixels.
+#[derive(Clone)]
+pub struct Target {
+    pub tab: TabId,
+    pub rect: [i32; 4],
+    /// False while something of Auren's covers the page.
+    pub live: bool,
+    pub page: ICoreWebView2CompositionController,
+    /// Told when the page is pressed.
+    pub pressed: std::rc::Rc<dyn Fn()>,
+}
+
+#[derive(Default)]
+struct Mouse {
+    targets: Vec<Target>,
+    /// The page the pointer is over.
+    over: Option<Target>,
+    /// The page holding the mouse from a press until every button is up.
+    held: Option<Target>,
+}
+
+thread_local! {
+    static MOUSE: RefCell<Mouse> = RefCell::default();
+}
+
+/// Missing from the bindings next to its siblings.
+const WM_MOUSELEAVE: u32 = 0x02A3;
+/// Room at a page's left edge left to the sidebar's resize handle, in pixels.
+const EDGE: i32 = 6;
+const BUTTONS: usize = 0x01 | 0x02 | 0x10 | 0x20 | 0x40;
+
+/// Starts routing a window's input. Harmless to repeat.
+pub fn attach(window: HWND) {
+    // SAFETY: `window` belongs to this thread, and `route` removes itself when it is destroyed.
+    unsafe {
+        let _ = SetWindowSubclass(window, Some(route), 1, 0);
+    }
+}
+
+pub fn set_targets(targets: Vec<Target>) {
+    let left = MOUSE.with_borrow_mut(|mouse| {
+        let gone =
+            |held: &Option<Target>| held.as_ref().is_some_and(|h| !targets.iter().any(|t| t.tab == h.tab && t.live));
+        if gone(&mouse.held) {
+            mouse.held = None;
+        }
+        let left = if gone(&mouse.over) { mouse.over.take() } else { None };
+        mouse.targets = targets;
+        left
+    });
+    if let Some(target) = left {
+        leave(&target);
+    }
+}
+
+/// The page changed its cursor; shows it if the pointer is there.
+pub fn cursor_changed(tab: TabId) {
+    let over = MOUSE.with_borrow(|mouse| mouse.over.clone().filter(|t| t.tab == tab));
+    if let Some(target) = over {
+        show_cursor(&target);
+    }
+}
+
+fn show_cursor(target: &Target) -> bool {
+    let mut cursor = HCURSOR::default();
+    // SAFETY: a live controller on its own thread, writing to a local.
+    unsafe {
+        let known = target.page.Cursor(&mut cursor).is_ok();
+        if known {
+            SetCursor(Some(cursor));
+        }
+        known
+    }
+}
+
+fn leave(target: &Target) {
+    send(target, COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE.0 as u32, 0, 0, POINT::default());
+}
+
+fn send(target: &Target, message: u32, keys: usize, data: u32, at: POINT) {
+    let at = POINT { x: at.x - target.rect[0], y: at.y - target.rect[1] };
+    // SAFETY: a live controller on its own thread. The event kinds are the window messages' own
+    // numbers, and the key flags are the messages' too.
+    unsafe {
+        target
+            .page
+            .SendMouseInput(
+                COREWEBVIEW2_MOUSE_EVENT_KIND(message as i32),
+                COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS((keys & 0xFFFF) as i32),
+                data,
+                at,
+            )
+            .ok();
+    }
+}
+
+fn at(l: LPARAM) -> POINT {
+    POINT { x: i32::from(l.0 as i16), y: i32::from((l.0 >> 16) as i16) }
+}
+
+fn target_at(point: POINT) -> Option<Target> {
+    MOUSE.with_borrow(|mouse| {
+        let hit = |t: &&Target| {
+            let [x, y, w, h] = t.rect;
+            t.live && (x + EDGE..x + w).contains(&point.x) && (y..y + h).contains(&point.y)
+        };
+        mouse.targets.iter().find(hit).cloned()
+    })
+}
+
+extern "system" fn route(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    if handle(window, message, w, l) {
+        return LRESULT(if message == WM_SETCURSOR { 1 } else { 0 });
+    }
+    // SAFETY: passes on the arguments this procedure was called with.
+    unsafe { DefSubclassProc(window, message, w, l) }
+}
+
+/// Whether the message was a page's.
+fn handle(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> bool {
+    match message {
+        WM_MOUSEMOVE | WM_LBUTTONDOWN..=WM_MBUTTONDOWN_LAST | WM_XBUTTONDOWN..=WM_XBUTTONDBLCLK => {
+            button_or_move(window, message, w, at(l))
+        }
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+            let mut point = at(l);
+            // SAFETY: `window` is live, and `point` is a local.
+            unsafe {
+                let _ = ScreenToClient(window, &mut point);
+            }
+            let Some(target) = target_at(point) else { return false };
+            let delta = i32::from((w.0 >> 16) as i16);
+            send(&target, message, w.0, delta as u32, point);
+            true
+        }
+        // Rune would claim a touchpad scroll for itself. Declined, it arrives as wheel messages.
+        DM_POINTERHITTEST => pointer_target(window).is_some(),
+        WM_MOUSELEAVE => {
+            if let Some(target) = MOUSE.with_borrow_mut(|mouse| mouse.over.take()) {
+                leave(&target);
+            }
+            false
+        }
+        WM_CAPTURECHANGED => {
+            MOUSE.with_borrow_mut(|mouse| mouse.held = None);
+            false
+        }
+        WM_SETCURSOR if (l.0 as u32 & 0xFFFF) == HTCLIENT => {
+            let over = MOUSE.with_borrow(|mouse| mouse.over.clone());
+            over.is_some_and(|target| show_cursor(&target))
+        }
+        WM_MOVE => {
+            let pages = MOUSE.with_borrow(|mouse| mouse.targets.clone());
+            for target in pages {
+                if let Ok(controller) = target.page.cast::<ICoreWebView2Controller>() {
+                    // SAFETY: a live controller on its own thread.
+                    unsafe { controller.NotifyParentWindowPositionChanged().ok() };
+                }
+            }
+            false
+        }
+        WM_NCDESTROY => {
+            MOUSE.with_borrow_mut(|mouse| *mouse = Mouse::default());
+            // SAFETY: removes exactly what `attach` installed on this window.
+            unsafe {
+                let _ = RemoveWindowSubclass(window, Some(route), 1);
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// The last of the left, right and middle button messages, which are contiguous.
+const WM_MBUTTONDOWN_LAST: u32 = WM_MBUTTONUP + 1;
+
+fn pointer_target(window: HWND) -> Option<Target> {
+    let mut point = POINT::default();
+    // SAFETY: `window` is live, and `point` is a local.
+    unsafe {
+        GetCursorPos(&mut point).ok()?;
+        ScreenToClient(window, &mut point).ok().ok()?;
+    }
+    target_at(point)
+}
+
+fn button_or_move(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
+    let held = MOUSE.with_borrow(|mouse| mouse.held.clone());
+    let is_up = matches!(message, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP);
+    // A drag that began on Auren's own controls stays theirs wherever it goes.
+    let elsewhere = held.is_none() && (is_up || (message == WM_MOUSEMOVE && w.0 & BUTTONS != 0));
+    let target = held.clone().or_else(|| if elsewhere { None } else { target_at(point) });
+
+    let left = MOUSE.with_borrow_mut(|mouse| {
+        let same = mouse.over.as_ref().map(|t| t.tab) == target.as_ref().map(|t| t.tab);
+        if same { None } else { Some(std::mem::replace(&mut mouse.over, target.clone())) }
+    });
+    if let Some(previous) = left {
+        match previous {
+            Some(previous) => leave(&previous),
+            // Lets Rune drop its hover, since it will not see the pointer go.
+            // SAFETY: a message this window gets anyway, to the procedures below this one.
+            None => unsafe {
+                DefSubclassProc(window, WM_MOUSELEAVE, WPARAM(0), LPARAM(0));
+            },
+        }
+    }
+    let Some(target) = target else {
+        if !is_up && message != WM_MOUSEMOVE {
+            // A press on Auren's own controls takes the keyboard back from the page.
+            focus_window(window);
+        }
+        return false;
+    };
+    let is_down = !is_up && message != WM_MOUSEMOVE;
+    if is_down {
+        if held.is_none() {
+            // SAFETY: `window` is a live window of this thread.
+            unsafe { SetCapture(window) };
+            MOUSE.with_borrow_mut(|mouse| mouse.held = Some(target.clone()));
+        }
+        (target.pressed)();
+        if let Ok(controller) = target.page.cast::<ICoreWebView2Controller>() {
+            // SAFETY: a live controller on its own thread.
+            unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC).ok() };
+        }
+    }
+    let data = if (WM_XBUTTONDOWN..=WM_XBUTTONDBLCLK).contains(&message) { (w.0 >> 16) as u32 & 0xFFFF } else { 0 };
+    send(&target, message, w.0, data, point);
+    if is_up && w.0 & BUTTONS == 0 {
+        MOUSE.with_borrow_mut(|mouse| mouse.held = None);
+        // SAFETY: releases the capture taken on the press.
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+    }
+    true
+}
+
+/// Gives the keyboard to Auren's window if a page inside it has it.
+pub fn focus_window(window: HWND) {
+    // SAFETY: `window` is a live window of this thread.
+    unsafe {
+        if GetFocus() != window {
+            let _ = SetFocus(Some(window));
+        }
+    }
+}
+
+const _: () = {
+    // `send` relies on these being equal.
+    assert!(webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE.0 as u32 == WM_MOUSEMOVE);
+    assert!(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE.0 as u32 == WM_MOUSELEAVE);
+    assert!(COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE.0 == 0);
+    assert!(WM_LBUTTONDOWN < WM_RBUTTONDOWN && WM_RBUTTONDOWN < WM_MBUTTONDOWN);
+};

@@ -1,0 +1,36 @@
+//! What Auren asks of Windows directly. The only crate that may contain unsafe code.
+//!
+//! Its main part is an experimental web engine: Microsoft Edge WebView2, the runtime Windows 11
+//! already has. It is a stand-in that makes Auren usable while the engine question stays open.
+//! Everything known about WebView2 is in here, behind [`auren_ui::Engine`].
+
+#[cfg(windows)]
+mod input;
+#[cfg(windows)]
+mod keys;
+#[cfg(windows)]
+mod screen;
+#[cfg(windows)]
+mod webview2;
+
+use std::path::Path;
+
+#[cfg(windows)]
+pub use screen::work_area;
+
+#[cfg(not(windows))]
+pub fn work_area() -> Option<(f32, f32)> {
+    None
+}
+
+/// The engine, or `None` when this machine has none. `data` is a folder of Auren's own; no other
+/// browser's profile is read.
+pub fn engine(data: &Path) -> Option<Box<dyn auren_ui::Engine>> {
+    #[cfg(windows)]
+    return webview2::WebView2::new(data).map(|engine| Box::new(engine) as Box<dyn auren_ui::Engine>);
+    #[cfg(not(windows))]
+    {
+        let _ = data;
+        None
+    }
+}

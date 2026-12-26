@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Fixture one</title>
+<link rel="icon" href="dot.svg">
+<style>
+  body { font: 18px/1.5 system-ui; margin: 40px; background: #eef4ff; }
+  #size { font-weight: 600; }
+  .tall { height: 3000px; }
+</style>
+<h1>Fixture one</h1>
+<p>Viewport <span id="size"></span>. Clicks <span id="clicks">0</span>. <img src="dot.svg" width="20" height="20" alt="dot"></p>
+<p><a id="next" href="two.html">Go to two</a> · <a href="two.html" target="_blank">Open two in a new tab</a> ·
+  <a href="ms-settings:display">A scheme Auren refuses</a></p>
+<form action="two.html"><input name="field" id="field" placeholder="Type here"> <button>Send</button></form>
+<div class="tall"></div>
+<p>The end.</p>
+<script>
+  const byId = (id) => document.getElementById(id);
+  const show = () => { byId("size").textContent = innerWidth + " × " + innerHeight; };
+  addEventListener("resize", show);
+  show();
+  let clicks = 0;
+  const retitle = () => { document.title = "one c" + clicks + " y" + Math.round(scrollY) + " " + byId("field").value; };
+  addEventListener("click", () => { byId("clicks").textContent = ++clicks; retitle(); });
+  addEventListener("scroll", retitle);
+  addEventListener("input", retitle);
+</script>
+</html>
