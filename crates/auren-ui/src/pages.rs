@@ -463,7 +463,9 @@ fn download_row(d: &Download, t: &Theme) -> El {
         DownloadState::Cancelled => "Cancelled".to_owned(),
         DownloadState::Failed => "Didn’t finish".to_owned(),
     };
-    let from = display_url(&d.url).split('/').next().unwrap_or_default().to_owned();
+    // Files a page made itself have no site in their address.
+    let site = d.url.split_once("://").and_then(|(_, rest)| rest.split('/').next()).filter(|site| !site.is_empty());
+    let about = site.map_or_else(|| status.clone(), |site| format!("{status} · {site}"));
     let mut line = row()
         .w_full()
         .py(10.0)
@@ -475,7 +477,7 @@ fn download_row(d: &Download, t: &Theme) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(text(name).font(BODY).color(t.text).truncate())
-                .child(text(format!("{status} · {from}")).font(SMALL).color(t.muted).truncate()),
+                .child(text(about).font(SMALL).color(t.muted).truncate()),
         );
     line = match d.state {
         DownloadState::Running => line.child(button("cancel", "Cancel", t.text, Command::CancelDownload(d.id), t)),
