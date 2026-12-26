@@ -7,6 +7,6 @@ if ($Scratch) {
     New-Item -ItemType Directory -Force $env:AUREN_DATA | Out-Null
     "Profile: $env:AUREN_DATA"
 }
-$options = if ($Release) { @('--release') } else { @() }
+$options = @(if ($Release) { '--release' })
 cargo run --locked -p auren-app @options
 exit $LASTEXITCODE

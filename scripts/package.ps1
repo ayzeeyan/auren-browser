@@ -24,6 +24,7 @@ foreach ($package in $metadata.packages | Where-Object { $used[$_.id] -and $_.so
     for ($up = Split-Path $here; -not $files -and $up -like '*\git\checkouts\*\*'; $up = Split-Path $up) {
         $files = @(Get-ChildItem $up -File | Where-Object { $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE)' })
     }
+    if (-not $files -and $package.name -like 'webview2-com*') { $files = @(Get-Item "$root\licenses\webview2-rs.txt") }
     if (-not $files) { $bare += $package.name }
     foreach ($file in $files) { [void]$text.AppendLine().AppendLine([IO.File]::ReadAllText($file.FullName)) }
 }

@@ -2,7 +2,7 @@
 param([switch]$Dev)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
-$options = if ($Dev) { @() } else { @('--release') }
+$options = @(if (-not $Dev) { '--release' })
 cargo build --locked -p auren-app @options
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $exe = Get-Item "target\$(if ($Dev) { 'debug' } else { 'release' })\auren.exe"

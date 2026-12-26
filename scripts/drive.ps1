@@ -14,11 +14,12 @@ param(
     [string]$Steps = '',
     [string]$Session,   # a session.json to start from, instead of -Urls
     [switch]$Release,
+    [string]$Exe,       # another copy of auren.exe, such as a packaged one
     [int]$Pause = 3     # seconds after each step
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$exe = Join-Path $root "target\$(if ($Release) { 'release' } else { 'debug' })\auren.exe"
+if (-not $Exe) { $Exe = Join-Path $root "target\$(if ($Release) { 'release' } else { 'debug' })\auren.exe" }
 $out = Join-Path $root 'artifacts\drive'
 $data = Join-Path $env:TEMP "auren-drive-$PID"
 New-Item -ItemType Directory -Force $out, $data | Out-Null
@@ -129,7 +130,7 @@ else {
         ConvertTo-Json -Depth 5 | ForEach-Object { [IO.File]::WriteAllText("$data\session.json", $_) }
 }
 $env:AUREN_DATA = $data
-$app = Start-Process $exe -PassThru
+$app = Start-Process $Exe -PassThru
 $null = $app.Handle
 $env:AUREN_DATA = $null
 Start-Sleep 6
