@@ -1,0 +1,210 @@
+use serde::{Deserialize, Serialize};
+
+/// Pages Auren draws itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum InternalPage {
+    #[default]
+    NewTab,
+    Settings,
+    History,
+    Bookmarks,
+    About,
+}
+
+impl InternalPage {
+    pub const ALL: [Self; 5] = [Self::NewTab, Self::Settings, Self::History, Self::Bookmarks, Self::About];
+
+    pub fn url(self) -> &'static str {
+        match self {
+            Self::NewTab => "auren://newtab",
+            Self::Settings => "auren://settings",
+            Self::History => "auren://history",
+            Self::Bookmarks => "auren://bookmarks",
+            Self::About => "auren://about",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::NewTab => "New tab",
+            Self::Settings => "Settings",
+            Self::History => "History",
+            Self::Bookmarks => "Bookmarks",
+            Self::About => "About Auren",
+        }
+    }
+
+    fn parse(url: &str) -> Option<Self> {
+        let url = url.trim_end_matches('/');
+        Self::ALL.into_iter().find(|page| page.url().eq_ignore_ascii_case(url))
+    }
+}
+
+/// Where a tab is. Stored as its URL.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum Location {
+    Internal(InternalPage),
+    /// An `http`, `https` or `file` URL.
+    Web(String),
+}
+
+impl Default for Location {
+    fn default() -> Self {
+        Self::Internal(InternalPage::NewTab)
+    }
+}
+
+impl Location {
+    /// Parses an absolute URL Auren is willing to open. `javascript:`, `data:` and every other
+    /// scheme are refused, whoever asks.
+    pub fn from_url(url: &str) -> Option<Self> {
+        let url = url.trim();
+        let (scheme, rest) = url.split_once(':')?;
+        match scheme.to_ascii_lowercase().as_str() {
+            "auren" => InternalPage::parse(url).map(Self::Internal),
+            "http" | "https" => {
+                let host = rest.strip_prefix("//")?;
+                (!host.is_empty() && !host.starts_with('/')).then(|| Self::Web(url.replace(' ', "%20")))
+            }
+            "file" => rest.starts_with("///").then(|| Self::Web(url.replace(' ', "%20"))),
+            _ => None,
+        }
+    }
+
+    pub fn url(&self) -> &str {
+        match self {
+            Self::Internal(page) => page.url(),
+            Self::Web(url) => url,
+        }
+    }
+
+    pub fn is_new_tab(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn is_web(&self) -> bool {
+        matches!(self, Self::Web(_))
+    }
+}
+
+impl From<String> for Location {
+    /// Anything unrecognised becomes a new tab, so a damaged session cannot smuggle in a scheme.
+    fn from(url: String) -> Self {
+        Self::from_url(&url).unwrap_or_default()
+    }
+}
+
+impl From<Location> for String {
+    fn from(location: Location) -> Self {
+        location.url().to_owned()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchProvider {
+    #[default]
+    DuckDuckGo,
+    Google,
+    Bing,
+    Brave,
+}
+
+impl SearchProvider {
+    pub const ALL: [Self; 4] = [Self::DuckDuckGo, Self::Google, Self::Bing, Self::Brave];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::DuckDuckGo => "DuckDuckGo",
+            Self::Google => "Google",
+            Self::Bing => "Bing",
+            Self::Brave => "Brave",
+        }
+    }
+
+    pub fn search_url(self, query: &str) -> String {
+        let base = match self {
+            Self::DuckDuckGo => "https://duckduckgo.com/?q=",
+            Self::Google => "https://www.google.com/search?q=",
+            Self::Bing => "https://www.bing.com/search?q=",
+            Self::Brave => "https://search.brave.com/search?q=",
+        };
+        let mut url = String::with_capacity(base.len() + query.len());
+        url.push_str(base);
+        for byte in query.trim().bytes() {
+            match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => url.push(byte as char),
+                b' ' => url.push('+'),
+                _ => {
+                    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                    url.push('%');
+                    url.push(HEX[usize::from(byte >> 4)] as char);
+                    url.push(HEX[usize::from(byte & 15)] as char);
+                }
+            }
+        }
+        url
+    }
+}
+
+/// Turns what someone typed into a place to go: an address if it reads as one, else a search.
+/// `None` only when there is nothing typed.
+pub fn resolve(input: &str, search: SearchProvider) -> Option<Location> {
+    let input = input.trim();
+    if input.is_empty() {
+        return None;
+    }
+    if let Some(location) = Location::from_url(input) {
+        return Some(location);
+    }
+    if let Some(scheme) = bare_host_scheme(input) {
+        return Some(Location::Web(format!("{scheme}://{input}")));
+    }
+    Some(Location::Web(search.search_url(input)))
+}
+
+/// The scheme to assume for input such as `example.com/a` or `localhost:8080`, or `None` when it
+/// does not look like a host.
+fn bare_host_scheme(input: &str) -> Option<&'static str> {
+    if input.contains(char::is_whitespace) {
+        return None;
+    }
+    let authority = input.split(['/', '?', '#']).next()?;
+    // `user@host` typed bare is far more often an email address.
+    if authority.contains('@') {
+        return None;
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    if port.is_some_and(|port| port.parse::<u16>().is_err()) {
+        return None;
+    }
+    if host.eq_ignore_ascii_case("localhost") {
+        return Some("http");
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        return Some(if ip.is_loopback() || ip.is_private() { "http" } else { "https" });
+    }
+    let label_ok = |label: &str| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.chars().all(|c| c.is_alphanumeric() || c == '-')
+    };
+    let (rest, tld) = host.trim_end_matches('.').rsplit_once('.')?;
+    let tld_ok = tld.chars().count() >= 2 && (tld.chars().all(char::is_alphabetic) || tld.starts_with("xn--"));
+    (tld_ok && rest.split('.').all(label_ok)).then_some("https")
+}
+
+/// A URL as shown at rest: no `https://`, no `www.`, no lone trailing slash. Plain `http` stays
+/// visible because it matters.
+pub fn display_url(url: &str) -> &str {
+    let shown = url.strip_prefix("https://").unwrap_or(url);
+    let shown = shown.strip_prefix("www.").unwrap_or(shown);
+    match shown.strip_suffix('/') {
+        Some(host) if !host.contains('/') => host,
+        _ => shown,
+    }
+}

@@ -1,0 +1,207 @@
+//! What is written to disk. These types are the file format, kept apart from the live model so the
+//! model can change without silently changing the files.
+//!
+//! Reading is forgiving: a missing field takes its default and a broken reference is repaired, so
+//! a damaged or hand-edited file costs as little as possible and can never break an invariant.
+
+use serde::{Deserialize, Serialize};
+
+use crate::browser::Closed;
+use crate::{
+    Bookmark, Browser, Library, Location, Preferences, Split, Startup, Tab, TabId, Visit, WindowFrame, Workspace,
+    WorkspaceId,
+};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionFile {
+    pub version: u32,
+    pub preferences: Preferences,
+    window: Option<WindowFrame>,
+    workspaces: Vec<WorkspaceEntry>,
+    /// Index of the active workspace.
+    active: usize,
+    closed: Vec<ClosedEntry>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct WorkspaceEntry {
+    name: String,
+    accent: u8,
+    tabs: Vec<TabEntry>,
+    active: usize,
+    split: Option<SplitEntry>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct TabEntry {
+    url: Location,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pinned: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct SplitEntry {
+    left: usize,
+    right: usize,
+    ratio: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct ClosedEntry {
+    workspace: usize,
+    index: usize,
+    url: Location,
+    title: Option<String>,
+    pinned: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryFile {
+    pub version: u32,
+    bookmarks: Vec<Bookmark>,
+    visits: Vec<Visit>,
+}
+
+impl SessionFile {
+    pub const VERSION: u32 = 1;
+}
+
+impl LibraryFile {
+    pub const VERSION: u32 = 1;
+}
+
+impl Browser {
+    pub fn session(&self) -> SessionFile {
+        let position = |id| self.workspaces.iter().position(|w| w.id == id);
+        SessionFile {
+            version: SessionFile::VERSION,
+            preferences: self.prefs.clone(),
+            window: self.window,
+            active: position(self.current).unwrap_or(0),
+            workspaces: self
+                .workspaces
+                .iter()
+                .map(|w| WorkspaceEntry {
+                    name: w.name.clone(),
+                    accent: w.accent,
+                    active: w.index_of(w.active).unwrap_or(0),
+                    split: w.split.and_then(|s| {
+                        Some(SplitEntry { left: w.index_of(s.left)?, right: w.index_of(s.right)?, ratio: s.ratio })
+                    }),
+                    tabs: w
+                        .tabs
+                        .iter()
+                        .map(|t| TabEntry {
+                            url: t.location().clone(),
+                            title: t.page_title().map(str::to_owned),
+                            pinned: t.pinned(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            closed: self
+                .closed
+                .iter()
+                .map(|c| ClosedEntry {
+                    workspace: position(c.workspace).unwrap_or(usize::MAX),
+                    index: c.index,
+                    url: c.location.clone(),
+                    title: c.title.clone(),
+                    pinned: c.pinned,
+                })
+                .collect(),
+        }
+    }
+
+    pub fn library_file(&self) -> LibraryFile {
+        LibraryFile {
+            version: LibraryFile::VERSION,
+            bookmarks: self.library.bookmarks.clone(),
+            visits: self.library.visits.clone(),
+        }
+    }
+
+    /// Rebuilds a browser from what was saved, repairing whatever does not hold together.
+    pub fn restore(session: SessionFile, library: LibraryFile) -> Self {
+        let mut browser = Self {
+            workspaces: Vec::new(),
+            current: WorkspaceId(0),
+            closed: Vec::new(),
+            next_id: 1,
+            prefs: session.preferences.repaired(),
+            library: Library { bookmarks: library.bookmarks, visits: library.visits }.repaired(),
+            window: session.window.filter(|w| w.scale.is_finite() && w.scale > 0.0),
+        };
+        let fresh = browser.prefs.startup == Startup::NewTab;
+        for entry in session.workspaces {
+            browser.restore_workspace(entry, fresh);
+        }
+        if browser.workspaces.is_empty() {
+            let id = browser.add_workspace("Personal");
+            browser.current = id;
+        } else {
+            let index = session.active.min(browser.workspaces.len() - 1);
+            browser.current = browser.workspaces[index].id;
+        }
+        let excess = session.closed.len().saturating_sub(Self::MAX_CLOSED);
+        browser.closed = session
+            .closed
+            .into_iter()
+            .skip(excess)
+            .map(|c| Closed {
+                workspace: browser.workspaces.get(c.workspace).map_or(WorkspaceId(0), |w| w.id),
+                index: c.index,
+                location: c.url,
+                title: c.title,
+                pinned: c.pinned,
+            })
+            .collect();
+        browser
+    }
+
+    fn restore_workspace(&mut self, entry: WorkspaceEntry, fresh: bool) {
+        let id = self.add_workspace(&entry.name);
+        let last = self.workspaces.len() - 1;
+        let blank = self.workspaces[last].tabs.remove(0);
+        // Positions refer to the file, so tabs keep theirs until the split and active tab are found.
+        let mut tabs: Vec<Option<Tab>> = Vec::with_capacity(entry.tabs.len());
+        for saved in entry.tabs {
+            if fresh && !saved.pinned {
+                tabs.push(None);
+                continue;
+            }
+            let mut tab = Tab::new(TabId(self.next_id), saved.url);
+            self.next_id += 1;
+            tab.pinned = saved.pinned;
+            tab.set_title(saved.title.as_deref().unwrap_or_default());
+            tabs.push(Some(tab));
+        }
+        let at = |index: usize| tabs.get(index).and_then(|t| t.as_ref()).map(Tab::id);
+        let active = at(entry.active).filter(|_| !fresh);
+        let split = entry.split.and_then(|s| {
+            let (left, right) = (at(s.left)?, at(s.right)?);
+            let ratio = if s.ratio.is_finite() { s.ratio.clamp(Split::MIN, Split::MAX) } else { 0.5 };
+            (left != right).then_some(Split { left, right, ratio })
+        });
+        let mut tabs: Vec<Tab> = tabs.into_iter().flatten().collect();
+        if tabs.is_empty() || fresh {
+            tabs.push(blank);
+        }
+        // Stable, so order within each section survives.
+        tabs.sort_by_key(|tab| !tab.pinned);
+        let last = tabs[tabs.len() - 1].id();
+        if let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == id) {
+            workspace.accent = entry.accent % Workspace::ACCENTS;
+            workspace.active = active.unwrap_or(if fresh { last } else { tabs[0].id() });
+            workspace.tabs = tabs;
+            workspace.split = split;
+        }
+    }
+}

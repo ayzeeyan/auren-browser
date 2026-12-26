@@ -12,12 +12,18 @@ publish = false
 auren-core = { path = "crates/auren-core" }
 auren-ui = { path = "crates/auren-ui" }
 
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
 # Both come from one repository and must share one revision. See docs/ARCHITECTURE.md before bumping.
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = [
     "accessibility",
     "cpu-boot",
+    "desktop-shell",
     "partial-damage",
     "retained-paint",
+    "text-edit",
     "text-full",
     "uber-shaders",
 ] }

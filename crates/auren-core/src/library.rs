@@ -1,0 +1,99 @@
+use serde::{Deserialize, Serialize};
+
+use crate::Location;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Visit {
+    pub url: String,
+    pub title: String,
+    /// Seconds since the Unix epoch.
+    pub at: u64,
+}
+
+/// Bookmarks and history, shared by every workspace.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Library {
+    pub(crate) bookmarks: Vec<Bookmark>,
+    /// Oldest first.
+    pub(crate) visits: Vec<Visit>,
+}
+
+impl Library {
+    pub const MAX_VISITS: usize = 2000;
+    pub const MAX_BOOKMARKS: usize = 1000;
+    /// Returning to the page just visited within this many seconds is the same visit.
+    const SAME_VISIT: u64 = 1800;
+
+    pub fn bookmarks(&self) -> &[Bookmark] {
+        &self.bookmarks
+    }
+
+    /// Newest first.
+    pub fn visits(&self) -> impl DoubleEndedIterator<Item = &Visit> {
+        self.visits.iter().rev()
+    }
+
+    pub fn is_bookmarked(&self, url: &str) -> bool {
+        self.bookmarks.iter().any(|b| b.url == url)
+    }
+
+    /// Adds the page, or removes it if it was there. Returns whether it is bookmarked now.
+    pub fn toggle_bookmark(&mut self, url: &str, title: &str) -> bool {
+        if self.remove_bookmark(url) {
+            return false;
+        }
+        if self.bookmarks.len() >= Self::MAX_BOOKMARKS {
+            return false;
+        }
+        self.bookmarks.push(Bookmark { url: url.to_owned(), title: title.to_owned() });
+        true
+    }
+
+    pub fn remove_bookmark(&mut self, url: &str) -> bool {
+        let before = self.bookmarks.len();
+        self.bookmarks.retain(|b| b.url != url);
+        self.bookmarks.len() != before
+    }
+
+    pub fn record_visit(&mut self, url: &str, title: &str, now: u64) {
+        if let Some(last) = self.visits.last_mut()
+            && last.url == url
+            && now.saturating_sub(last.at) < Self::SAME_VISIT
+        {
+            last.at = now;
+            return;
+        }
+        if self.visits.len() >= Self::MAX_VISITS {
+            // In blocks, so a full history does not shift on every visit.
+            self.visits.drain(..Self::MAX_VISITS / 10);
+        }
+        self.visits.push(Visit { url: url.to_owned(), title: title.to_owned(), at: now });
+    }
+
+    /// Titles usually arrive after the visit does.
+    pub fn retitle_visit(&mut self, url: &str, title: &str) {
+        if let Some(visit) = self.visits.iter_mut().rev().take(20).find(|v| v.url == url) {
+            title.clone_into(&mut visit.title);
+        }
+    }
+
+    pub fn clear_visits(&mut self) {
+        self.visits = Vec::new();
+    }
+
+    pub(crate) fn repaired(mut self) -> Self {
+        let web = |url: &str| Location::from_url(url).is_some_and(|l| l.is_web());
+        self.bookmarks.retain(|b| web(&b.url));
+        self.bookmarks.truncate(Self::MAX_BOOKMARKS);
+        self.visits.retain(|v| web(&v.url));
+        let excess = self.visits.len().saturating_sub(Self::MAX_VISITS);
+        self.visits.drain(..excess);
+        self
+    }
+}

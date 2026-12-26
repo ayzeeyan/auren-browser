@@ -63,7 +63,11 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
     let mut toggled = Vec::with_capacity(TOGGLES);
     for _ in 0..TOGGLES {
         toggled.push(Instant::now());
-        handle.update(|shell, tx| shell.run(Command::ToggleSidebar, tx));
+        handle.update(|shell, tx| {
+            shell.run(Command::ToggleSidebar, tx);
+            // Updates from outside the UI thread land at once unless they ask to be animated.
+            tx.animated();
+        });
         sleep(TOGGLE_GAP);
     }
     let animated = procwatch::usage();
@@ -81,10 +85,7 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
     let mut gaps_ms = Vec::new();
     let mut cpu_ms = Vec::new();
     for &from in &toggled {
-        let run: Vec<&Frame> = frames
-            .iter()
-            .filter(|f| f.started >= from && f.started < from + TOGGLE_GAP)
-            .collect();
+        let run: Vec<&Frame> = frames.iter().filter(|f| f.started >= from && f.started < from + TOGGLE_GAP).collect();
         gaps_ms.extend(run.windows(2).map(|w| ms(w[1].started - w[0].started)));
         cpu_ms.extend(run.iter().map(|f| f.cpu_ms));
         settle_ms.extend(run.last().map(|f| ms(f.started - from)));
@@ -99,36 +100,20 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
         let comma = if out.len() > 2 { ",\n" } else { "" };
         write!(out, "{comma}  \"{name}\": {value}").ok();
     };
-    let profile = if cfg!(debug_assertions) {
-        "debug"
-    } else {
-        "release"
-    };
+    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
     field("profile", format!("\"{profile}\""));
     field(
         "gpu",
-        handle.gpu_adapter_info().map_or("null".into(), |gpu| {
-            format!("{:?}", format!("{} ({:?})", gpu.name, gpu.backend))
-        }),
+        handle
+            .gpu_adapter_info()
+            .map_or("null".into(), |gpu| format!("{:?}", format!("{} ({:?})", gpu.name, gpu.backend))),
     );
     let marks: Vec<String> = rune::marks::marks()
         .iter()
-        .map(|(name, at)| {
-            format!(
-                "\"{name}\": {:.1}",
-                ms(at.saturating_duration_since(process_start))
-            )
-        })
+        .map(|(name, at)| format!("\"{name}\": {:.1}", ms(at.saturating_duration_since(process_start))))
         .collect();
-    field(
-        "startup_ms_since_process_start",
-        format!("{{{}}}", marks.join(", ")),
-    );
-    for (name, usage) in [
-        ("after_launch", &launched),
-        ("after_animation", &animated),
-        ("idle", &after),
-    ] {
+    field("startup_ms_since_process_start", format!("{{{}}}", marks.join(", ")));
+    for (name, usage) in [("after_launch", &launched), ("after_animation", &animated), ("idle", &after)] {
         field(
             &format!("memory_mb_{name}"),
             format!(
@@ -141,14 +126,8 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
         );
     }
     field("idle_seconds", format!("{:.1}", idle.as_secs_f64()));
-    field(
-        "idle_cpu_percent_of_one_core",
-        idle_cpu.map_or("null".into(), |v| format!("{v:.3}")),
-    );
-    field(
-        "idle_frames_drawn",
-        (frames.len() - frames_before).to_string(),
-    );
+    field("idle_cpu_percent_of_one_core", idle_cpu.map_or("null".into(), |v| format!("{v:.3}")));
+    field("idle_frames_drawn", (frames.len() - frames_before).to_string());
     field("launch_frames_drawn", launch_frames.to_string());
     field("sidebar_toggles", TOGGLES.to_string());
     field("animation_frames", cpu_ms.len().to_string());
@@ -164,9 +143,7 @@ fn ms(d: Duration) -> f64 {
 }
 
 fn mb(bytes: Option<u64>) -> String {
-    bytes.map_or("null".into(), |b| {
-        format!("{:.1}", b as f64 / (1024.0 * 1024.0))
-    })
+    bytes.map_or("null".into(), |b| format!("{:.1}", b as f64 / (1024.0 * 1024.0)))
 }
 
 fn summary(values: &mut [f64]) -> String {

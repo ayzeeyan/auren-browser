@@ -1,14 +1,22 @@
-//! Auren's browser state: windows, tabs, sidebar and theme.
+//! Auren's browser state: workspaces, tabs, locations, library and preferences.
 //!
 //! Plain data and synchronous transitions. This crate depends on neither the UI framework nor any
-//! content engine, so every rule here is testable without a window.
+//! content engine, and reads no clock and no files, so every rule here is testable on its own.
 
 #![forbid(unsafe_code)]
 
 mod browser;
+mod library;
+mod location;
+mod prefs;
+mod session;
 mod tab;
-mod theme;
+mod workspace;
 
-pub use browser::{Browser, Sidebar, TabError, WindowId};
-pub use tab::{Tab, TabId};
-pub use theme::{Appearance, ThemePreference};
+pub use browser::{Browser, NotFound};
+pub use library::{Bookmark, Library, Visit};
+pub use location::{InternalPage, Location, SearchProvider, display_url, resolve};
+pub use prefs::{Appearance, Motion, Preferences, Startup, ThemePreference, WindowFrame};
+pub use session::{LibraryFile, SessionFile};
+pub use tab::{Load, Step, Tab, TabId};
+pub use workspace::{Split, Workspace, WorkspaceId};

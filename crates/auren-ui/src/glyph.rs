@@ -2,7 +2,7 @@
 
 use rune::{Color, El, LineCap, Path, Shape, canvas};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Glyph {
     Sidebar,
     Back,
@@ -11,8 +11,24 @@ pub enum Glyph {
     Plus,
     Close,
     Page,
+    Globe,
     Theme,
+    Settings,
+    History,
+    Bookmark,
+    Bookmarked,
+    Info,
+    Search,
+    Pin,
+    Split,
+    Lock,
+    More,
+    Chevron,
+    Check,
+    Warning,
 }
+
+const RIBBON: &str = "M4.5 3.5 A1 1 0 0 1 5.5 2.5 H10.5 A1 1 0 0 1 11.5 3.5 V13 L8 10.4 L4.5 13 Z";
 
 impl Glyph {
     /// Paths on a 16-point grid.
@@ -22,24 +38,54 @@ impl Glyph {
                 "M4 3 H12 A1.5 1.5 0 0 1 13.5 4.5 V11.5 A1.5 1.5 0 0 1 12 13 H4 A1.5 1.5 0 0 1 2.5 11.5 V4.5 A1.5 1.5 0 0 1 4 3 Z",
                 "M6.5 3 V13",
             ],
+            Self::Split => &[
+                "M4 3 H12 A1.5 1.5 0 0 1 13.5 4.5 V11.5 A1.5 1.5 0 0 1 12 13 H4 A1.5 1.5 0 0 1 2.5 11.5 V4.5 A1.5 1.5 0 0 1 4 3 Z",
+                "M8 3 V13",
+            ],
             Self::Back => &["M9.75 3.75 L5.5 8 L9.75 12.25"],
             Self::Forward => &["M6.25 3.75 L10.5 8 L6.25 12.25"],
             Self::Reload => &["M12.6 6.2 A5 5 0 1 0 13 8.6", "M13 3.4 V6.4 H10"],
             Self::Plus => &["M8 3.5 V12.5", "M3.5 8 H12.5"],
             Self::Close => &["M4.75 4.75 L11.25 11.25", "M11.25 4.75 L4.75 11.25"],
             Self::Page => &["M3 12.5 C4.8 6.8 6.2 3.75 8 3.75 C9.8 3.75 11.2 6.8 13 12.5"],
+            Self::Globe => &[
+                "M13.5 8 A5.5 5.5 0 1 1 2.5 8 A5.5 5.5 0 1 1 13.5 8 Z",
+                "M2.5 8 H13.5",
+                "M8 2.5 C10.6 5.2 10.6 10.8 8 13.5 C5.4 10.8 5.4 5.2 8 2.5 Z",
+            ],
             Self::Theme => &["M12.9 9.6 A5.3 5.3 0 1 1 6.6 3.1 A4.3 4.3 0 0 0 12.9 9.6 Z"],
+            Self::Settings => &[
+                "M2.5 5 H8.2",
+                "M11.8 5 H13.5",
+                "M11.8 5 A1.8 1.8 0 1 1 8.2 5 A1.8 1.8 0 1 1 11.8 5 Z",
+                "M2.5 11 H4.2",
+                "M7.8 11 H13.5",
+                "M7.8 11 A1.8 1.8 0 1 1 4.2 11 A1.8 1.8 0 1 1 7.8 11 Z",
+            ],
+            Self::History => &["M13.5 8 A5.5 5.5 0 1 1 2.5 8 A5.5 5.5 0 1 1 13.5 8 Z", "M8 4.9 V8 L10.2 9.4"],
+            Self::Bookmark | Self::Bookmarked => &[RIBBON],
+            Self::Info => &["M13.5 8 A5.5 5.5 0 1 1 2.5 8 A5.5 5.5 0 1 1 13.5 8 Z", "M8 7.4 V10.9", "M8 5.1 V5.2"],
+            Self::Search => &["M11.4 7 A4.4 4.4 0 1 1 2.6 7 A4.4 4.4 0 1 1 11.4 7 Z", "M10.2 10.2 L13.4 13.4"],
+            Self::Pin => &["M5.6 2.8 H10.4", "M6.4 2.8 V6.6 L4.6 9.4 H11.4 L9.6 6.6 V2.8", "M8 9.4 V13.2"],
+            Self::Lock => &[
+                "M4.8 7.2 H11.2 A1 1 0 0 1 12.2 8.2 V12 A1 1 0 0 1 11.2 13 H4.8 A1 1 0 0 1 3.8 12 V8.2 A1 1 0 0 1 4.8 7.2 Z",
+                "M5.6 7.2 V5.4 A2.4 2.4 0 0 1 10.4 5.4 V7.2",
+            ],
+            Self::More => &["M3.6 8 V8.05", "M8 8 V8.05", "M12.4 8 V8.05"],
+            Self::Chevron => &["M5 6.5 L8 9.5 L11 6.5"],
+            Self::Check => &["M3.8 8.4 L6.8 11.2 L12.4 5"],
+            Self::Warning => &["M8 2.8 L13.8 12.8 H2.2 Z", "M8 6.6 V9.4", "M8 11.2 V11.25"],
         }
     }
 }
 
 pub fn glyph(glyph: Glyph, color: Color) -> El {
-    let shape = glyph
-        .paths()
-        .iter()
-        .fold(Shape::new().view_box(16.0, 16.0), |shape, path| {
-            shape.stroke_svg(path, 1.25, LineCap::Round, color)
-        });
+    let mut shape = Shape::new().view_box(16.0, 16.0);
+    if glyph == Glyph::Bookmarked {
+        shape = shape.fill_svg(RIBBON, color);
+    }
+    let width = if glyph == Glyph::More { 1.8 } else { 1.25 };
+    let shape = glyph.paths().iter().fold(shape, |shape, path| shape.stroke_svg(path, width, LineCap::Round, color));
     canvas(shape).size(16.0, 16.0).a11y_hidden()
 }
 
@@ -47,14 +93,13 @@ pub fn glyph(glyph: Glyph, color: Color) -> El {
 pub fn mark(size: f32, arch: Color, sun: Color) -> El {
     // Built at its final size, not through a view box, so the curve stays smooth when large.
     let at = |x: f32, y: f32| [x * size / 24.0, y * size / 24.0];
-    let path = Path::new()
-        .move_to(at(3.5, 20.0))
-        .cubic_to(at(6.4, 9.6), at(8.8, 4.0), at(12.0, 4.0))
-        .cubic_to(at(15.2, 4.0), at(17.6, 9.6), at(20.5, 20.0));
+    let path = Path::new().move_to(at(3.5, 20.0)).cubic_to(at(6.4, 9.6), at(8.8, 4.0), at(12.0, 4.0)).cubic_to(
+        at(15.2, 4.0),
+        at(17.6, 9.6),
+        at(20.5, 20.0),
+    );
     let [r, d] = at(3.0, 6.0);
     let [x, y] = at(9.0, 13.2);
-    let shape = Shape::new()
-        .stroke_path(&path, size * 0.08, LineCap::Round, arch)
-        .rounded_rect([x, y, d, d], r, sun);
+    let shape = Shape::new().stroke_path(&path, size * 0.08, LineCap::Round, arch).rounded_rect([x, y, d, d], r, sun);
     canvas(shape).size(size, size).a11y_hidden()
 }

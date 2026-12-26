@@ -1,187 +1,369 @@
-use std::collections::HashSet;
+use auren_core::{Browser, InternalPage, Load, Location, NotFound, Split, Step, TabId, Workspace};
 
-use auren_core::{Appearance, Browser, Sidebar, TabError, ThemePreference, WindowId};
+fn web(url: &str) -> Location {
+    Location::Web(url.to_owned())
+}
 
 #[track_caller]
-fn assert_valid(b: &Browser) {
-    assert!(!b.tabs().is_empty(), "a window always has a tab");
-    assert!(b.tab(b.active()).is_some(), "the active tab is open");
-    assert_eq!(b.tabs()[b.active_index()].id(), b.active());
-    let ids: HashSet<_> = b.tabs().iter().map(|t| t.id()).collect();
-    assert_eq!(ids.len(), b.tabs().len(), "tab ids are unique");
+fn valid(b: &Browser) {
+    assert_eq!(b.check(), Ok(()));
+}
+
+fn ids(b: &Browser) -> Vec<TabId> {
+    b.workspace().tabs().iter().map(|t| t.id()).collect()
+}
+
+/// A browser with `n` web tabs, the last one active.
+fn with_tabs(n: usize) -> (Browser, Vec<TabId>) {
+    let mut b = Browser::default();
+    b.navigate(b.active(), web("https://0.example")).unwrap();
+    for i in 1..n {
+        b.open_tab(web(&format!("https://{i}.example")));
+    }
+    let tabs = ids(&b);
+    (b, tabs)
 }
 
 #[test]
-fn starts_with_one_active_tab() {
+fn starts_with_one_blank_tab_in_one_workspace() {
     let b = Browser::default();
-    assert_valid(&b);
-    assert_eq!(b.window(), WindowId::MAIN);
-    assert_eq!(b.tabs().len(), 1);
-    assert_eq!(b.tabs()[0].title(), "Start");
-    assert_eq!(b.sidebar(), Sidebar::Expanded);
-    assert_eq!(b.theme(), ThemePreference::System);
+    valid(&b);
+    assert_eq!(b.workspaces().len(), 1);
+    assert_eq!(b.workspace().tabs().len(), 1);
+    assert_eq!(b.active_tab().title(), "New tab");
+    assert!(b.active_tab().is_blank());
+    assert!(!b.can_reopen());
 }
 
 #[test]
 fn opening_appends_and_activates() {
-    let mut b = Browser::default();
-    let first = b.active();
-    let second = b.open_tab();
-    assert_valid(&b);
-    assert_eq!(b.active(), second);
-    assert_eq!(
-        b.tabs().iter().map(|t| t.id()).collect::<Vec<_>>(),
-        [first, second]
-    );
+    let (mut b, tabs) = with_tabs(2);
+    let new = b.open_tab(Location::default());
+    assert_eq!(b.active(), new);
+    assert_eq!(ids(&b), [tabs[0], tabs[1], new]);
 }
 
 #[test]
-fn selecting_changes_only_the_active_tab() {
-    let mut b = Browser::default();
-    let first = b.active();
-    b.open_tab();
-    let tabs = b.tabs().to_vec();
-    b.select_tab(first).unwrap();
-    assert_eq!(b.active(), first);
-    assert_eq!(b.tabs(), tabs);
-}
-
-#[test]
-fn relative_selection_wraps() {
-    let mut b = Browser::default();
-    let first = b.active();
-    let second = b.open_tab();
-    let third = b.open_tab();
+fn relative_and_indexed_selection() {
+    let (mut b, t) = with_tabs(3);
     b.select_relative(1);
-    assert_eq!(b.active(), first);
+    assert_eq!(b.active(), t[0], "wraps forward");
     b.select_relative(-1);
-    assert_eq!(b.active(), third);
+    assert_eq!(b.active(), t[2], "wraps back");
     b.select_relative(-7);
-    assert_eq!(b.active(), second);
+    assert_eq!(b.active(), t[1]);
+    b.select_index(0);
+    assert_eq!(b.active(), t[0]);
+    b.select_index(9);
+    assert_eq!(b.active(), t[0], "past the end does nothing");
+    b.select_last();
+    assert_eq!(b.active(), t[2]);
 }
 
 #[test]
 fn closing_the_active_tab_prefers_the_right_neighbour() {
-    let mut b = Browser::default();
-    let first = b.active();
-    let second = b.open_tab();
-    let third = b.open_tab();
-    b.select_tab(second).unwrap();
-    b.close_tab(second).unwrap();
-    assert_eq!(b.active(), third);
-    b.close_tab(third).unwrap();
-    assert_eq!(b.active(), first, "at the end, the left neighbour");
-    assert_valid(&b);
+    let (mut b, t) = with_tabs(3);
+    b.select_tab(t[1]).unwrap();
+    b.close_tab(t[1]).unwrap();
+    assert_eq!(b.active(), t[2]);
+    b.close_tab(t[2]).unwrap();
+    assert_eq!(b.active(), t[0], "at the end, the left neighbour");
+    valid(&b);
 }
 
 #[test]
 fn closing_a_background_tab_keeps_the_active_one() {
-    let mut b = Browser::default();
-    let first = b.active();
-    let second = b.open_tab();
-    b.close_tab(first).unwrap();
-    assert_eq!(b.active(), second);
-    assert_valid(&b);
+    let (mut b, t) = with_tabs(3);
+    b.close_tab(t[0]).unwrap();
+    assert_eq!(b.active(), t[2]);
 }
 
 #[test]
 fn closing_the_last_tab_leaves_a_fresh_one() {
-    let mut b = Browser::default();
-    let old = b.active();
-    b.set_title(old, "Something").unwrap();
-    b.close_tab(old).unwrap();
-    assert_valid(&b);
-    assert_eq!(b.tabs().len(), 1);
-    assert_ne!(b.active(), old, "ids are never reused");
-    assert_eq!(b.tabs()[0].title(), "Start");
+    let (mut b, t) = with_tabs(1);
+    b.close_tab(t[0]).unwrap();
+    valid(&b);
+    assert_ne!(b.active(), t[0], "ids are never reused");
+    assert!(b.active_tab().is_blank());
 }
 
 #[test]
 fn stale_ids_are_rejected_without_changing_state() {
-    let mut b = Browser::default();
-    let stale = b.open_tab();
-    b.close_tab(stale).unwrap();
+    let (mut b, t) = with_tabs(2);
+    b.close_tab(t[1]).unwrap();
     let before = b.clone();
-    assert_eq!(b.select_tab(stale), Err(TabError::NotFound(stale)));
-    assert_eq!(b.close_tab(stale), Err(TabError::NotFound(stale)));
-    assert_eq!(b.set_title(stale, "x"), Err(TabError::NotFound(stale)));
+    let gone = t[1];
+    assert_eq!(b.select_tab(gone), Err(NotFound));
+    assert_eq!(b.close_tab(gone), Err(NotFound));
+    assert_eq!(b.close_others(gone), Err(NotFound));
+    assert_eq!(b.close_after(gone), Err(NotFound));
+    assert_eq!(b.duplicate_tab(gone), Err(NotFound));
+    assert_eq!(b.set_pinned(gone, true), Err(NotFound));
+    assert_eq!(b.move_tab(gone, 0), Err(NotFound));
+    assert_eq!(b.split_with(gone), Err(NotFound));
+    assert_eq!(b.navigate(gone, web("https://x.example")), Err(NotFound));
+    assert_eq!(b.go_back(gone), None);
     assert_eq!(b, before);
 }
 
 #[test]
-fn blank_titles_fall_back() {
+fn close_others_and_close_after_spare_pinned_tabs() {
+    let (mut b, t) = with_tabs(5);
+    b.set_pinned(t[4], true).unwrap();
+    assert_eq!(ids(&b), [t[4], t[0], t[1], t[2], t[3]]);
+    b.close_after(t[1]).unwrap();
+    assert_eq!(ids(&b), [t[4], t[0], t[1]]);
+    b.close_others(t[1]).unwrap();
+    assert_eq!(ids(&b), [t[4], t[1]]);
+    assert_eq!(b.active(), t[1]);
+    valid(&b);
+}
+
+#[test]
+fn reopening_restores_place_title_and_pin() {
+    let (mut b, t) = with_tabs(3);
+    b.set_title(t[1], "Middle").unwrap();
+    b.close_tab(t[1]).unwrap();
+    let back = b.reopen_tab().unwrap();
+    assert_eq!(ids(&b), [t[0], back, t[2]]);
+    assert_eq!(b.active(), back);
+    assert_eq!(b.active_tab().title(), "Middle");
+
+    b.set_pinned(back, true).unwrap();
+    b.close_tab(back).unwrap();
+    let again = b.reopen_tab().unwrap();
+    assert!(b.tab(again).unwrap().pinned());
+    valid(&b);
+    assert_eq!(b.reopen_tab(), None);
+}
+
+#[test]
+fn blank_tabs_are_not_worth_reopening_and_the_list_is_bounded() {
+    let mut b = Browser::default();
+    b.close_tab(b.active()).unwrap();
+    assert!(!b.can_reopen());
+    for i in 0..100 {
+        let id = b.open_tab(web(&format!("https://{i}.example")));
+        b.close_tab(id).unwrap();
+    }
+    let reopened = std::iter::from_fn(|| b.reopen_tab()).count();
+    assert_eq!(reopened, Browser::MAX_CLOSED);
+}
+
+#[test]
+fn moving_stays_within_the_section() {
+    let (mut b, t) = with_tabs(4);
+    b.set_pinned(t[0], true).unwrap();
+    b.set_pinned(t[1], true).unwrap();
+    b.move_tab(t[3], 0).unwrap();
+    assert_eq!(ids(&b), [t[0], t[1], t[3], t[2]], "an unpinned tab stops below the pinned ones");
+    b.move_tab(t[0], 99).unwrap();
+    assert_eq!(ids(&b), [t[1], t[0], t[3], t[2]], "a pinned tab stays pinned");
+    b.set_pinned(t[1], false).unwrap();
+    assert_eq!(ids(&b), [t[0], t[1], t[3], t[2]]);
+    valid(&b);
+}
+
+#[test]
+fn background_tabs_open_beside_their_opener() {
+    let (mut b, t) = with_tabs(3);
+    let new = b.open_behind(t[0], web("https://new.example")).unwrap();
+    assert_eq!(ids(&b), [t[0], new, t[1], t[2]]);
+    assert_eq!(b.active(), t[2], "focus stays");
+}
+
+#[test]
+fn titles_fall_back_to_the_address() {
+    let (mut b, t) = with_tabs(1);
+    assert_eq!(b.active_tab().title(), "0.example");
+    b.set_title(t[0], "  Zero  ").unwrap();
+    assert_eq!(b.active_tab().title(), "Zero");
+    b.set_title(t[0], "   ").unwrap();
+    assert_eq!(b.active_tab().title(), "0.example");
+}
+
+#[test]
+fn back_and_forward_cross_between_auren_and_the_engine() {
     let mut b = Browser::default();
     let id = b.active();
-    b.set_title(id, "  Rust  ").unwrap();
-    assert_eq!(b.tabs()[0].title(), "Rust");
-    b.set_title(id, "   ").unwrap();
-    assert_eq!(b.tabs()[0].title(), "Start");
+    assert!(!b.active_tab().can_go_back());
+    b.navigate(id, web("https://a.example")).unwrap();
+    // A link inside the page: the engine's history, not Auren's.
+    b.set_web_url(id, "https://a.example/two").unwrap();
+    b.set_engine_history(id, true, false).unwrap();
+    assert_eq!(b.go_back(id), Some(Step::Engine));
+    b.set_web_url(id, "https://a.example").unwrap();
+    b.set_engine_history(id, false, true).unwrap();
+
+    assert_eq!(b.go_back(id), Some(Step::Moved));
+    assert!(b.active_tab().location().is_new_tab());
+    assert!(!b.active_tab().can_go_back());
+    assert_eq!(b.go_back(id), None);
+
+    assert_eq!(b.go_forward(id), Some(Step::Moved));
+    assert_eq!(b.active_tab().location(), &web("https://a.example"));
+    assert_eq!(b.go_forward(id), Some(Step::Engine));
 }
 
 #[test]
-fn sidebar_toggles_repeatedly() {
+fn navigating_clears_the_way_forward_and_the_old_error() {
     let mut b = Browser::default();
-    for i in 1..=101 {
-        b.toggle_sidebar();
-        let expected = if i % 2 == 1 {
-            Sidebar::Collapsed
-        } else {
-            Sidebar::Expanded
-        };
-        assert_eq!(b.sidebar(), expected);
-    }
-    assert_valid(&b);
+    let id = b.active();
+    b.navigate(id, Location::Internal(InternalPage::History)).unwrap();
+    b.navigate(id, Location::Internal(InternalPage::Settings)).unwrap();
+    b.go_back(id);
+    b.set_load(id, Load::Failed("offline".into())).unwrap();
+    b.navigate(id, Location::Internal(InternalPage::About)).unwrap();
+    assert!(!b.active_tab().can_go_forward());
+    assert_eq!(b.active_tab().load, Load::Idle);
 }
 
 #[test]
-fn theme_cycles_and_resolves() {
+fn late_engine_events_cannot_move_a_tab_off_an_internal_page() {
     let mut b = Browser::default();
-    for expected in [
-        ThemePreference::Light,
-        ThemePreference::Dark,
-        ThemePreference::System,
-    ] {
-        b.set_theme(b.theme().next());
-        assert_eq!(b.theme(), expected);
-    }
-    for system_dark in [true, false] {
-        assert_eq!(
-            ThemePreference::Light.resolve(system_dark),
-            Appearance::Light
-        );
-        assert_eq!(ThemePreference::Dark.resolve(system_dark), Appearance::Dark);
-    }
-    assert_eq!(ThemePreference::System.resolve(true), Appearance::Dark);
-    assert_eq!(ThemePreference::System.resolve(false), Appearance::Light);
+    let id = b.active();
+    b.set_web_url(id, "https://late.example").unwrap();
+    assert!(b.active_tab().location().is_new_tab());
+    b.navigate(id, web("https://a.example")).unwrap();
+    b.set_web_url(id, "javascript:alert(1)").unwrap();
+    assert_eq!(b.active_tab().location(), &web("https://a.example"));
 }
 
-/// A long deterministic walk over every operation, stale ids included.
+#[test]
+fn workspaces_keep_their_own_tabs_and_selection() {
+    let (mut b, t) = with_tabs(2);
+    let home = b.workspace().id();
+    b.select_tab(t[0]).unwrap();
+    let work = b.add_workspace("  Work ");
+    assert_eq!(b.workspace().id(), home, "adding does not switch");
+    b.select_workspace(work).unwrap();
+    assert_eq!(b.workspace().name(), "Work");
+    assert_ne!(b.workspaces()[0].accent(), b.workspaces()[1].accent());
+    b.open_tab(web("https://work.example"));
+    b.select_workspace_relative(1);
+    assert_eq!(b.active(), t[0]);
+    b.select_tab(b.workspaces()[1].active()).unwrap();
+    assert_eq!(b.workspace().id(), work, "selecting a tab follows it to its workspace");
+    valid(&b);
+}
+
+#[test]
+fn deleting_workspaces() {
+    let mut b = Browser::default();
+    let home = b.workspace().id();
+    assert_eq!(b.delete_workspace(home), Ok(false), "never the last one");
+    let work = b.add_workspace("Work");
+    b.select_workspace(work).unwrap();
+    b.open_tab(web("https://work.example"));
+    assert_eq!(b.delete_workspace(work), Ok(true));
+    assert_eq!(b.workspace().id(), home);
+    assert_eq!(b.delete_workspace(work), Err(NotFound));
+    let back = b.reopen_tab().unwrap();
+    assert_eq!(b.tab(back).unwrap().location(), &web("https://work.example"));
+    assert_eq!(b.workspace().id(), home, "reopens here once its workspace is gone");
+    valid(&b);
+}
+
+#[test]
+fn renaming_reordering_and_moving_tabs_between_workspaces() {
+    let (mut b, t) = with_tabs(1);
+    let home = b.workspace().id();
+    let work = b.add_workspace("");
+    assert_eq!(b.workspaces()[1].name(), "Workspace");
+    b.rename_workspace(work, "Research").unwrap();
+    b.rename_workspace(work, "   ").unwrap();
+    assert_eq!(b.workspaces()[1].name(), "Research");
+    b.move_workspace(work, 0).unwrap();
+    assert_eq!(b.workspaces().iter().map(Workspace::id).collect::<Vec<_>>(), [work, home]);
+
+    b.move_to_workspace(t[0], work).unwrap();
+    assert_eq!(b.workspace().id(), home);
+    assert!(b.active_tab().is_blank(), "the emptied workspace gets a new tab");
+    assert!(!b.can_reopen(), "a moved tab was not closed");
+    assert_eq!(b.workspaces()[0].tabs().len(), 2);
+    valid(&b);
+}
+
+#[test]
+fn split_follows_focus_and_survives_leaving() {
+    let (mut b, t) = with_tabs(3);
+    b.select_tab(t[0]).unwrap();
+    assert_eq!(b.split_with(t[0]), Err(NotFound), "not with itself");
+    b.split_with(t[1]).unwrap();
+    assert_eq!(b.workspace().split(), Some(Split { left: t[0], right: t[1], ratio: 0.5 }));
+    b.select_tab(t[1]).unwrap();
+    assert!(b.workspace().split().is_some(), "either side keeps it");
+    b.select_tab(t[2]).unwrap();
+    assert!(b.workspace().split().is_none(), "another tab covers it");
+    b.select_tab(t[0]).unwrap();
+    b.set_split_ratio(0.01);
+    assert_eq!(b.workspace().split().unwrap().ratio, Split::MIN);
+    b.set_split_ratio(f32::NAN);
+    assert_eq!(b.workspace().split().unwrap().ratio, Split::MIN);
+}
+
+#[test]
+fn closing_one_pane_leaves_the_other_active() {
+    let (mut b, t) = with_tabs(3);
+    b.select_tab(t[2]).unwrap();
+    b.split_with(t[0]).unwrap();
+    b.close_tab(t[2]).unwrap();
+    assert_eq!(b.active(), t[0]);
+    assert!(b.workspace().split().is_none());
+    valid(&b);
+    let right = b.split_new();
+    assert_eq!(b.active(), right);
+    b.exit_split();
+    assert_eq!(b.active(), right);
+    assert!(b.tab(t[0]).is_some());
+    valid(&b);
+}
+
+/// A long deterministic walk over every operation, stale ids included, with a save and restore
+/// thrown in.
 #[test]
 fn invariants_hold_under_arbitrary_operations() {
     let mut b = Browser::default();
-    let mut issued = vec![b.active()];
+    let mut tabs = vec![b.active()];
     let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-    for _ in 0..20_000 {
+    for _ in 0..30_000 {
         // xorshift64
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
-        let id = issued[(seed >> 8) as usize % issued.len()];
-        match seed % 7 {
-            0 | 1 if b.tabs().len() < 40 => {
-                let new = b.open_tab();
-                assert!(!issued.contains(&new));
-                issued.push(new);
+        let n = (seed >> 16) as usize;
+        let id = tabs[n % tabs.len()];
+        let ws = b.workspaces()[n % b.workspaces().len()].id();
+        let crowded = b.all_tabs().count() > 40;
+        match seed % 24 {
+            0..=3 if !crowded => drop(b.open_tab(web("https://a.example"))),
+            4 if !crowded => drop(b.open_behind(id, Location::default())),
+            5 if !crowded => drop(b.duplicate_tab(id)),
+            6 if !crowded => drop(b.split_new()),
+            7 if b.workspaces().len() < 5 => drop(b.add_workspace("w")),
+            8 => drop(b.select_tab(id)),
+            9 | 10 => drop(b.close_tab(id)),
+            11 => drop(b.close_tab(b.active())),
+            12 => drop(b.set_pinned(id, n.is_multiple_of(2))),
+            13 => drop(b.move_tab(id, n % 50)),
+            14 => drop(b.move_to_workspace(id, ws)),
+            15 => drop(b.reopen_tab()),
+            16 => drop(b.split_with(id)),
+            17 => b.select_relative(n as isize % 9 - 4),
+            18 => drop(b.select_workspace(ws)),
+            19 if n.is_multiple_of(8) => drop(b.delete_workspace(ws)),
+            20 if n.is_multiple_of(8) => drop(b.close_others(id)),
+            21 if n.is_multiple_of(8) => drop(b.close_after(id)),
+            22 if n.is_multiple_of(32) => {
+                b = Browser::restore(b.session(), b.library_file());
+                tabs.clear();
             }
-            2 => drop(b.select_tab(id)),
-            3 => drop(b.close_tab(id)),
-            4 => drop(b.close_tab(b.active())),
-            5 => b.select_relative((seed >> 20) as isize % 9 - 4),
-            _ => b.toggle_sidebar(),
+            _ => drop(b.go_back(id)),
         }
-        assert_valid(&b);
-        if !issued.contains(&b.active()) {
-            issued.push(b.active());
+        valid(&b);
+        if tabs.len() > 200 {
+            tabs.drain(..100);
         }
+        tabs.extend(b.all_tabs().map(|t| t.id()).filter(|t| !tabs.contains(t)).collect::<Vec<_>>());
     }
 }

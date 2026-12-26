@@ -1,43 +1,148 @@
 //! Everything the user can do, and the keys that do it.
 
-use auren_core::TabId;
+use auren_core::{InternalPage, Location, Motion, SearchProvider, Startup, TabId, ThemePreference, WorkspaceId};
 use rune::{Key, KeyEvent};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    // Tabs.
     NewTab,
     SelectTab(TabId),
     SelectRelative(isize),
+    SelectIndex(usize),
+    SelectLast,
     CloseTab(TabId),
     CloseActiveTab,
+    CloseOthers(TabId),
+    CloseAfter(TabId),
+    Duplicate(TabId),
+    SetPinned(TabId, bool),
+    ReopenTab,
+    MoveToWorkspace(TabId, WorkspaceId),
+    // Navigation.
+    Open(Location),
+    OpenInNewTab(Location),
+    ShowPage(InternalPage),
+    Back,
+    Forward,
+    Reload,
+    Stop,
+    Zoom(ZoomStep),
+    // Workspaces.
+    NewWorkspace,
+    SelectWorkspace(WorkspaceId),
+    SelectWorkspaceIndex(usize),
+    RenameWorkspace(WorkspaceId),
+    SetAccent(WorkspaceId, u8),
+    MoveWorkspace(WorkspaceId, usize),
+    DeleteWorkspace(WorkspaceId),
+    // Split view.
+    SplitNew,
+    SplitWith(TabId),
+    ExitSplit,
+    // Library.
+    ToggleBookmark,
+    RemoveBookmark(String),
+    ClearHistory,
+    // Window.
     ToggleSidebar,
+    ResetSidebarWidth,
+    ToggleFullScreen,
+    EditAddress,
+    OpenPalette,
+    Dismiss,
+    // Preferences.
     CycleTheme,
+    SetTheme(ThemePreference),
+    SetMotion(Motion),
+    SetStartup(Startup),
+    SetSearch(SearchProvider),
+    SetClock(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoomStep {
+    In,
+    Out,
+    Reset,
 }
 
 impl Command {
-    /// Shown on the start surface.
-    pub const SHORTCUTS: [(&'static str, &'static str); 5] = [
+    /// Listed on the About page.
+    pub const SHORTCUTS: [(&'static str, &'static str); 18] = [
         ("Ctrl T", "New tab"),
         ("Ctrl W", "Close tab"),
+        ("Ctrl Shift T", "Reopen closed tab"),
         ("Ctrl Tab", "Next tab"),
+        ("Ctrl 1–8, 9", "Go to tab, last tab"),
+        ("Ctrl L", "Edit address"),
+        ("Ctrl K", "Command palette"),
+        ("Alt ←, Alt →", "Back, forward"),
+        ("Ctrl R", "Reload"),
+        ("Ctrl +, −, 0", "Zoom page"),
+        ("Ctrl D", "Bookmark page"),
+        ("Ctrl Shift B", "Bookmarks"),
+        ("Ctrl H", "History"),
         ("Ctrl B", "Toggle sidebar"),
+        ("Ctrl Shift S", "Split view"),
+        ("Alt 1–9", "Go to workspace"),
         ("Ctrl Shift L", "Change theme"),
+        ("F11", "Full screen"),
     ];
 
     pub fn from_key(event: &KeyEvent) -> Option<Self> {
         let mods = event.mods;
-        // Ctrl+Alt is AltGr, which types characters.
-        if !mods.cmd || mods.alt || mods.logo {
+        if mods.logo {
             return None;
         }
-        match (&event.key, mods.shift) {
-            (Key::Command('t'), false) => Some(Self::NewTab),
-            (Key::Command('w'), false) => Some(Self::CloseActiveTab),
-            (Key::Command('b'), false) => Some(Self::ToggleSidebar),
-            (Key::Command('l'), true) => Some(Self::CycleTheme),
-            (Key::Tab, false) | (Key::PageDown, false) => Some(Self::SelectRelative(1)),
-            (Key::Tab, true) | (Key::PageUp, false) => Some(Self::SelectRelative(-1)),
+        // Ctrl+Alt is AltGr, which types characters.
+        match (mods.cmd, mods.alt) {
+            (true, true) => None,
+            (true, false) => Self::from_ctrl(&event.key, mods.shift),
+            (false, true) if !mods.shift => match &event.key {
+                Key::Left => Some(Self::Back),
+                Key::Right => Some(Self::Forward),
+                Key::Text(text) => digit(text).map(|n| Self::SelectWorkspaceIndex(n - 1)),
+                _ => None,
+            },
+            (false, false) if !mods.shift => match event.key {
+                Key::Function(5) => Some(Self::Reload),
+                Key::Function(11) => Some(Self::ToggleFullScreen),
+                Key::BrowserBack => Some(Self::Back),
+                Key::BrowserForward => Some(Self::Forward),
+                _ => None,
+            },
             _ => None,
         }
     }
+
+    fn from_ctrl(key: &Key, shift: bool) -> Option<Self> {
+        Some(match (key, shift) {
+            (Key::Command('t'), false) => Self::NewTab,
+            (Key::Command('t'), true) => Self::ReopenTab,
+            (Key::Command('w'), false) => Self::CloseActiveTab,
+            (Key::Command('l'), false) => Self::EditAddress,
+            (Key::Command('l'), true) => Self::CycleTheme,
+            (Key::Command('k'), false) => Self::OpenPalette,
+            (Key::Command('b'), false) => Self::ToggleSidebar,
+            (Key::Command('b'), true) => Self::ShowPage(InternalPage::Bookmarks),
+            (Key::Command('h'), false) => Self::ShowPage(InternalPage::History),
+            (Key::Command(','), false) => Self::ShowPage(InternalPage::Settings),
+            (Key::Command('d'), false) => Self::ToggleBookmark,
+            (Key::Command('r'), _) => Self::Reload,
+            (Key::Command('s'), true) => Self::SplitNew,
+            (Key::Command('='), _) | (Key::Command('+'), _) => Self::Zoom(ZoomStep::In),
+            (Key::Command('-'), _) => Self::Zoom(ZoomStep::Out),
+            (Key::Command('0'), false) => Self::Zoom(ZoomStep::Reset),
+            (Key::Command('9'), false) => Self::SelectLast,
+            (Key::Command(c @ '1'..='8'), false) => Self::SelectIndex(*c as usize - '1' as usize),
+            (Key::Tab, false) | (Key::PageDown, false) => Self::SelectRelative(1),
+            (Key::Tab, true) | (Key::PageUp, false) => Self::SelectRelative(-1),
+            _ => return None,
+        })
+    }
+}
+
+fn digit(text: &str) -> Option<usize> {
+    text.parse::<usize>().ok().filter(|n| (1..=9).contains(n))
 }

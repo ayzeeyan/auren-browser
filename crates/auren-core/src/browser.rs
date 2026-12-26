@@ -1,167 +1,504 @@
 use std::fmt;
 
-use crate::{Tab, TabId, ThemePreference};
+use crate::{Library, Load, Location, Preferences, Split, Step, Tab, TabId, WindowFrame, Workspace, WorkspaceId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct WindowId(u64);
-
-impl WindowId {
-    pub const MAIN: Self = Self(1);
-
-    pub fn get(self) -> u64 {
-        self.0
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Sidebar {
-    #[default]
-    Expanded,
-    Collapsed,
-}
-
+/// The id was never issued, or what it named has closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TabError {
-    /// The id was never issued, or its tab has closed.
-    NotFound(TabId),
-}
+pub struct NotFound;
 
-impl fmt::Display for TabError {
+impl fmt::Display for NotFound {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotFound(id) => write!(f, "no open tab has id {}", id.get()),
-        }
+        f.write_str("no such tab or workspace")
     }
 }
 
-impl std::error::Error for TabError {}
+impl std::error::Error for NotFound {}
 
-/// The state of one browser window.
+/// A closed tab, kept so it can come back.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Closed {
+    pub workspace: WorkspaceId,
+    pub index: usize,
+    pub location: Location,
+    pub title: Option<String>,
+    pub pinned: bool,
+}
+
+/// Everything one Auren window knows.
 ///
-/// Invariants, upheld by every method:
-/// - there is always at least one tab;
-/// - the active tab is always one of them;
-/// - tab ids are unique and never reused.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Invariants, upheld by every method and checked by [`Browser::check`]:
+/// - there is at least one workspace, and the active one exists;
+/// - every workspace has at least one tab, and its active tab is one of them;
+/// - pinned tabs come before the rest;
+/// - a split names two different open tabs;
+/// - ids are unique and never reused.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Browser {
-    window: WindowId,
-    tabs: Vec<Tab>,
-    active: TabId,
-    next_tab: u64,
-    sidebar: Sidebar,
-    theme: ThemePreference,
+    pub(crate) workspaces: Vec<Workspace>,
+    pub(crate) current: WorkspaceId,
+    pub(crate) closed: Vec<Closed>,
+    pub(crate) next_id: u64,
+    pub prefs: Preferences,
+    pub library: Library,
+    /// `None` until the window has been placed once.
+    pub window: Option<WindowFrame>,
 }
 
 impl Default for Browser {
     fn default() -> Self {
-        Self::new(WindowId::MAIN)
+        let mut browser = Self {
+            workspaces: Vec::new(),
+            current: WorkspaceId(0),
+            closed: Vec::new(),
+            next_id: 1,
+            prefs: Preferences::default(),
+            library: Library::default(),
+            window: None,
+        };
+        browser.current = browser.add_workspace("Personal");
+        browser
     }
 }
 
 impl Browser {
-    /// A window with one empty, active tab.
-    pub fn new(window: WindowId) -> Self {
-        let first = TabId(1);
-        Self {
-            window,
-            tabs: vec![Tab::new(first)],
-            active: first,
-            next_tab: 2,
-            sidebar: Sidebar::default(),
-            theme: ThemePreference::default(),
-        }
+    /// How many closed tabs can be reopened.
+    pub const MAX_CLOSED: usize = 25;
+
+    // Reading.
+
+    /// Never empty.
+    pub fn workspaces(&self) -> &[Workspace] {
+        &self.workspaces
     }
 
-    pub fn window(&self) -> WindowId {
-        self.window
+    pub fn workspace(&self) -> &Workspace {
+        &self.workspaces[self.current_index()]
     }
 
-    /// Open tabs in display order. Never empty.
-    pub fn tabs(&self) -> &[Tab] {
-        &self.tabs
+    /// The active tab of the active workspace.
+    pub fn active(&self) -> TabId {
+        self.workspace().active
+    }
+
+    pub fn active_tab(&self) -> &Tab {
+        let workspace = self.workspace();
+        &workspace.tabs[workspace.index_of(workspace.active).unwrap_or(0)]
     }
 
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
-        self.tabs.iter().find(|tab| tab.id() == id)
+        self.all_tabs().find(|tab| tab.id() == id)
     }
 
-    pub fn active(&self) -> TabId {
-        self.active
+    /// Every tab in every workspace.
+    pub fn all_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.workspaces.iter().flat_map(|w| &w.tabs)
     }
 
-    pub fn active_index(&self) -> usize {
-        self.index_of(self.active).unwrap_or(0)
+    pub fn can_reopen(&self) -> bool {
+        !self.closed.is_empty()
     }
 
-    /// Opens a tab at the end of the list and activates it.
-    pub fn open_tab(&mut self) -> TabId {
-        let id = self.push_tab();
-        self.active = id;
+    // Tabs.
+
+    /// Opens a tab at the end of the active workspace and activates it.
+    pub fn open_tab(&mut self, location: Location) -> TabId {
+        let id = self.push_tab(location);
+        self.workspace_mut().active = id;
         id
     }
 
-    pub fn select_tab(&mut self, id: TabId) -> Result<(), TabError> {
-        self.index_of(id).ok_or(TabError::NotFound(id))?;
-        self.active = id;
+    /// Opens a tab next to `opener`, in the opener's workspace, without leaving the current tab.
+    pub fn open_behind(&mut self, opener: TabId, location: Location) -> Result<TabId, NotFound> {
+        let (w, index) = self.locate(opener)?;
+        let id = self.issue_tab_id();
+        let workspace = &mut self.workspaces[w];
+        let index = (index + 1).max(workspace.pinned_len());
+        workspace.tabs.insert(index, Tab::new(id, location));
+        Ok(id)
+    }
+
+    /// Activates a tab, and the workspace it lives in.
+    pub fn select_tab(&mut self, id: TabId) -> Result<(), NotFound> {
+        let (w, _) = self.locate(id)?;
+        self.workspaces[w].active = id;
+        self.current = self.workspaces[w].id;
         Ok(())
     }
 
     /// Selects the tab `offset` places away, wrapping at both ends.
     pub fn select_relative(&mut self, offset: isize) {
-        let len = self.tabs.len() as isize;
-        let index = (self.active_index() as isize + offset.rem_euclid(len)) % len;
-        self.active = self.tabs[index as usize].id();
+        let workspace = self.workspace_mut();
+        let len = workspace.tabs.len() as isize;
+        let index = workspace.index_of(workspace.active).unwrap_or(0) as isize;
+        workspace.active = workspace.tabs[((index + offset.rem_euclid(len)) % len) as usize].id();
+    }
+
+    /// Selects a tab by position, as Ctrl+1 to Ctrl+8 do. Past the end does nothing.
+    pub fn select_index(&mut self, index: usize) {
+        let workspace = self.workspace_mut();
+        if let Some(tab) = workspace.tabs.get(index) {
+            workspace.active = tab.id();
+        }
+    }
+
+    pub fn select_last(&mut self) {
+        self.select_index(self.workspace().tabs.len() - 1);
     }
 
     /// Closes a tab. Closing the active one activates its right neighbour, or the left one at the
-    /// end of the list. Closing the last tab leaves a fresh empty tab in its place.
-    pub fn close_tab(&mut self, id: TabId) -> Result<(), TabError> {
-        let index = self.index_of(id).ok_or(TabError::NotFound(id))?;
-        self.tabs.remove(index);
-        if self.tabs.is_empty() {
-            self.push_tab();
-        }
-        if self.active == id {
-            self.active = self.tabs[index.min(self.tabs.len() - 1)].id();
+    /// end of the list; closing one side of a split leaves the other. Closing a workspace's last
+    /// tab leaves a new one in its place.
+    pub fn close_tab(&mut self, id: TabId) -> Result<(), NotFound> {
+        let (w, index) = self.locate(id)?;
+        self.close_at(w, index);
+        Ok(())
+    }
+
+    /// Closes every unpinned tab in `keep`'s workspace except `keep`.
+    pub fn close_others(&mut self, keep: TabId) -> Result<(), NotFound> {
+        let (w, _) = self.locate(keep)?;
+        self.close_where(w, |tab, _| tab.id() != keep);
+        self.workspaces[w].active = keep;
+        Ok(())
+    }
+
+    /// Closes every unpinned tab after `id`.
+    pub fn close_after(&mut self, id: TabId) -> Result<(), NotFound> {
+        let (w, index) = self.locate(id)?;
+        self.close_where(w, |_, i| i > index);
+        Ok(())
+    }
+
+    /// Opens a copy of a tab beside it and activates the copy.
+    pub fn duplicate_tab(&mut self, id: TabId) -> Result<TabId, NotFound> {
+        let location = self.tab(id).ok_or(NotFound)?.location().clone();
+        let copy = self.open_behind(id, location)?;
+        self.select_tab(copy)?;
+        Ok(copy)
+    }
+
+    /// Brings back the most recently closed tab, where it was if its workspace still exists.
+    pub fn reopen_tab(&mut self) -> Option<TabId> {
+        let closed = self.closed.pop()?;
+        let w = self.workspace_index(closed.workspace).unwrap_or(self.current_index());
+        let id = self.issue_tab_id();
+        let mut tab = Tab::new(id, closed.location);
+        tab.pinned = closed.pinned;
+        tab.set_title(closed.title.as_deref().unwrap_or_default());
+        let workspace = &mut self.workspaces[w];
+        let pinned = workspace.pinned_len();
+        let index =
+            if closed.pinned { closed.index.min(pinned) } else { closed.index.clamp(pinned, workspace.tabs.len()) };
+        workspace.tabs.insert(index, tab);
+        workspace.active = id;
+        self.current = workspace.id;
+        Some(id)
+    }
+
+    /// Pinning moves a tab to the end of the pinned section; unpinning, to the start of the rest.
+    pub fn set_pinned(&mut self, id: TabId, pinned: bool) -> Result<(), NotFound> {
+        let (w, index) = self.locate(id)?;
+        let workspace = &mut self.workspaces[w];
+        if workspace.tabs[index].pinned != pinned {
+            let mut tab = workspace.tabs.remove(index);
+            tab.pinned = pinned;
+            workspace.tabs.insert(workspace.pinned_len(), tab);
         }
         Ok(())
     }
 
-    /// Sets a tab's title. A blank title restores the default name.
-    pub fn set_title(&mut self, id: TabId, title: &str) -> Result<(), TabError> {
-        let index = self.index_of(id).ok_or(TabError::NotFound(id))?;
-        let title = title.trim();
-        self.tabs[index].title = (!title.is_empty()).then(|| title.to_owned());
+    /// Moves a tab to `index` in its workspace's list, staying within its own section.
+    pub fn move_tab(&mut self, id: TabId, index: usize) -> Result<(), NotFound> {
+        let (w, from) = self.locate(id)?;
+        let workspace = &mut self.workspaces[w];
+        let pinned = workspace.pinned_len();
+        let tab = workspace.tabs.remove(from);
+        let to = if tab.pinned { index.min(pinned - 1) } else { index.clamp(pinned, workspace.tabs.len()) };
+        workspace.tabs.insert(to, tab);
         Ok(())
     }
 
-    pub fn sidebar(&self) -> Sidebar {
-        self.sidebar
+    /// Moves a tab to the end of another workspace, without following it there.
+    pub fn move_to_workspace(&mut self, id: TabId, target: WorkspaceId) -> Result<(), NotFound> {
+        let (w, index) = self.locate(id)?;
+        let target = self.workspace_index(target).ok_or(NotFound)?;
+        if w != target {
+            let mut tab = self.take_tab(w, index);
+            tab.pinned = false;
+            self.workspaces[target].tabs.push(tab);
+        }
+        Ok(())
     }
 
-    pub fn toggle_sidebar(&mut self) {
-        self.sidebar = match self.sidebar {
-            Sidebar::Expanded => Sidebar::Collapsed,
-            Sidebar::Collapsed => Sidebar::Expanded,
-        };
+    // Navigation. The content engine does the loading; this records where each tab is.
+
+    pub fn navigate(&mut self, id: TabId, location: Location) -> Result<(), NotFound> {
+        self.tab_mut(id)?.navigate(location);
+        Ok(())
     }
 
-    pub fn theme(&self) -> ThemePreference {
-        self.theme
+    pub fn go_back(&mut self, id: TabId) -> Option<Step> {
+        self.tab_mut(id).ok()?.go_back()
     }
 
-    pub fn set_theme(&mut self, theme: ThemePreference) {
-        self.theme = theme;
+    pub fn go_forward(&mut self, id: TabId) -> Option<Step> {
+        self.tab_mut(id).ok()?.go_forward()
     }
 
-    fn index_of(&self, id: TabId) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab.id() == id)
+    pub fn set_title(&mut self, id: TabId, title: &str) -> Result<(), NotFound> {
+        self.tab_mut(id)?.set_title(title);
+        Ok(())
     }
 
-    fn push_tab(&mut self) -> TabId {
-        let id = TabId(self.next_tab);
-        self.next_tab += 1;
-        self.tabs.push(Tab::new(id));
+    pub fn set_load(&mut self, id: TabId, load: Load) -> Result<(), NotFound> {
+        self.tab_mut(id)?.load = load;
+        Ok(())
+    }
+
+    /// Follows the engine to `url`. Ignored while the tab shows an internal page.
+    pub fn set_web_url(&mut self, id: TabId, url: &str) -> Result<(), NotFound> {
+        self.tab_mut(id)?.set_web_url(url);
+        Ok(())
+    }
+
+    pub fn set_engine_history(&mut self, id: TabId, back: bool, forward: bool) -> Result<(), NotFound> {
+        self.tab_mut(id)?.set_engine_history(back, forward);
+        Ok(())
+    }
+
+    // Workspaces.
+
+    /// Adds a workspace holding one new tab. Does not switch to it.
+    pub fn add_workspace(&mut self, name: &str) -> WorkspaceId {
+        let id = WorkspaceId(self.issue_id());
+        let tab = self.issue_tab_id();
+        // The least used accent, so neighbours differ until the palette runs out.
+        let uses = |accent: u8| self.workspaces.iter().filter(|w| w.accent == accent).count();
+        let accent = (0..Workspace::ACCENTS).min_by_key(|&a| uses(a)).unwrap_or(0);
+        self.workspaces.push(Workspace {
+            id,
+            name: clean_name(name).unwrap_or_else(|| "Workspace".to_owned()),
+            accent,
+            tabs: vec![Tab::new(tab, Location::default())],
+            active: tab,
+            split: None,
+        });
         id
     }
+
+    pub fn select_workspace(&mut self, id: WorkspaceId) -> Result<(), NotFound> {
+        self.workspace_index(id).ok_or(NotFound)?;
+        self.current = id;
+        Ok(())
+    }
+
+    pub fn select_workspace_relative(&mut self, offset: isize) {
+        let len = self.workspaces.len() as isize;
+        let index = (self.current_index() as isize + offset.rem_euclid(len)) % len;
+        self.current = self.workspaces[index as usize].id;
+    }
+
+    /// Renames a workspace. A blank name is ignored.
+    pub fn rename_workspace(&mut self, id: WorkspaceId, name: &str) -> Result<(), NotFound> {
+        let index = self.workspace_index(id).ok_or(NotFound)?;
+        if let Some(name) = clean_name(name) {
+            self.workspaces[index].name = name;
+        }
+        Ok(())
+    }
+
+    pub fn set_workspace_accent(&mut self, id: WorkspaceId, accent: u8) -> Result<(), NotFound> {
+        let index = self.workspace_index(id).ok_or(NotFound)?;
+        self.workspaces[index].accent = accent % Workspace::ACCENTS;
+        Ok(())
+    }
+
+    pub fn move_workspace(&mut self, id: WorkspaceId, index: usize) -> Result<(), NotFound> {
+        let from = self.workspace_index(id).ok_or(NotFound)?;
+        let workspace = self.workspaces.remove(from);
+        self.workspaces.insert(index.min(self.workspaces.len()), workspace);
+        Ok(())
+    }
+
+    /// Deletes a workspace; its tabs can be reopened. The last workspace cannot be deleted, and
+    /// asking returns `false`.
+    pub fn delete_workspace(&mut self, id: WorkspaceId) -> Result<bool, NotFound> {
+        let index = self.workspace_index(id).ok_or(NotFound)?;
+        if self.workspaces.len() == 1 {
+            return Ok(false);
+        }
+        let workspace = self.workspaces.remove(index);
+        for (i, tab) in workspace.tabs.iter().enumerate() {
+            self.remember_closed(id, i, tab);
+        }
+        if self.current == id {
+            self.current = self.workspaces[index.min(self.workspaces.len() - 1)].id;
+        }
+        Ok(true)
+    }
+
+    // Split view.
+
+    /// Shows `other` beside the active tab, on its right. Both must be in the active workspace.
+    pub fn split_with(&mut self, other: TabId) -> Result<(), NotFound> {
+        let workspace = self.workspace_mut();
+        let left = workspace.active;
+        if other == left || workspace.index_of(other).is_none() {
+            return Err(NotFound);
+        }
+        workspace.split = Some(Split { left, right: other, ratio: 0.5 });
+        Ok(())
+    }
+
+    /// Splits the active tab with a new one and focuses it.
+    pub fn split_new(&mut self) -> TabId {
+        let left = self.active();
+        let right = self.push_tab(Location::default());
+        let workspace = self.workspace_mut();
+        workspace.split = Some(Split { left, right, ratio: 0.5 });
+        workspace.active = right;
+        right
+    }
+
+    /// Leaves split view. Both tabs stay open and the focused one stays active.
+    pub fn exit_split(&mut self) {
+        self.workspace_mut().split = None;
+    }
+
+    pub fn set_split_ratio(&mut self, ratio: f32) {
+        if let Some(split) = &mut self.workspace_mut().split
+            && ratio.is_finite()
+        {
+            split.ratio = ratio.clamp(Split::MIN, Split::MAX);
+        }
+    }
+
+    // Internals.
+
+    /// Says which invariant is broken, if any. For tests and for restored sessions.
+    pub fn check(&self) -> Result<(), &'static str> {
+        let mut ids = std::collections::HashSet::new();
+        if self.workspace_index(self.current).is_none() {
+            return Err("the active workspace exists");
+        }
+        for workspace in &self.workspaces {
+            if !ids.insert(workspace.id.0) {
+                return Err("ids are unique");
+            }
+            if workspace.index_of(workspace.active).is_none() {
+                return Err("the active tab is open");
+            }
+            if workspace.tabs[workspace.pinned_len()..].iter().any(|tab| tab.pinned) {
+                return Err("pinned tabs come first");
+            }
+            if let Some(split) = workspace.split
+                && (split.left == split.right
+                    || workspace.index_of(split.left).is_none()
+                    || workspace.index_of(split.right).is_none())
+            {
+                return Err("a split names two open tabs");
+            }
+            for tab in &workspace.tabs {
+                if !ids.insert(tab.id().0) {
+                    return Err("ids are unique");
+                }
+            }
+        }
+        if ids.iter().any(|&id| id >= self.next_id) {
+            return Err("ids are never reused");
+        }
+        Ok(())
+    }
+
+    fn current_index(&self) -> usize {
+        self.workspace_index(self.current).unwrap_or(0)
+    }
+
+    fn workspace_index(&self, id: WorkspaceId) -> Option<usize> {
+        self.workspaces.iter().position(|w| w.id == id)
+    }
+
+    fn workspace_mut(&mut self) -> &mut Workspace {
+        let index = self.current_index();
+        &mut self.workspaces[index]
+    }
+
+    fn locate(&self, id: TabId) -> Result<(usize, usize), NotFound> {
+        self.workspaces.iter().enumerate().find_map(|(w, ws)| Some((w, ws.index_of(id)?))).ok_or(NotFound)
+    }
+
+    fn tab_mut(&mut self, id: TabId) -> Result<&mut Tab, NotFound> {
+        let (w, index) = self.locate(id)?;
+        Ok(&mut self.workspaces[w].tabs[index])
+    }
+
+    fn issue_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    fn issue_tab_id(&mut self) -> TabId {
+        TabId(self.issue_id())
+    }
+
+    fn push_tab(&mut self, location: Location) -> TabId {
+        let id = self.issue_tab_id();
+        self.workspace_mut().tabs.push(Tab::new(id, location));
+        id
+    }
+
+    fn close_at(&mut self, w: usize, index: usize) {
+        let tab = self.take_tab(w, index);
+        self.remember_closed(self.workspaces[w].id, index, &tab);
+    }
+
+    fn close_where(&mut self, w: usize, close: impl Fn(&Tab, usize) -> bool) {
+        for index in (0..self.workspaces[w].tabs.len()).rev() {
+            let tab = &self.workspaces[w].tabs[index];
+            if !tab.pinned && close(tab, index) {
+                self.close_at(w, index);
+            }
+        }
+    }
+
+    /// Removes a tab and restores every invariant around the gap.
+    fn take_tab(&mut self, w: usize, index: usize) -> Tab {
+        let tab = self.workspaces[w].tabs.remove(index);
+        if self.workspaces[w].tabs.is_empty() {
+            let id = self.issue_tab_id();
+            self.workspaces[w].tabs.push(Tab::new(id, Location::default()));
+        }
+        let workspace = &mut self.workspaces[w];
+        let split = workspace.split.take_if(|split| split.contains(tab.id()));
+        if workspace.active == tab.id() {
+            workspace.active = match split {
+                Some(split) if split.left == tab.id() => split.right,
+                Some(split) => split.left,
+                None => workspace.tabs[index.min(workspace.tabs.len() - 1)].id(),
+            };
+        }
+        tab
+    }
+
+    fn remember_closed(&mut self, workspace: WorkspaceId, index: usize, tab: &Tab) {
+        if tab.location().is_new_tab() {
+            return;
+        }
+        if self.closed.len() == Self::MAX_CLOSED {
+            self.closed.remove(0);
+        }
+        self.closed.push(Closed {
+            workspace,
+            index,
+            location: tab.location().clone(),
+            title: tab.page_title().map(str::to_owned),
+            pinned: tab.pinned,
+        });
+    }
+}
+
+fn clean_name(name: &str) -> Option<String> {
+    let name: String = name.trim().chars().take(40).collect();
+    (!name.is_empty()).then_some(name)
 }
