@@ -4,6 +4,8 @@
 //! back through [`EngineEvent`]. It is never handed browser state, and pages can reach nothing
 //! through it. Auren runs without one: web locations then say plainly that they cannot be shown.
 
+use std::path::{Path, PathBuf};
+
 use auren_core::TabId;
 use rune::{NativeView, Waker};
 
@@ -30,16 +32,77 @@ pub enum EngineEvent {
     Shortcut(Command),
     /// The page took the keyboard, by a click or by Tab.
     Focused,
+    /// The site's icon, or that it has none.
+    Icon(Option<Icon>),
+    Sound {
+        playing: bool,
+        muted: bool,
+    },
+    /// Something in the page, such as a video, wants the whole screen or is done with it.
+    FullScreen(bool),
+    /// A download began or moved on.
+    Download(Download),
+    /// Whether the page agreed to be paused, and whether someone has typed something into it.
+    Paused {
+        paused: bool,
+        edited: bool,
+    },
+    /// Which match is current, from 1, and how many there are.
+    Matches {
+        current: usize,
+        count: usize,
+    },
+}
+
+/// Straight RGBA pixels, rows from the top.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Icon {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Download {
+    pub id: u64,
+    /// Where it is being saved.
+    pub path: PathBuf,
+    pub url: String,
+    pub received: u64,
+    /// Unknown until the server says.
+    pub total: Option<u64>,
+    pub state: DownloadState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadState {
+    Running,
+    Done,
+    Cancelled,
+    Failed,
+}
+
+/// One of the processes Auren runs as.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Process {
+    pub id: u32,
+    pub role: &'static str,
+    /// Memory only this process uses, in bytes.
+    pub memory: u64,
+    /// Processor time since it started, in seconds.
+    pub cpu: f64,
 }
 
 /// Where a page is.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
     pub tab: TabId,
     /// Left, top, width and height in the window, in physical pixels.
     pub rect: [f32; 4],
     /// False while something of Auren's, such as a menu, has the pointer to itself.
     pub live: bool,
+    /// Parts covered by something of Auren's, in the same terms as `rect`.
+    pub covered: Vec<[f32; 4]>,
 }
 
 pub trait Engine {
@@ -60,6 +123,29 @@ pub trait Engine {
     fn reload(&mut self, tab: TabId);
     fn stop(&mut self, tab: TabId);
     fn set_zoom(&mut self, tab: TabId, factor: f64);
+    fn set_muted(&mut self, tab: TabId, muted: bool);
+    fn print(&mut self, tab: TabId);
+
+    /// Marks every match of `text` in the page. Empty text clears the marks.
+    fn find(&mut self, tab: TabId, text: &str);
+    fn find_next(&mut self, tab: TabId, forward: bool);
+
+    /// Asks a page that is off screen to stop running until it is shown again.
+    fn pause(&mut self, tab: TabId);
+
+    /// Tells pages which appearance to prefer; `None` follows the system.
+    fn set_dark(&mut self, dark: Option<bool>);
+
+    /// Every process of Auren's, itself first.
+    fn processes(&self) -> Vec<Process>;
+
+    fn cancel_download(&mut self, id: u64);
+
+    /// Shows a finished download in its folder. Auren never opens the file itself.
+    fn reveal(&mut self, path: &Path);
+
+    /// Forgets cookies, storage and caches of every site.
+    fn clear_site_data(&mut self);
 
     /// Gives the page the keyboard.
     fn focus(&mut self, tab: TabId);

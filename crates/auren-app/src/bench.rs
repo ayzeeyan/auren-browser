@@ -1,16 +1,18 @@
 //! A scripted self-measurement, run instead of a normal session when `AUREN_BENCH` names an output
 //! file. A normal session attaches none of these hooks and starts none of these threads.
 //!
-//! Script: launch, toggle the sidebar repeatedly, rest, write JSON, quit.
+//! Script: launch, toggle the sidebar repeatedly, rest, write JSON, quit. With `AUREN_BENCH_TABS`
+//! set to a count, a space and one or more addresses, it measures that many web tabs instead.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use auren_core::{Location, Memory, TabId};
 use auren_ui::{Command, Shell};
-use rune::{App, AppHandle, FrameOutcome};
+use rune::{App, AppHandle, FrameOutcome, Key, KeyEvent, Mods};
 
 const WARM_UP: Duration = Duration::from_secs(3);
 const TOGGLES: usize = 20;
@@ -46,7 +48,10 @@ pub fn attach(app: App<Shell>, output: PathBuf, process_start: Instant) -> App<S
     .on_ready(move |_| {
         let (handle, frames, output) = (handle.clone(), frames.clone(), output.clone());
         std::thread::spawn(move || {
-            let report = measure(&handle, &frames, process_start);
+            let report = match std::env::var("AUREN_BENCH_TABS") {
+                Ok(plan) => measure_tabs(&handle, &plan),
+                Err(_) => measure(&handle, &frames, process_start),
+            };
             if let Err(error) = std::fs::write(&output, report) {
                 eprintln!("auren: cannot write {}: {error}", output.display());
             }
@@ -63,10 +68,10 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
     let mut toggled = Vec::with_capacity(TOGGLES);
     for _ in 0..TOGGLES {
         toggled.push(Instant::now());
-        handle.update(|shell, tx| {
-            shell.run(Command::ToggleSidebar, tx);
-            // Updates from outside the UI thread land at once unless they ask to be animated.
-            tx.animated();
+        handle.update(|_, tx| {
+            // As a key press: a change made from outside the UI thread would land at once.
+            let mods = Mods { cmd: true, ..Mods::default() };
+            tx.send_key(KeyEvent { key: Key::Command('b'), mods });
         });
         sleep(TOGGLE_GAP);
     }
@@ -136,6 +141,83 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
     field("animation_frame_cpu_ms", summary(&mut cpu_ms));
     out.push_str("\n}\n");
     out
+}
+
+/// The private memory of every process of Auren's, and the processor time they have used.
+struct Sample {
+    processes: usize,
+    memory: u64,
+    cpu: f64,
+}
+
+fn sample(handle: &AppHandle<Shell>) -> Sample {
+    let (send, receive) = mpsc::channel();
+    handle.update(move |shell, _| drop(send.send(shell.processes())));
+    let processes = receive.recv_timeout(Duration::from_secs(20)).unwrap_or_default();
+    Sample {
+        processes: processes.len(),
+        memory: processes.iter().map(|p| p.memory).sum(),
+        cpu: processes.iter().map(|p| p.cpu).sum(),
+    }
+}
+
+fn run(handle: &AppHandle<Shell>, command: impl FnOnce(&Shell) -> Option<Command> + Send + 'static) {
+    handle.update(move |shell, tx| {
+        if let Some(command) = command(shell) {
+            shell.run(command, tx);
+        }
+    });
+}
+
+/// Opens web tabs, showing each so that it loads, then lets them run, pause and unload in turn.
+fn measure_tabs(handle: &AppHandle<Shell>, plan: &str) -> String {
+    let mut words = plan.split_whitespace();
+    let count: usize = words.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+    let pages: Vec<Location> = words.filter_map(Location::from_url).collect();
+    sleep(WARM_UP);
+    let empty = sample(handle);
+    run(handle, |_| Some(Command::SetMemory(Memory::Performance)));
+    for page in pages.iter().cycle().take(count) {
+        let page = page.clone();
+        run(handle, move |_| Some(Command::OpenInNewTab(page)));
+        run(handle, |_| Some(Command::SelectLast));
+        sleep(Duration::from_millis(700));
+    }
+    let settle = |seconds| {
+        sleep(Duration::from_secs(seconds));
+        let before = sample(handle);
+        let from = Instant::now();
+        sleep(Duration::from_secs(10));
+        let after = sample(handle);
+        let cpu = (after.cpu - before.cpu) / from.elapsed().as_secs_f64() * 100.0;
+        (after, cpu)
+    };
+    let loaded = settle(15);
+    run(handle, |_| Some(Command::SetMemory(Memory::Saver)));
+    let paused = settle(50);
+    for _ in 0..count {
+        run(handle, |shell| {
+            let active = shell.browser().active();
+            let idle = |id: &TabId| *id != active && shell.has_page(*id);
+            shell.browser().all_tabs().map(|tab| tab.id()).find(idle).map(Command::Unload)
+        });
+    }
+    let unloaded = settle(10);
+    let line = |name: &str, (sample, cpu): &(Sample, f64)| {
+        format!(
+            "  \"{name}\": {{\"processes\": {}, \"private_mb\": {}, \"cpu_percent_of_one_core\": {cpu:.2}}}",
+            sample.processes,
+            mb(Some(sample.memory)),
+        )
+    };
+    let parts = [
+        format!("  \"tabs\": {count}"),
+        line("empty", &(empty, 0.0)),
+        line("loaded", &loaded),
+        line("paused", &paused),
+        line("unloaded_but_one", &unloaded),
+    ];
+    format!("{{\n{}\n}}\n", parts.join(",\n"))
 }
 
 fn ms(d: Duration) -> f64 {

@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use auren_core::{Location, TabId};
-use auren_ui::Placed;
-use auren_ui::{Engine, EngineEvent};
+use auren_ui::{Download, DownloadState, Engine, EngineEvent, Placed, Process};
 use rune::{NativeView, Waker};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -16,10 +15,13 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GW_OWNER, GetWindow, IsWindowVisible};
 use windows::core::{BOOL, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Result};
 
+use crate::icon;
 use crate::input::{self, Target};
 use crate::keys;
+use crate::usage;
 
 pub struct WebView2 {
+    dark: Option<bool>,
     data: PathBuf,
     version: String,
     runtime: Runtime,
@@ -63,6 +65,11 @@ struct Ready {
 /// leave notes here and wake Auren to read them.
 #[derive(Default)]
 struct Shared {
+    /// Downloads in progress, which keeps them going and lets them be cancelled.
+    downloads: HashMap<u64, ICoreWebView2DownloadOperation>,
+    next_download: u64,
+    /// The keyboard is Auren's until a page is pressed or handed it.
+    typing: bool,
     events: VecDeque<(TabId, EngineEvent)>,
     environment: Option<Result<ICoreWebView2Environment>>,
     controllers: Vec<(TabId, Result<ICoreWebView2CompositionController>)>,
@@ -95,6 +102,7 @@ impl WebView2 {
             runtime: Runtime::Idle,
             tabs: HashMap::new(),
             shared: Rc::default(),
+            dark: None,
         })
     }
 
@@ -200,6 +208,7 @@ impl WebView2 {
                 ready.core.Navigate(&HSTRING::from(url)).ok();
             }
         }
+        prefer(&ready.core, self.dark).ok();
         page.view = View::Ready(ready);
     }
 }
@@ -307,6 +316,109 @@ impl Engine for WebView2 {
         }
     }
 
+    fn set_muted(&mut self, tab: TabId, muted: bool) {
+        if let Some((_, core)) = self.page(tab)
+            && let Ok(core) = core.cast::<ICoreWebView2_8>()
+        {
+            // SAFETY: a live page on its own thread, as in every call below.
+            unsafe { core.SetIsMuted(muted).ok() };
+        }
+    }
+
+    fn print(&mut self, tab: TabId) {
+        if let Some((_, core)) = self.page(tab)
+            && let Ok(core) = core.cast::<ICoreWebView2_16>()
+        {
+            // SAFETY: as above.
+            unsafe { core.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER).ok() };
+        }
+    }
+
+    fn find(&mut self, tab: TabId, text: &str) {
+        let Some((_, core)) = self.page(tab) else { return };
+        // A runtime too old for this finds nothing.
+        start_find(core, text).ok();
+    }
+
+    fn find_next(&mut self, tab: TabId, forward: bool) {
+        if let Some((_, core)) = self.page(tab)
+            && let Ok(core) = core.cast::<ICoreWebView2_28>()
+        {
+            // SAFETY: as above.
+            unsafe {
+                if let Ok(find) = core.Find() {
+                    if forward { find.FindNext() } else { find.FindPrevious() }.ok();
+                }
+            }
+        }
+    }
+
+    fn pause(&mut self, tab: TabId) {
+        let Some((_, core)) = self.page(tab) else { return };
+        let Ok(core) = core.cast::<ICoreWebView2_3>() else { return };
+        let shared = self.shared.clone();
+        let look = {
+            let core = core.clone();
+            ExecuteScriptCompletedHandler::create(Box::new(move |status, answer| {
+                // Not knowing counts as edited, so nothing typed is ever thrown away on a guess.
+                let edited = status.is_err() || answer != "false";
+                let shared = shared.clone();
+                let done = TrySuspendCompletedHandler::create(Box::new(move |status, paused| {
+                    let event = EngineEvent::Paused { paused: status.is_ok() && paused, edited };
+                    note(&shared, |s| s.events.push_back((tab, event)));
+                    Ok(())
+                }));
+                // SAFETY: as above. The runtime resumes the page when it is next made visible.
+                unsafe { core.TrySuspend(&done) }
+            }))
+        };
+        // SAFETY: as above. The script only reads, and its answer is only compared.
+        unsafe { core.ExecuteScript(&HSTRING::from(EDITED), &look).ok() };
+    }
+
+    fn processes(&self) -> Vec<Process> {
+        let mut list = vec![(std::process::id(), "Auren")];
+        if let Runtime::Ready(environment) = &self.runtime {
+            list.extend(usage::processes(environment).unwrap_or_default());
+        }
+        list.into_iter().filter_map(|(id, role)| usage::measure(id, role)).collect()
+    }
+
+    fn set_dark(&mut self, dark: Option<bool>) {
+        self.dark = dark;
+        // The preference belongs to the profile, which every page shares.
+        if let Some(View::Ready(ready)) = self.tabs.values().map(|p| &p.view).find(|v| matches!(v, View::Ready(_))) {
+            prefer(&ready.core, dark).ok();
+        }
+    }
+
+    fn cancel_download(&mut self, id: u64) {
+        if let Some(download) = self.shared.borrow().downloads.get(&id) {
+            // SAFETY: a live download on its own thread.
+            unsafe { download.Cancel().ok() };
+        }
+    }
+
+    fn reveal(&mut self, path: &Path) {
+        use std::os::windows::process::CommandExt;
+        // A path cannot contain a quote, so this names exactly one file.
+        let select = format!("/select,\"{}\"", path.display());
+        std::process::Command::new("explorer.exe").raw_arg(select).spawn().ok();
+    }
+
+    fn clear_site_data(&mut self) {
+        let ready = self.tabs.keys().find_map(|&tab| self.page(tab));
+        let Some((_, core)) = ready else { return };
+        let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE;
+        let done = ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(())));
+        if let Ok(profile) = profile(core)
+            && let Ok(profile) = profile.cast::<ICoreWebView2Profile2>()
+        {
+            // SAFETY: a live profile on its own thread.
+            unsafe { profile.ClearBrowsingData(kinds, &done).ok() };
+        }
+    }
+
     fn set_zoom(&mut self, tab: TabId, factor: f64) {
         let Some(page) = self.tabs.get_mut(&tab) else { return };
         page.zoom = factor;
@@ -317,6 +429,7 @@ impl Engine for WebView2 {
     }
 
     fn focus(&mut self, tab: TabId) {
+        self.shared.borrow_mut().typing = false;
         if let Some((controller, _)) = self.page(tab) {
             // SAFETY: a live controller on its own thread.
             unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC).ok() };
@@ -349,6 +462,7 @@ impl Engine for WebView2 {
     }
 
     fn unfocus(&mut self) {
+        self.shared.borrow_mut().typing = true;
         let window = self.shared.borrow().window;
         if let Some(window) = window {
             input::focus_window(window);
@@ -377,8 +491,14 @@ impl Engine for WebView2 {
                 tab,
                 rect,
                 live: placed.live,
+                covered: placed.covered.iter().map(|r| r.map(|v| v.round() as i32)).collect(),
                 page: ready.composition.clone(),
-                pressed: Rc::new(move || note(&shared, |s| s.events.push_back((tab, EngineEvent::Focused)))),
+                pressed: Rc::new(move || {
+                    note(&shared, |s| {
+                        s.typing = false;
+                        s.events.push_back((tab, EngineEvent::Focused));
+                    })
+                }),
             });
         }
         input::set_targets(targets);
@@ -387,7 +507,13 @@ impl Engine for WebView2 {
     fn poll(&mut self) -> Vec<(TabId, EngineEvent)> {
         self.advance();
         let events = std::mem::take(&mut self.shared.borrow_mut().events);
-        events.into_iter().filter(|(tab, _)| self.tabs.contains_key(tab)).collect()
+        events
+            .into_iter()
+            .filter(|(tab, event)| {
+                // A download outlives the tab it began in.
+                self.tabs.contains_key(tab) || matches!(event, EngineEvent::Download(_))
+            })
+            .collect()
     }
 }
 
@@ -422,6 +548,235 @@ fn main_window() -> Option<HWND> {
         let _ = EnumThreadWindows(GetCurrentThreadId(), Some(look), LPARAM(&raw mut found as isize));
     }
     found
+}
+
+/// Whether someone has typed or chosen something in the page. Frameworks keep a field's default in
+/// step with its value, so once the page has been used, any filled text field counts.
+const EDITED: &str = "(() => {
+  const used = navigator.userActivation?.hasBeenActive ?? true;
+  const plain = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
+  const changed = (e) => {
+    if (e.tagName === 'SELECT') {
+      const all = [...e.options];
+      return all.some((o) => o.defaultSelected)
+        ? all.some((o) => o.selected !== o.defaultSelected)
+        : e.selectedIndex > 0;
+    }
+    if (plain.has(e.type)) return false;
+    if (e.type === 'checkbox' || e.type === 'radio') return e.checked !== e.defaultChecked;
+    return e.value !== e.defaultValue || (used && e.value !== '');
+  };
+  const rich = (e) => used && e.isContentEditable && e.textContent.trim() !== '';
+  return [...document.querySelectorAll('input, textarea, select')].some(changed)
+    || [...document.querySelectorAll('[contenteditable]')].some(rich);
+})()";
+
+fn profile(core: &ICoreWebView2) -> Result<ICoreWebView2Profile> {
+    // SAFETY: a live page on its own thread.
+    unsafe { core.cast::<ICoreWebView2_13>()?.Profile() }
+}
+
+fn prefer(core: &ICoreWebView2, dark: Option<bool>) -> Result<()> {
+    let scheme = match dark {
+        None => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+        Some(false) => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+        Some(true) => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+    };
+    // SAFETY: a live profile on its own thread.
+    unsafe { profile(core)?.SetPreferredColorScheme(scheme) }
+}
+
+fn start_find(core: &ICoreWebView2, text: &str) -> Result<()> {
+    // SAFETY: live objects on their own thread; the text outlives the calls that read it.
+    unsafe {
+        let find = core.cast::<ICoreWebView2_28>()?.Find()?;
+        if text.is_empty() {
+            return find.Stop();
+        }
+        let environment = core.cast::<ICoreWebView2_2>()?.Environment()?;
+        let options = environment.cast::<ICoreWebView2Environment15>()?.CreateFindOptions()?;
+        options.SetFindTerm(&HSTRING::from(text))?;
+        options.SetShouldHighlightAllMatches(true)?;
+        // Auren draws its own bar.
+        options.SetSuppressDefaultFindDialog(true)?;
+        find.Start(&options, &FindStartCompletedHandler::create(Box::new(|_| Ok(()))))
+    }
+}
+
+/// Connects what a page tells about itself beyond navigation. Each part is missing from runtimes
+/// older than it, and the rest work without.
+fn connect_extras(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) {
+    connect_icon(core, tab, shared).ok();
+    connect_sound(core, tab, shared).ok();
+    connect_full_screen(core, tab, shared).ok();
+    connect_downloads(core, tab, shared).ok();
+    connect_find(core, tab, shared).ok();
+}
+
+fn connect_icon(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let core = core.cast::<ICoreWebView2_15>()?;
+    let shared = shared.clone();
+    let mut token = 0;
+    let changed = FaviconChangedEventHandler::create(Box::new(move |core, _| {
+        let Some(core) = core else { return Ok(()) };
+        let shared = shared.clone();
+        let done = GetFaviconCompletedHandler::create(Box::new(move |status, stream| {
+            let icon = status.ok().and(stream).and_then(|stream| icon::decode(&stream).ok());
+            note(&shared, |s| s.events.push_back((tab, EngineEvent::Icon(icon))));
+            Ok(())
+        }));
+        // SAFETY: a live page on its own thread.
+        unsafe { core.cast::<ICoreWebView2_15>()?.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &done) }
+    }));
+    // SAFETY: as above, and `token` is a local.
+    unsafe { core.add_FaviconChanged(&changed, &mut token) }
+}
+
+fn connect_sound(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let core = core.cast::<ICoreWebView2_8>()?;
+    let tell = |shared: Rc<RefCell<Shared>>| {
+        move |core: Option<ICoreWebView2>, _| {
+            let Some(core) = core else { return Ok(()) };
+            let core = core.cast::<ICoreWebView2_8>()?;
+            let (mut playing, mut muted) = (BOOL::default(), BOOL::default());
+            // SAFETY: a live page on its own thread, writing to locals.
+            unsafe {
+                core.IsDocumentPlayingAudio(&mut playing)?;
+                core.IsMuted(&mut muted)?;
+            }
+            let event = EngineEvent::Sound { playing: playing.as_bool(), muted: muted.as_bool() };
+            note(&shared, |s| s.events.push_back((tab, event)));
+            Ok(())
+        }
+    };
+    let mut token = 0;
+    let playing = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(tell(shared.clone())));
+    let muted = IsMutedChangedEventHandler::create(Box::new(tell(shared.clone())));
+    // SAFETY: as above.
+    unsafe {
+        core.add_IsDocumentPlayingAudioChanged(&playing, &mut token)?;
+        core.add_IsMutedChanged(&muted, &mut token)
+    }
+}
+
+fn connect_full_screen(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let shared = shared.clone();
+    let mut token = 0;
+    let changed = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |core, _| {
+        let Some(core) = core else { return Ok(()) };
+        let mut on = BOOL::default();
+        // SAFETY: a live page on its own thread, writing to a local.
+        unsafe { core.ContainsFullScreenElement(&mut on)? };
+        note(&shared, |s| s.events.push_back((tab, EngineEvent::FullScreen(on.as_bool()))));
+        Ok(())
+    }));
+    // SAFETY: as above.
+    unsafe { core.add_ContainsFullScreenElementChanged(&changed, &mut token) }
+}
+
+fn connect_find(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let tell = |shared: Rc<RefCell<Shared>>| {
+        move |find: Option<ICoreWebView2Find>, _| {
+            let Some(find) = find else { return Ok(()) };
+            let (mut current, mut count) = (0, 0);
+            // SAFETY: a live object on its own thread, writing to locals.
+            unsafe {
+                find.ActiveMatchIndex(&mut current)?;
+                find.MatchCount(&mut count)?;
+            }
+            let whole = |n: i32| usize::try_from(n).unwrap_or(0);
+            let event = EngineEvent::Matches { current: whole(current), count: whole(count) };
+            note(&shared, |s| s.events.push_back((tab, event)));
+            Ok(())
+        }
+    };
+    let mut token = 0;
+    let moved = FindActiveMatchIndexChangedEventHandler::create(Box::new(tell(shared.clone())));
+    let counted = FindMatchCountChangedEventHandler::create(Box::new(tell(shared.clone())));
+    // SAFETY: a live page on its own thread; COM keeps the handlers.
+    unsafe {
+        let find = core.cast::<ICoreWebView2_28>()?.Find()?;
+        find.add_ActiveMatchIndexChanged(&moved, &mut token)?;
+        find.add_MatchCountChanged(&counted, &mut token)
+    }
+}
+
+fn connect_downloads(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let core = core.cast::<ICoreWebView2_4>()?;
+    let shared = shared.clone();
+    let mut token = 0;
+    let starting = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut token = 0;
+        // SAFETY: a live download on its own thread. COM keeps the handlers.
+        unsafe {
+            let download = args.DownloadOperation()?;
+            // Auren lists downloads itself. The runtime still picks a free name and screens files.
+            args.SetHandled(true)?;
+            let id = {
+                let mut shared = shared.borrow_mut();
+                shared.next_download += 1;
+                let id = shared.next_download;
+                shared.downloads.insert(id, download.clone());
+                id
+            };
+            report(&download, id, tab, &shared)?;
+            let on_bytes = shared.clone();
+            download.add_BytesReceivedChanged(
+                &BytesReceivedChangedEventHandler::create(Box::new(move |download, _| {
+                    download.map_or(Ok(()), |d| report(&d, id, tab, &on_bytes))
+                })),
+                &mut token,
+            )?;
+            let on_state = shared.clone();
+            download.add_StateChanged(
+                &StateChangedEventHandler::create(Box::new(move |download, _| {
+                    download.map_or(Ok(()), |d| report(&d, id, tab, &on_state))
+                })),
+                &mut token,
+            )
+        }
+    }));
+    // SAFETY: as above.
+    unsafe { core.add_DownloadStarting(&starting, &mut token) }
+}
+
+/// Tells Auren how a download stands, and lets go of it once it has ended.
+fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let (mut path, mut url) = (PWSTR::null(), PWSTR::null());
+    let (mut received, mut total) = (0, 0);
+    let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+    let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+    // SAFETY: a live download on its own thread, writing to locals.
+    unsafe {
+        d.ResultFilePath(&mut path)?;
+        d.Uri(&mut url)?;
+        d.BytesReceived(&mut received)?;
+        d.TotalBytesToReceive(&mut total)?;
+        d.State(&mut state)?;
+        d.InterruptReason(&mut reason)?;
+    }
+    let state = match state {
+        COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS => DownloadState::Running,
+        COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => DownloadState::Done,
+        _ if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED => DownloadState::Cancelled,
+        _ => DownloadState::Failed,
+    };
+    let event = Download {
+        id,
+        path: PathBuf::from(take_pwstr(path)),
+        url: take_pwstr(url),
+        received: u64::try_from(received).unwrap_or(0),
+        total: u64::try_from(total).ok().filter(|&n| n > 0),
+        state,
+    };
+    note(shared, |s| {
+        if state != DownloadState::Running {
+            s.downloads.remove(&id);
+        }
+        s.events.push_back((tab, EngineEvent::Download(event)));
+    });
+    Ok(())
 }
 
 fn create(
@@ -607,9 +962,15 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
         )?;
 
         let focused = send(|| EngineEvent::Focused);
+        let keyboard = shared.clone();
         controller.add_GotFocus(
             &FocusChangedEventHandler::create(Box::new(move |_, _| {
-                focused();
+                // Finding text, or a script in the page, must not take the keyboard mid-word.
+                let owner = Some(keyboard.borrow()).filter(|s| s.typing).and_then(|s| s.window);
+                match owner {
+                    Some(window) => input::focus_window(window),
+                    None => focused(),
+                }
                 Ok(())
             })),
             &mut token,
@@ -621,6 +982,7 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
             })),
             &mut token,
         )?;
+        connect_extras(&core, tab, shared);
         Ok(Ready { controller, composition, core, bound: Cell::new(0), bounds: Cell::new([0; 4]) })
     }
 }
@@ -632,10 +994,13 @@ fn explain(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
         }
         COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => "This PC isn’t connected to the internet.",
         COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "The site took too long to answer.",
+        // The runtime reports an unknown name as an aborted connection too.
         COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT
         | COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
         | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
-        | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => "The site refused or dropped the connection.",
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => {
+            "The site couldn’t be reached. Check the address for typing errors, or try again later."
+        }
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED

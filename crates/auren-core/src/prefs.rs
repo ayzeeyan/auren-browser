@@ -90,6 +90,49 @@ impl Startup {
     }
 }
 
+/// What becomes of web pages that are off screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Memory {
+    /// They keep running.
+    Performance,
+    /// They are paused after a while, and closed after hours.
+    #[default]
+    Balanced,
+    /// They are paused soon, and closed after minutes.
+    Saver,
+}
+
+impl Memory {
+    pub const ALL: [Self; 3] = [Self::Performance, Self::Balanced, Self::Saver];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Performance => "Keep running",
+            Self::Balanced => "Balanced",
+            Self::Saver => "Save memory",
+        }
+    }
+
+    /// Seconds off screen before a page is paused.
+    pub fn pause_after(self) -> Option<f64> {
+        match self {
+            Self::Performance => None,
+            Self::Balanced => Some(600.0),
+            Self::Saver => Some(30.0),
+        }
+    }
+
+    /// Seconds off screen before a paused page is closed. Its tab stays, and loads it again when
+    /// selected.
+    pub fn unload_after(self) -> Option<f64> {
+        match self {
+            Self::Performance => None,
+            Self::Balanced => Some(7200.0),
+            Self::Saver => Some(900.0),
+        }
+    }
+}
+
 /// Where the window was, in physical pixels: the frame it returns to when it is not maximized.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowFrame {
@@ -107,6 +150,7 @@ pub struct Preferences {
     pub startup: Startup,
     pub search: SearchProvider,
     pub clock: bool,
+    pub memory: Memory,
     pub sidebar_open: bool,
     /// Width of the open sidebar, in points.
     pub sidebar_width: f32,
@@ -120,6 +164,7 @@ impl Default for Preferences {
             startup: Startup::default(),
             search: SearchProvider::default(),
             clock: true,
+            memory: Memory::default(),
             sidebar_open: true,
             sidebar_width: Self::SIDEBAR_DEFAULT,
         }

@@ -1,6 +1,8 @@
 //! Everything the user can do, and the keys that do it.
 
-use auren_core::{InternalPage, Location, Motion, SearchProvider, Startup, TabId, ThemePreference, WorkspaceId};
+use auren_core::{
+    InternalPage, Location, Memory, Motion, SearchProvider, Startup, TabId, ThemePreference, WorkspaceId,
+};
 use rune::{Key, KeyEvent};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +30,15 @@ pub enum Command {
     Reload,
     Stop,
     Zoom(ZoomStep),
+    SetMuted(TabId, bool),
+    CopyAddress(TabId),
+    /// Closes the page behind a tab until the tab is next selected.
+    Unload(TabId),
+    Print,
+    // Finding text in the page.
+    Find,
+    FindNext(bool),
+    CloseFind,
     // Workspaces.
     NewWorkspace,
     SelectWorkspace(WorkspaceId),
@@ -43,11 +54,19 @@ pub enum Command {
     // Library.
     ToggleBookmark,
     RemoveBookmark(String),
+    RenameBookmark(String),
     ClearHistory,
+    ClearLastHour,
+    RemoveVisit(String, u64),
+    ClearSiteData,
+    CancelDownload(u64),
+    RevealDownload(u64),
+    ClearDownloads,
     // Window.
     ToggleSidebar,
     ResetSidebarWidth,
     ToggleFullScreen,
+    ToggleFocusMode,
     EditAddress,
     OpenPalette,
     Dismiss,
@@ -58,6 +77,7 @@ pub enum Command {
     SetStartup(Startup),
     SetSearch(SearchProvider),
     SetClock(bool),
+    SetMemory(Memory),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +89,7 @@ pub enum ZoomStep {
 
 impl Command {
     /// Listed on the About page.
-    pub const SHORTCUTS: [(&'static str, &'static str); 18] = [
+    pub const SHORTCUTS: [(&'static str, &'static str); 22] = [
         ("Ctrl T", "New tab"),
         ("Ctrl W", "Close tab"),
         ("Ctrl Shift T", "Reopen closed tab"),
@@ -83,6 +103,10 @@ impl Command {
         ("Ctrl D", "Bookmark page"),
         ("Ctrl Shift B", "Bookmarks"),
         ("Ctrl H", "History"),
+        ("Ctrl J", "Downloads"),
+        ("Ctrl F", "Find in page"),
+        ("Ctrl P", "Print"),
+        ("Ctrl Shift F", "Focus mode"),
         ("Ctrl B", "Toggle sidebar"),
         ("Ctrl Shift S", "Split view"),
         ("Alt 1–9", "Go to workspace"),
@@ -128,6 +152,10 @@ impl Command {
             (Key::Command('b'), true) => Self::ShowPage(InternalPage::Bookmarks),
             (Key::Command('h'), false) => Self::ShowPage(InternalPage::History),
             (Key::Command(','), false) => Self::ShowPage(InternalPage::Settings),
+            (Key::Command('j'), false) => Self::ShowPage(InternalPage::Downloads),
+            (Key::Command('f'), false) => Self::Find,
+            (Key::Command('f'), true) => Self::ToggleFocusMode,
+            (Key::Command('p'), false) => Self::Print,
             (Key::Command('d'), false) => Self::ToggleBookmark,
             (Key::Command('r'), _) => Self::Reload,
             (Key::Command('s'), true) => Self::SplitNew,

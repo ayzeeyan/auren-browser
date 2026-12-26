@@ -30,6 +30,8 @@ pub struct Target {
     pub rect: [i32; 4],
     /// False while something of Auren's covers the page.
     pub live: bool,
+    /// Parts under something of Auren's, such as the find bar.
+    pub covered: Vec<[i32; 4]>,
     pub page: ICoreWebView2CompositionController,
     /// Told when the page is pressed.
     pub pressed: std::rc::Rc<dyn Fn()>,
@@ -127,7 +129,9 @@ fn target_at(point: POINT) -> Option<Target> {
     MOUSE.with_borrow(|mouse| {
         let hit = |t: &&Target| {
             let [x, y, w, h] = t.rect;
-            t.live && (x + EDGE..x + w).contains(&point.x) && (y..y + h).contains(&point.y)
+            let within =
+                |r: &[i32; 4]| (r[0]..r[0] + r[2]).contains(&point.x) && (r[1]..r[1] + r[3]).contains(&point.y);
+            t.live && within(&[x + EDGE, y, w - EDGE, h]) && !t.covered.iter().any(within)
         };
         mouse.targets.iter().find(hit).cloned()
     })

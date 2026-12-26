@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Media</title>
+<style>
+  body { font: 18px/1.5 system-ui; margin: 40px; }
+  button, a { display: block; height: 40px; width: 240px; margin: 0 0 20px; }
+  #box { background: #0a5; color: white; padding: 20px; }
+</style>
+<button id="sound">Play a tone</button>
+<button id="full">Full screen</button>
+<a id="save" download="auren-fixture.txt">Download a file</a>
+<div id="box">Needle, needle, needle.</div>
+<script>
+  const byId = (id) => document.getElementById(id);
+  byId("sound").onclick = () => {
+    const audio = new AudioContext(), tone = audio.createOscillator(), quiet = audio.createGain();
+    quiet.gain.value = 0.002;
+    tone.connect(quiet).connect(audio.destination);
+    tone.start();
+  };
+  byId("full").onclick = () => byId("box").requestFullscreen();
+  byId("save").href = URL.createObjectURL(new Blob(["Auren fixture\n"]));
+  let ticks = 0;
+  setInterval(() => { document.title = "Media " + ++ticks; }, 1000);
+</script>
+</html>

@@ -1,16 +1,20 @@
 //! The pages Auren draws itself.
 
-use auren_core::{InternalPage, Location, Motion, SearchProvider, Startup, ThemePreference, Visit, display_url};
+use auren_core::{
+    InternalPage, Location, Memory, Motion, Preferences, SearchProvider, Startup, Tab, ThemePreference, Visit,
+    display_url,
+};
 use chrono::{DateTime, Local, NaiveDate};
-use rune::{Align, El, ScrollSpec, col, el, row, spacer, text};
+use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, el, row, spacer, text};
 
-use crate::Shell;
 use crate::command::Command;
+use crate::engine::{Download, DownloadState};
 use crate::finder::matches;
 use crate::glyph::{Glyph, glyph, mark};
 use crate::sidebar::tab_count;
 use crate::theme::{BODY, CLOCK, COLUMN_W, HEADING, INPUT, LABEL, RADIUS, SMALL, TITLE, Theme};
 use crate::widgets::{button, field, hairline, row_button, runs, segmented, toggle};
+use crate::{Rest, Shell};
 
 /// History rows drawn at once. Older visits are still found by typing in the filter.
 const MOST_VISITS: usize = 150;
@@ -21,6 +25,8 @@ pub fn view(page: InternalPage, s: &Shell, t: &Theme) -> El {
         InternalPage::Settings => settings(s, t),
         InternalPage::History => history(s, t),
         InternalPage::Bookmarks => bookmarks(s, t),
+        InternalPage::Downloads => downloads(s, t),
+        InternalPage::Resources => resources(s, t),
         InternalPage::About => about(s, t),
     }
 }
@@ -137,58 +143,111 @@ fn link_row(key: String, icon: Glyph, title: &str, url: &str, location: Location
 
 // Settings.
 
+/// A setting: its name, what it does, and its control.
+type Setting = (&'static str, &'static str, El);
+
+fn all_settings(p: &Preferences, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
+    let danger = |key, label, command| button(key, label, t.danger, command, t);
+    vec![
+        (
+            "Appearance",
+            vec![
+                (
+                    "Theme",
+                    "System follows Windows. Websites that support it follow too.",
+                    segmented("Theme", &ThemePreference::ALL, p.theme, ThemePreference::name, Command::SetTheme, t),
+                ),
+                (
+                    "Animation",
+                    "Reduced replaces movement with short fades.",
+                    segmented("Animation", &Motion::ALL, p.motion, Motion::name, Command::SetMotion, t),
+                ),
+                (
+                    "Sidebar",
+                    "Ctrl B folds it to icons. Drag its edge to resize it.",
+                    toggle("Show sidebar labels", p.sidebar_open, Command::ToggleSidebar, t),
+                ),
+                (
+                    "Clock",
+                    "Shows the time on new tabs, above the search field.",
+                    toggle("Clock", p.clock, Command::SetClock(!p.clock), t),
+                ),
+            ],
+        ),
+        (
+            "Browsing",
+            vec![
+                (
+                    "Open with",
+                    "New tab keeps workspaces and pinned tabs.",
+                    segmented("Open with", &Startup::ALL, p.startup, Startup::name, Command::SetStartup, t),
+                ),
+                (
+                    "Search with",
+                    "Used when what you type isn’t an address.",
+                    segmented(
+                        "Search with",
+                        &SearchProvider::ALL,
+                        p.search,
+                        SearchProvider::name,
+                        Command::SetSearch,
+                        t,
+                    ),
+                ),
+            ],
+        ),
+        (
+            "Memory",
+            vec![(
+                "Background tabs",
+                match p.memory {
+                    Memory::Performance => "Pages keep running out of sight. Switching back is instant.",
+                    Memory::Balanced => {
+                        "Pages pause after 10 minutes out of sight and unload after 2 hours, \
+                         unless they are playing, downloading, pinned or hold something you typed."
+                    }
+                    Memory::Saver => {
+                        "Pages pause after 30 seconds out of sight and unload after 15 minutes, \
+                         unless they are playing, downloading, pinned or hold something you typed."
+                    }
+                },
+                segmented("Background tabs", &Memory::ALL, p.memory, Memory::name, Command::SetMemory, t),
+            )],
+        ),
+        (
+            "Privacy",
+            vec![
+                ("History", "Stored only on this PC.", danger("clear-history", "Clear history", Command::ClearHistory)),
+                (
+                    "Cookies and site data",
+                    "Kept in Auren’s own folder, apart from other browsers.",
+                    danger("clear-site-data", "Clear data", Command::ClearSiteData),
+                ),
+            ],
+        ),
+    ]
+}
+
 fn settings(s: &Shell, t: &Theme) -> El {
-    let p = &s.browser.prefs;
-    page("Settings", |column| {
-        column
-            .child(heading("Settings", t))
-            .child(section("Appearance", t))
-            .child(setting(
-                "Theme",
-                "System follows Windows.",
-                segmented("Theme", &ThemePreference::ALL, p.theme, ThemePreference::name, Command::SetTheme, t),
-                t,
-            ))
-            .child(setting(
-                "Animation",
-                "Reduced replaces movement with short fades.",
-                segmented("Animation", &Motion::ALL, p.motion, Motion::name, Command::SetMotion, t),
-                t,
-            ))
-            .child(setting(
-                "Sidebar",
-                "Ctrl B folds it to icons. Drag its edge to resize it.",
-                toggle("Show sidebar labels", p.sidebar_open, Command::ToggleSidebar, t),
-                t,
-            ))
-            .child(section("Startup", t))
-            .child(setting(
-                "Open with",
-                "New tab keeps workspaces and pinned tabs.",
-                segmented("Open with", &Startup::ALL, p.startup, Startup::name, Command::SetStartup, t),
-                t,
-            ))
-            .child(section("New tab", t))
-            .child(setting(
-                "Clock",
-                "Shows the time above the search field.",
-                toggle("Clock", p.clock, Command::SetClock(!p.clock), t),
-                t,
-            ))
-            .child(section("Search", t))
-            .child(setting(
-                "Search with",
-                "Used when what you type isn’t an address.",
-                segmented("Search with", &SearchProvider::ALL, p.search, SearchProvider::name, Command::SetSearch, t),
-                t,
-            ))
-            .child(section("Privacy", t))
-            .child(setting(
-                "History",
-                "Stored only on this PC.",
-                button("clear-history", "Clear history", t.danger, Command::ClearHistory, t),
-                t,
-            ))
+    let query = s.filter.text.trim().to_lowercase();
+    page("Settings", |mut column| {
+        column = column.child(heading("Settings", t)).child(filter_box(s, "Filter settings", t));
+        let mut any = false;
+        for (name, list) in all_settings(&s.browser.prefs, t) {
+            // A section's own name finds all of it.
+            let whole = matches(&query, name, "");
+            let mut found =
+                list.into_iter().filter(|(title, about, _)| whole || matches(&query, title, about)).peekable();
+            if found.peek().is_none() {
+                continue;
+            }
+            any = true;
+            column = column.child(section(name, t));
+            for (title, about, control) in found {
+                column = column.child(setting(title, about, control, t));
+            }
+        }
+        if any { column } else { column.child(empty("No settings match.", t)) }
     })
 }
 
@@ -253,7 +312,10 @@ fn history(s: &Shell, t: &Theme) -> El {
         if library.visits().next().is_none() {
             return column.child(top).child(empty("Pages you visit are listed here.", t));
         }
-        top = top.child(button("clear-history", "Clear history", t.danger, Command::ClearHistory, t));
+        top = top
+            .gap(8.0)
+            .child(button("clear-hour", "Clear last hour", t.text, Command::ClearLastHour, t))
+            .child(button("clear-history", "Clear all", t.danger, Command::ClearHistory, t));
         column = column.child(top).child(filter_box(s, "Filter history", t));
         let today = Local::now().date_naive();
         let mut day = None;
@@ -277,11 +339,24 @@ fn history(s: &Shell, t: &Theme) -> El {
             let Some(location) = Location::from_url(&visit.url) else { continue };
             let time = when.map_or_else(String::new, |w| w.format("%H:%M").to_string());
             column = column.child(
-                row().w_full().center_y().child(text(time).font(SMALL).color(t.muted).w(44.0)).child(
-                    link_row(format!("visit-{i}"), Glyph::Globe, &visit.title, &visit.url, location, t)
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
+                row()
+                    .key(format!("row-{i}"))
+                    .w_full()
+                    .center_y()
+                    .child(text(time).font(SMALL).color(t.muted).w(44.0))
+                    .child(
+                        link_row(format!("visit-{i}"), Glyph::Globe, &visit.title, &visit.url, location, t)
+                            .grow(1.0)
+                            .min_w(0.0),
+                    )
+                    .child(row_button(
+                        "remove",
+                        format!("Remove {}", visit.title),
+                        Glyph::Close,
+                        t.disabled,
+                        Command::RemoveVisit(visit.url.clone(), visit.at),
+                        t,
+                    )),
             );
         }
         if found.next().is_some() {
@@ -318,6 +393,10 @@ fn bookmarks(s: &Shell, t: &Theme) -> El {
         for (i, b) in all.iter().enumerate().filter(|(_, b)| matches(&query, &b.title, &b.url)) {
             let Some(location) = Location::from_url(&b.url) else { continue };
             any = true;
+            if let Some((_, edit)) = s.retitle.as_ref().filter(|(url, _)| *url == b.url) {
+                column = column.child(retitle_row(edit, t));
+                continue;
+            }
             column = column.child(
                 row()
                     .key(format!("row-{i}"))
@@ -330,6 +409,14 @@ fn bookmarks(s: &Shell, t: &Theme) -> El {
                             .min_w(0.0),
                     )
                     .child(row_button(
+                        "rename",
+                        format!("Rename {}", b.title),
+                        Glyph::Edit,
+                        t.muted,
+                        Command::RenameBookmark(b.url.clone()),
+                        t,
+                    ))
+                    .child(row_button(
                         "remove",
                         format!("Remove {}", b.title),
                         Glyph::Close,
@@ -341,6 +428,186 @@ fn bookmarks(s: &Shell, t: &Theme) -> El {
         }
         if any { column } else { column.child(empty("No bookmarks match.", t)) }
     })
+}
+
+// Downloads.
+
+fn downloads(s: &Shell, t: &Theme) -> El {
+    page("Downloads", |mut column| {
+        let mut top = row().w_full().center_y().child(heading("Downloads", t)).child(spacer());
+        if s.downloads.is_empty() {
+            return column
+                .child(top)
+                .child(empty("Files you download are listed here until Auren closes. They stay in your folder.", t));
+        }
+        if s.downloads.iter().any(|d| d.state != DownloadState::Running) {
+            top = top.child(button("clear-downloads", "Clear list", t.text, Command::ClearDownloads, t));
+        }
+        column = column.child(top.mb(12.0));
+        for download in s.downloads.iter().rev() {
+            column = column.child(download_row(download, t));
+        }
+        column
+    })
+}
+
+fn download_row(d: &Download, t: &Theme) -> El {
+    let name = d.path.file_name().map_or_else(|| d.url.clone(), |n| n.to_string_lossy().into_owned());
+    let progress = match d.total.filter(|&total| total > 0) {
+        Some(total) => format!("{} of {}", size(d.received), size(total)),
+        None => size(d.received),
+    };
+    let status = match d.state {
+        DownloadState::Running => progress,
+        DownloadState::Done => size(d.received),
+        DownloadState::Cancelled => "Cancelled".to_owned(),
+        DownloadState::Failed => "Didn’t finish".to_owned(),
+    };
+    let from = display_url(&d.url).split('/').next().unwrap_or_default().to_owned();
+    let mut line = row()
+        .w_full()
+        .py(10.0)
+        .gap(14.0)
+        .center_y()
+        .child(glyph(Glyph::Download, if d.state == DownloadState::Running { t.accent } else { t.muted }))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(text(name).font(BODY).color(t.text).truncate())
+                .child(text(format!("{status} · {from}")).font(SMALL).color(t.muted).truncate()),
+        );
+    line = match d.state {
+        DownloadState::Running => line.child(button("cancel", "Cancel", t.text, Command::CancelDownload(d.id), t)),
+        DownloadState::Done => line.child(button("reveal", "Show in folder", t.text, Command::RevealDownload(d.id), t)),
+        _ => line,
+    };
+    let done = d.total.filter(|&total| total > 0).map_or(0.0, |total| d.received as f32 / total as f32);
+    let rule = if d.state == DownloadState::Running {
+        row()
+            .w_full()
+            .h(2.0)
+            .fill(t.hairline)
+            .child(el().h(2.0).grow(done.clamp(0.001, 1.0)).fill(t.accent))
+            .child(el().h(2.0).grow((1.0 - done).max(0.001)))
+    } else {
+        hairline(t)
+    };
+    col().key(format!("download-{}", d.id)).w_full().child(line).child(rule)
+}
+
+fn size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if value < 10.0 { format!("{value:.1} {}", UNITS[unit]) } else { format!("{value:.0} {}", UNITS[unit]) }
+}
+
+fn retitle_row(edit: &TextEdit, t: &Theme) -> El {
+    row()
+        .key("retitle")
+        .w_full()
+        .h(38.0)
+        .px(12.0)
+        .gap(12.0)
+        .center_y()
+        .radius(RADIUS)
+        .fill(t.well)
+        .border(1.0, t.accent)
+        .child(glyph(Glyph::Bookmark, t.muted))
+        .child(
+            field(edit, "retitle-input", "Bookmark name", LABEL, t)
+                .grow(1.0)
+                .on_edit_opt(|s: &mut Shell| s.retitle.as_mut().map(|(_, edit)| edit))
+                .on_submit(|s: &mut Shell, tx: &mut Tx| s.finish_retitle(true, tx))
+                .on_focus_lost(|s: &mut Shell, tx: &mut Tx| s.finish_retitle(true, tx)),
+        )
+}
+
+// Resources.
+
+fn resources(s: &Shell, t: &Theme) -> El {
+    page("Resources", |mut column| {
+        column = column.child(heading("Resources", t));
+        let processes = &s.usage.processes;
+        if processes.is_empty() {
+            return column.child(empty("Nothing has been measured yet.", t));
+        }
+        let memory: u64 = processes.iter().map(|(p, _)| p.memory).sum();
+        let cpu: Option<f64> = processes.iter().filter_map(|(_, share)| *share).reduce(|a, b| a + b);
+        let count = match processes.len() {
+            1 => "1 process".to_owned(),
+            n => format!("{n} processes"),
+        };
+        let used = cpu.map_or_else(String::new, |cpu| format!(" · {} of the processor", percent(cpu)));
+        let total = format!("{} in {count}{used}", size(memory));
+        column = column.child(text(total).key("total").font(BODY).color(t.muted).mt(6.0)).child(section("Tabs", t));
+        for workspace in s.browser.workspaces() {
+            for tab in workspace.tabs().iter().filter(|tab| tab.location().is_web()) {
+                column = column.child(tab_state(s, tab, t));
+            }
+        }
+        column = column.child(section("Processes", t));
+        let most = processes.iter().map(|(p, _)| p.memory).max().unwrap_or(1).max(1);
+        for (process, share) in processes {
+            let part = (process.memory as f32 / most as f32).clamp(0.005, 1.0);
+            let bar = row()
+                .grow(1.0)
+                .h(4.0)
+                .radius(2.0)
+                .fill(t.field)
+                .child(el().h(4.0).radius(2.0).grow(part).fill(t.accent))
+                .child(el().h(4.0).grow((1.0 - part).max(0.001)));
+            let figure = |value: String| text(value).font(LABEL).color(t.muted).w(72.0).align(Align::End);
+            column = column.child(
+                row()
+                    .key(format!("process-{}", process.id))
+                    .w_full()
+                    .h(32.0)
+                    .gap(14.0)
+                    .center_y()
+                    .child(text(process.role).font(LABEL).color(t.text).w(150.0).truncate())
+                    .child(bar)
+                    .child(figure(size(process.memory)))
+                    .child(figure(share.map_or_else(String::new, percent))),
+            );
+        }
+        column.child(
+            text("Memory is what only that process uses. A website can have several processes, or share one.")
+                .font(SMALL)
+                .color(t.muted)
+                .wrap()
+                .mt(12.0),
+        )
+    })
+}
+
+fn tab_state(s: &Shell, tab: &Tab, t: &Theme) -> El {
+    let id = tab.id();
+    let shown = s.shown().contains(&id);
+    let (state, idle) = match s.pages.get(&id).map(|page| page.rest) {
+        None => ("Not loaded", false),
+        Some(_) if shown => ("On screen", false),
+        Some(Rest::Paused { .. }) => ("Paused", true),
+        Some(_) => ("Running out of sight", true),
+    };
+    let line = row()
+        .key(format!("state-{}", id.get()))
+        .w_full()
+        .h(34.0)
+        .gap(12.0)
+        .center_y()
+        .child(text(tab.title()).font(LABEL).color(t.text).grow(1.0).min_w(0.0).truncate())
+        .child(text(state).font(LABEL).color(t.muted));
+    if idle { line.child(button("unload", "Unload", t.text, Command::Unload(id), t).h(26.0)) } else { line }
+}
+
+fn percent(share: f64) -> String {
+    format!("{:.1}%", share * 100.0)
 }
 
 // About.

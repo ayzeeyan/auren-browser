@@ -1,7 +1,7 @@
 //! Drives the real view headlessly: layout, input and state together.
 
-use auren_core::{Appearance, Browser, InternalPage, Location, TabId, ThemePreference};
-use auren_ui::{Command, Engine, EngineEvent, Opening, Placed, Shell, app};
+use auren_core::{Appearance, Browser, InternalPage, Location, Memory, TabId, ThemePreference};
+use auren_ui::{Command, Download, DownloadState, Engine, EngineEvent, Opening, Placed, Process, Shell, app};
 use rune::{Env, Key, KeyEvent, Mods, NativeView, Runtime, Waker};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -355,6 +355,32 @@ impl Engine for Fake {
     }
     fn focus(&mut self, _: TabId) {}
     fn unfocus(&mut self) {}
+    fn set_muted(&mut self, tab: TabId, muted: bool) {
+        self.note(format!("mute {} {muted}", tab.get()));
+    }
+    fn print(&mut self, _: TabId) {}
+    fn find(&mut self, _: TabId, text: &str) {
+        self.note(format!("find {text}"));
+    }
+    fn find_next(&mut self, _: TabId, forward: bool) {
+        self.note(format!("find-next {forward}"));
+    }
+    fn pause(&mut self, tab: TabId) {
+        self.note(format!("pause {}", tab.get()));
+    }
+    fn set_dark(&mut self, _: Option<bool>) {}
+    fn processes(&self) -> Vec<Process> {
+        Vec::new()
+    }
+    fn cancel_download(&mut self, id: u64) {
+        self.note(format!("cancel {id}"));
+    }
+    fn reveal(&mut self, path: &std::path::Path) {
+        self.note(format!("reveal {}", path.display()));
+    }
+    fn clear_site_data(&mut self) {
+        self.note("clear".into());
+    }
     fn place(&self, _: &[Placed]) {}
     fn set_visible(&mut self, _: &[TabId]) {}
     fn poll(&mut self) -> Vec<(TabId, EngineEvent)> {
@@ -415,4 +441,208 @@ fn a_restored_web_tab_loads_at_startup_and_failures_can_be_retried() {
     assert!(rt.state.browser().library.visits().next().is_none(), "a failure is not a visit");
     click(&mut rt, "retry");
     assert_eq!(log.borrow().orders, [load.clone(), load]);
+}
+
+/// One web tab with a page, and a blank tab after it. The web tab is active.
+fn one_page() -> (Runtime<Shell>, Rc<RefCell<Log>>, TabId) {
+    let mut b = Browser::default();
+    let id = b.active();
+    b.navigate(id, web("https://a.example")).unwrap();
+    b.open_tab(Location::default());
+    b.select_tab(id).unwrap();
+    let (rt, log) = with_engine(b);
+    log.borrow_mut().orders.clear();
+    (rt, log, id)
+}
+
+fn tell(rt: &mut Runtime<Shell>, log: &Rc<RefCell<Log>>, id: TabId, event: EngineEvent) {
+    log.borrow_mut().events.push((id, event));
+    rt.frame(FRAME);
+    rest(rt);
+}
+
+#[test]
+fn find_sends_what_is_typed_and_escape_clears_it() {
+    let (mut rt, log, id) = one_page();
+    ctrl(&mut rt, 'f');
+    type_text(&mut rt, "ab");
+    assert_eq!(log.borrow().orders, ["find a", "find ab"]);
+    tell(&mut rt, &log, id, EngineEvent::Matches { current: 1, count: 3 });
+    log.borrow_mut().orders.clear();
+    plain(&mut rt, Key::Enter);
+    press(&mut rt, Key::Enter, Mods { shift: true, ..Mods::default() });
+    plain(&mut rt, Key::Escape);
+    assert_eq!(log.borrow().orders, ["find-next true", "find-next false", "find "]);
+    assert!(rt.find("find-input").is_none());
+}
+
+#[test]
+fn leaving_the_tab_closes_find() {
+    let (mut rt, log, _) = one_page();
+    ctrl(&mut rt, 'f');
+    type_text(&mut rt, "a");
+    press(&mut rt, Key::Tab, Mods { cmd: true, ..Mods::default() });
+    assert_eq!(log.borrow().orders, ["find a", "find "]);
+    // There is nothing to search on a blank tab.
+    ctrl(&mut rt, 'f');
+    assert!(rt.find("find-input").is_none());
+}
+
+fn count(log: &Rc<RefCell<Log>>, order: &str) -> usize {
+    log.borrow().orders.iter().filter(|o| o.starts_with(order)).count()
+}
+
+/// Lets this many seconds pass.
+fn pass(rt: &mut Runtime<Shell>, seconds: u32) {
+    for _ in 0..seconds / 10 {
+        rt.frame(10.0);
+    }
+}
+
+fn hide_page(rt: &mut Runtime<Shell>, memory: Memory) {
+    rt.update(|s, tx| s.run(Command::SetMemory(memory), tx));
+    pass(rt, 100);
+    rt.update(|s, tx| s.run(Command::SelectLast, tx));
+}
+
+#[test]
+fn a_page_rests_only_out_of_sight_and_in_silence() {
+    let (mut rt, log, id) = one_page();
+    tell(&mut rt, &log, id, EngineEvent::Sound { playing: true, muted: false });
+    hide_page(&mut rt, Memory::Saver);
+    pass(&mut rt, 2000);
+    assert_eq!(count(&log, "pause"), 0);
+    tell(&mut rt, &log, id, EngineEvent::Sound { playing: false, muted: false });
+    pass(&mut rt, 100);
+    assert_eq!(count(&log, "pause"), 1);
+}
+
+#[test]
+fn a_paused_page_is_unloaded_later_and_loads_again_when_selected() {
+    let (mut rt, log, id) = one_page();
+    hide_page(&mut rt, Memory::Saver);
+    pass(&mut rt, 100);
+    tell(&mut rt, &log, id, EngineEvent::Paused { paused: true, edited: false });
+    assert_eq!(count(&log, "close"), 0);
+    pass(&mut rt, 1000);
+    assert_eq!(count(&log, "close"), 1);
+    assert_eq!(count(&log, "navigate"), 0);
+    rt.update(|s, tx| s.run(Command::SelectTab(id), tx));
+    assert_eq!(count(&log, "navigate"), 1);
+}
+
+#[test]
+fn a_page_with_something_typed_is_never_unloaded() {
+    let (mut rt, log, id) = one_page();
+    hide_page(&mut rt, Memory::Saver);
+    pass(&mut rt, 100);
+    tell(&mut rt, &log, id, EngineEvent::Paused { paused: true, edited: true });
+    pass(&mut rt, 10_000);
+    assert_eq!(count(&log, "close"), 0);
+}
+
+#[test]
+fn a_pinned_page_is_never_unloaded() {
+    let (mut rt, log, id) = one_page();
+    rt.update(|s, tx| s.run(Command::SetPinned(id, true), tx));
+    hide_page(&mut rt, Memory::Saver);
+    pass(&mut rt, 100);
+    tell(&mut rt, &log, id, EngineEvent::Paused { paused: true, edited: false });
+    pass(&mut rt, 10_000);
+    assert_eq!(count(&log, "close"), 0);
+}
+
+#[test]
+fn performance_never_rests_a_page() {
+    let (mut rt, log, _) = one_page();
+    hide_page(&mut rt, Memory::Performance);
+    pass(&mut rt, 20_000);
+    assert_eq!(count(&log, "pause"), 0);
+}
+
+#[test]
+fn a_bookmark_can_be_renamed() {
+    let (mut rt, _, _) = one_page();
+    ctrl(&mut rt, 'd');
+    rt.update(|s, tx| s.run(Command::ShowPage(InternalPage::Bookmarks), tx));
+    rt.frame(FRAME);
+    rest(&mut rt);
+    click(&mut rt, "row-0/rename");
+    type_text(&mut rt, "Mine");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.browser().library.bookmarks()[0].title, "Mine");
+}
+
+#[test]
+fn settings_are_filtered() {
+    let (mut rt, _, _) = one_page();
+    ctrl(&mut rt, ',');
+    assert!(rt.find("Theme").is_some());
+    click(&mut rt, "filter");
+    type_text(&mut rt, "cookies");
+    assert!(rt.find("Theme").is_none());
+    assert!(rt.find("clear-site-data").is_some());
+}
+
+#[test]
+fn focus_mode_leaves_only_the_page() {
+    let (mut rt, _, _) = one_page();
+    ctrl_shift(&mut rt, 'f');
+    assert!(rt.find("sidebar").is_none() && rt.find("toolbar").is_none());
+    press(&mut rt, Key::Function(11), Mods::default());
+    assert!(rt.find("sidebar").is_some());
+}
+
+#[test]
+fn a_page_that_plays_can_be_muted_from_its_tab() {
+    let (mut rt, log, id) = one_page();
+    let key = format!("tab-{}/sound", id.get());
+    assert!(rt.find(&key).is_none());
+    tell(&mut rt, &log, id, EngineEvent::Sound { playing: true, muted: false });
+    click(&mut rt, &key);
+    assert_eq!(log.borrow().orders, [format!("mute {} true", id.get())]);
+}
+
+#[test]
+fn downloads_are_listed_cancelled_and_revealed() {
+    let (mut rt, log, id) = one_page();
+    let mut download = Download {
+        id: 7,
+        path: "C:/d/file.zip".into(),
+        url: "https://a.example/file.zip".into(),
+        received: 10,
+        total: Some(100),
+        state: DownloadState::Running,
+    };
+    tell(&mut rt, &log, id, EngineEvent::Download(download.clone()));
+    click(&mut rt, "downloads");
+    assert_eq!(url(&rt), "auren://downloads");
+    click(&mut rt, "download-7/cancel");
+    download.state = DownloadState::Done;
+    tell(&mut rt, &log, id, EngineEvent::Download(download));
+    click(&mut rt, "download-7/reveal");
+    let orders = log.borrow().orders.clone();
+    assert_eq!(orders[orders.len() - 2..], ["cancel 7", "reveal C:/d/file.zip"]);
+    click(&mut rt, "clear-downloads");
+    assert!(rt.find("download-7").is_none());
+}
+
+#[test]
+fn full_screen_video_has_the_window_to_itself() {
+    let (mut rt, log, id) = one_page();
+    tell(&mut rt, &log, id, EngineEvent::FullScreen(true));
+    assert!(rt.find("sidebar").is_none());
+    tell(&mut rt, &log, id, EngineEvent::FullScreen(false));
+    assert!(rt.find("sidebar").is_some());
+}
+
+#[test]
+fn site_data_is_cleared_only_after_asking() {
+    let (mut rt, log, _) = one_page();
+    rt.update(|s, tx| s.run(Command::ClearSiteData, tx));
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert!(log.borrow().orders.is_empty());
+    click(&mut rt, "confirm/proceed");
+    assert_eq!(log.borrow().orders, ["clear"]);
 }

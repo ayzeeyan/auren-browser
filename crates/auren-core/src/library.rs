@@ -55,6 +55,13 @@ impl Library {
         true
     }
 
+    /// An empty title falls back to the address.
+    pub fn rename_bookmark(&mut self, url: &str, title: &str) {
+        if let Some(bookmark) = self.bookmarks.iter_mut().find(|b| b.url == url) {
+            title.trim().clone_into(&mut bookmark.title);
+        }
+    }
+
     pub fn remove_bookmark(&mut self, url: &str) -> bool {
         let before = self.bookmarks.len();
         self.bookmarks.retain(|b| b.url != url);
@@ -81,6 +88,15 @@ impl Library {
         if let Some(visit) = self.visits.iter_mut().rev().take(20).find(|v| v.url == url) {
             title.clone_into(&mut visit.title);
         }
+    }
+
+    /// Forgets every visit at or after `from`.
+    pub fn forget_since(&mut self, from: u64) {
+        self.visits.retain(|v| v.at < from);
+    }
+
+    pub fn remove_visit(&mut self, url: &str, at: u64) {
+        self.visits.retain(|v| v.url != url || v.at != at);
     }
 
     pub fn clear_visits(&mut self) {

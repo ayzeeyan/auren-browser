@@ -22,6 +22,10 @@ pub struct Menu {
     /// Where it opens, in window points.
     pub at: [f32; 2],
     pub selected: Option<usize>,
+    /// Whether the tab is muted, if it has a page to mute.
+    pub muted: Option<bool>,
+    /// Whether the tab has a page that could be unloaded.
+    pub idle: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,12 +64,12 @@ impl MenuItem {
 
 impl Menu {
     pub fn new(kind: MenuKind, at: [f32; 2]) -> Self {
-        Self { kind, at, selected: None }
+        Self { kind, at, selected: None, muted: None, idle: false }
     }
 
     pub fn items(&self, b: &Browser) -> Vec<MenuItem> {
         match self.kind {
-            MenuKind::Tab(id) => tab_items(id, b),
+            MenuKind::Tab(id) => tab_items(id, self.muted, self.idle, b),
             MenuKind::Workspaces => workspace_items(b),
         }
     }
@@ -79,13 +83,22 @@ impl Menu {
     }
 }
 
-fn tab_items(id: TabId, b: &Browser) -> Vec<MenuItem> {
+fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<MenuItem> {
     let Some(tab) = b.tab(id) else { return Vec::new() };
     let mut items = vec![
         MenuItem::new("New tab", Command::NewTab).keys("Ctrl T"),
         MenuItem::new("Duplicate", Command::Duplicate(id)),
         MenuItem::new(if tab.pinned() { "Unpin" } else { "Pin" }, Command::SetPinned(id, !tab.pinned())),
     ];
+    if tab.location().is_web() {
+        items.push(MenuItem::new("Copy address", Command::CopyAddress(id)));
+    }
+    if let Some(muted) = muted {
+        items.push(MenuItem::new(if muted { "Unmute" } else { "Mute" }, Command::SetMuted(id, !muted)));
+    }
+    if idle {
+        items.push(MenuItem::new("Unload", Command::Unload(id)));
+    }
     if b.workspace().split().is_some_and(|s| s.contains(id)) {
         items.push(MenuItem::new("Leave split view", Command::ExitSplit));
     } else if id == b.active() {
@@ -291,6 +304,11 @@ fn menu_card(menu: &Menu, b: &Browser, t: &Theme) -> El {
 fn confirm_card(command: &Command, b: &Browser, t: &Theme) -> El {
     let (title, body, action) = match command {
         Command::DeleteWorkspace(id) => delete_text(*id, b),
+        Command::ClearSiteData => (
+            "Clear cookies and site data?".to_owned(),
+            "You will be signed out of websites, and their caches are emptied.".to_owned(),
+            "Clear data",
+        ),
         _ => (
             "Clear all history?".to_owned(),
             "Every visit Auren has recorded is removed. Bookmarks and open tabs stay.".to_owned(),

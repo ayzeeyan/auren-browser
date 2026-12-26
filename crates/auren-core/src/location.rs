@@ -8,11 +8,14 @@ pub enum InternalPage {
     Settings,
     History,
     Bookmarks,
+    Downloads,
+    Resources,
     About,
 }
 
 impl InternalPage {
-    pub const ALL: [Self; 5] = [Self::NewTab, Self::Settings, Self::History, Self::Bookmarks, Self::About];
+    pub const ALL: [Self; 7] =
+        [Self::NewTab, Self::Settings, Self::History, Self::Bookmarks, Self::Downloads, Self::Resources, Self::About];
 
     pub fn url(self) -> &'static str {
         match self {
@@ -20,6 +23,8 @@ impl InternalPage {
             Self::Settings => "auren://settings",
             Self::History => "auren://history",
             Self::Bookmarks => "auren://bookmarks",
+            Self::Downloads => "auren://downloads",
+            Self::Resources => "auren://resources",
             Self::About => "auren://about",
         }
     }
@@ -30,6 +35,8 @@ impl InternalPage {
             Self::Settings => "Settings",
             Self::History => "History",
             Self::Bookmarks => "Bookmarks",
+            Self::Downloads => "Downloads",
+            Self::Resources => "Resources",
             Self::About => "About Auren",
         }
     }

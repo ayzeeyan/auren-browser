@@ -2,6 +2,7 @@
 
 mod command;
 mod engine;
+mod find;
 mod finder;
 mod glyph;
 mod overlay;
@@ -20,12 +21,13 @@ use auren_core::{
 };
 use rune::tok::motion;
 use rune::{
-    App, AppSpec, ColorScheme, Cx, El, Key, KeyEvent, NativeView, NativeViewDraw, TextEdit, Titlebar, Tx,
+    App, AppSpec, ColorScheme, Cx, El, Key, KeyEvent, NativeView, NativeViewDraw, Pixels, TextEdit, Titlebar, Tx,
     WindowPlacement, col, row,
 };
 
 pub use command::{Command, ZoomStep};
-pub use engine::{Engine, EngineEvent, Placed};
+pub use engine::{Download, DownloadState, Engine, EngineEvent, Icon, Placed, Process};
+use find::Find;
 use finder::Finder;
 use overlay::{Menu, MenuKind, Overlay};
 use theme::Theme;
@@ -46,6 +48,36 @@ struct Page {
     /// The address the engine is at or was last sent to.
     url: String,
     zoom: f64,
+    playing: bool,
+    muted: bool,
+    /// When the page left the screen.
+    hidden_since: Option<f64>,
+    rest: Rest,
+}
+
+/// How far a page off screen has been put to rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rest {
+    Running,
+    /// Asked to pause, with no answer yet.
+    Asked,
+    Paused {
+        edited: bool,
+    },
+}
+
+impl Page {
+    fn new() -> Self {
+        Self {
+            slot: NativeView::new(),
+            url: String::new(),
+            zoom: 1.0,
+            playing: false,
+            muted: false,
+            hidden_since: None,
+            rest: Rest::Running,
+        }
+    }
 }
 
 struct TabDrag {
@@ -69,7 +101,31 @@ pub struct Shell {
     store: Option<Box<dyn Store>>,
     unsaved_since: Option<f64>,
     started: bool,
+    find: Option<Find>,
+    /// This session's downloads, oldest first.
+    downloads: Vec<Download>,
+    /// The tab whose page has the whole screen.
+    immersed: Option<TabId>,
+    /// When a page is next due to be paused or unloaded.
+    rest_wake: f64,
+    icons: HashMap<TabId, Pixels>,
+    /// The bookmark being renamed.
+    retitle: Option<(String, TextEdit)>,
+    /// Only the page, over the whole screen.
+    focus: bool,
+    usage: Usage,
 }
+
+/// What Auren's processes use, sampled while the Resources page is on screen.
+#[derive(Default)]
+struct Usage {
+    /// Each with its share of the whole processor since the last sample.
+    processes: Vec<(Process, Option<f64>)>,
+    at: f64,
+}
+
+/// Seconds between samples.
+const SAMPLE_EVERY: f64 = 2.0;
 
 impl Drop for Shell {
     fn drop(&mut self) {
@@ -89,6 +145,16 @@ impl Shell {
 
     pub fn browser(&self) -> &Browser {
         &self.browser
+    }
+
+    /// What Auren's processes use right now.
+    pub fn processes(&self) -> Vec<Process> {
+        self.engine.as_ref().map(|engine| engine.processes()).unwrap_or_default()
+    }
+
+    /// Whether a web page is loaded behind the tab.
+    pub fn has_page(&self, id: TabId) -> bool {
+        self.pages.contains_key(&id)
     }
 
     fn has_engine(&self) -> bool {
@@ -111,6 +177,7 @@ impl Shell {
         // Destructive commands ask first; `confirm` runs them.
         let asks = match &command {
             Command::ClearHistory => self.browser.library.visits().next().is_some(),
+            Command::ClearSiteData => self.has_engine(),
             Command::DeleteWorkspace(id) => self
                 .browser
                 .workspaces()
@@ -179,6 +246,33 @@ impl Shell {
             }
             Command::Stop => self.with_engine(|engine| engine.stop(active)),
             Command::Zoom(step) => self.zoom(active, step),
+            Command::SetMuted(id, muted) => self.with_engine(|engine| engine.set_muted(id, muted)),
+            Command::CopyAddress(id) => {
+                if let Some(tab) = b.tab(id) {
+                    tx.copy(tab.location().url());
+                }
+            }
+            Command::Unload(id) => {
+                if !self.shown().contains(&id) {
+                    self.unload(id);
+                }
+            }
+            Command::Print => self.with_page(active, |engine| engine.print(active)),
+            Command::Find => {
+                if self.pages.contains_key(&active) && b.active_tab().location().is_web() {
+                    match &mut self.find {
+                        Some(find) if find.tab == active => {
+                            find.edit.focused = true;
+                            let end = find.edit.text.len();
+                            find.edit.set_selection(0, end);
+                        }
+                        _ => self.find = Some(Find::new(active)),
+                    }
+                    tx.motion(motion::SNAP);
+                }
+            }
+            Command::FindNext(forward) => self.with_page(active, |engine| engine.find_next(active, forward)),
+            Command::CloseFind => self.close_find(),
 
             Command::NewWorkspace => {
                 let id = b.add_workspace("New workspace");
@@ -211,8 +305,27 @@ impl Shell {
                     b.library.toggle_bookmark(&url, &title);
                 }
             }
+            Command::RenameBookmark(url) => {
+                if let Some(bookmark) = b.library.bookmarks().iter().find(|b| b.url == url) {
+                    let mut edit = TextEdit::new(bookmark.title.as_str());
+                    edit.focused = true;
+                    edit.set_selection(0, bookmark.title.len());
+                    self.retitle = Some((url, edit));
+                }
+            }
             Command::RemoveBookmark(url) => drop(b.library.remove_bookmark(&url)),
             Command::ClearHistory => b.library.clear_visits(),
+            Command::ClearLastHour => b.library.forget_since(unix_now().saturating_sub(3600)),
+            Command::RemoveVisit(url, at) => b.library.remove_visit(&url, at),
+            Command::ClearSiteData => self.with_engine(|engine| engine.clear_site_data()),
+            Command::CancelDownload(id) => self.with_engine(|engine| engine.cancel_download(id)),
+            Command::RevealDownload(id) => {
+                let done = |d: &&Download| d.id == id && d.state == DownloadState::Done;
+                if let Some(path) = self.downloads.iter().find(done).map(|d| d.path.clone()) {
+                    self.with_engine(|engine| engine.reveal(&path));
+                }
+            }
+            Command::ClearDownloads => self.downloads.retain(|d| d.state == DownloadState::Running),
 
             Command::ToggleSidebar => {
                 b.prefs.sidebar_open = !b.prefs.sidebar_open;
@@ -223,7 +336,15 @@ impl Shell {
                 b.prefs.sidebar_width = Preferences::SIDEBAR_DEFAULT;
                 tx.motion(motion::GLIDE);
             }
+            Command::ToggleFullScreen if self.focus => {
+                self.focus = false;
+                tx.set_full_screen(false);
+            }
             Command::ToggleFullScreen => tx.toggle_full_screen(),
+            Command::ToggleFocusMode => {
+                self.focus = !self.focus;
+                tx.set_full_screen(self.focus);
+            }
             Command::EditAddress => {
                 self.overlay = Some(Overlay::Finder(Box::new(Finder::address(b.active_tab().location()))));
                 tx.motion(motion::SNAP);
@@ -242,13 +363,21 @@ impl Shell {
             Command::SetStartup(startup) => b.prefs.startup = startup,
             Command::SetSearch(search) => b.prefs.search = search,
             Command::SetClock(on) => b.prefs.clock = on,
+            Command::SetMemory(memory) => {
+                b.prefs.memory = memory;
+                self.rest_wake = 0.0;
+            }
         }
         if self.browser.active() != active {
             self.filter = TextEdit::default();
         }
         self.sync_pages();
-        if self.overlay.is_some() || self.rename.is_some() {
+        let typing = self.overlay.is_some() || self.rename.is_some() || self.finding();
+        if typing || !self.browser.active_tab().location().is_web() {
             self.with_engine(|engine| engine.unfocus());
+        } else if self.browser.active() != active {
+            // As in any browser, a tab that was switched to has the keyboard.
+            self.focus_page();
         }
         self.changed(tx);
     }
@@ -256,6 +385,7 @@ impl Shell {
     fn set_theme(&mut self, theme: ThemePreference, tx: &mut Tx) {
         self.browser.prefs.theme = theme;
         tx.set_color_scheme(scheme(theme));
+        self.with_engine(|engine| engine.set_dark(page_scheme(theme)));
         tx.color_motion(motion::REFLOW);
     }
 
@@ -271,7 +401,12 @@ impl Shell {
     }
 
     fn open_menu(&mut self, kind: MenuKind, at: [f32; 2], tx: &mut Tx) {
-        self.overlay = Some(Overlay::Menu(Menu::new(kind, at)));
+        let mut menu = Menu::new(kind, at);
+        if let MenuKind::Tab(id) = kind {
+            menu.muted = self.pages.get(&id).map(|page| page.muted);
+            menu.idle = self.pages.contains_key(&id) && !self.shown().contains(&id);
+        }
+        self.overlay = Some(Overlay::Menu(menu));
         tx.motion(motion::SNAP);
     }
 
@@ -295,6 +430,15 @@ impl Shell {
             && keep
         {
             self.browser.rename_workspace(id, &edit.text).ok();
+            self.changed(tx);
+        }
+    }
+
+    fn finish_retitle(&mut self, keep: bool, tx: &mut Tx) {
+        if let Some((url, edit)) = self.retitle.take()
+            && keep
+        {
+            self.browser.library.rename_bookmark(&url, &edit.text);
             self.changed(tx);
         }
     }
@@ -324,6 +468,127 @@ impl Shell {
         }
     }
 
+    /// Gives an order about a tab only if a web page is showing in it.
+    fn with_page(&mut self, id: TabId, order: impl FnOnce(&mut dyn Engine)) {
+        if self.pages.contains_key(&id) && self.browser.tab(id).is_some_and(|t| t.location().is_web()) {
+            self.with_engine(order);
+        }
+    }
+
+    /// Whether the find bar has the keyboard.
+    fn finding(&self) -> bool {
+        self.find.as_ref().is_some_and(|f| f.tab == self.browser.active() && f.edit.focused)
+    }
+
+    fn close_find(&mut self) {
+        if let Some(find) = self.find.take() {
+            self.with_engine(|engine| engine.find(find.tab, ""));
+            self.focus_page();
+        }
+    }
+
+    /// Passes on what has been typed in the find bar. Returns whether anything changed.
+    fn follow_find(&mut self) -> bool {
+        let Some(find) = &mut self.find else { return false };
+        if find.edit.text == find.sent {
+            return false;
+        }
+        find.sent.clone_from(&find.edit.text);
+        (find.current, find.count) = (0, 0);
+        let (tab, text) = (find.tab, find.sent.clone());
+        self.with_engine(|engine| engine.find(tab, &text));
+        true
+    }
+
+    /// Pauses pages that have been off screen for as long as the preference allows, and later
+    /// closes them. A page that plays, downloads or holds something typed is left alone, and a
+    /// pinned tab keeps its page.
+    fn rest_pages(&mut self, now: f64, tx: &mut Tx) {
+        let shown = self.shown();
+        let memory = self.browser.prefs.memory;
+        let busy = self.downloads.iter().any(|d| d.state == DownloadState::Running);
+        let (mut pause, mut unload) = (Vec::new(), Vec::new());
+        let mut next = f64::INFINITY;
+        for (&id, page) in &mut self.pages {
+            if shown.contains(&id) {
+                page.hidden_since = None;
+                page.rest = Rest::Running;
+                continue;
+            }
+            let since = *page.hidden_since.get_or_insert(now);
+            let pinned = self.browser.tab(id).is_some_and(|tab| tab.pinned());
+            let (after, due) = match page.rest {
+                Rest::Running => (memory.pause_after(), &mut pause),
+                Rest::Paused { edited: false } if !pinned => (memory.unload_after(), &mut unload),
+                _ => continue,
+            };
+            let Some(after) = after else { continue };
+            if page.playing || busy {
+                // Looked at again later.
+                next = next.min(now + after);
+            } else if now - since >= after {
+                due.push(id);
+            } else {
+                next = next.min(since + after);
+            }
+        }
+        for id in pause {
+            if let Some(page) = self.pages.get_mut(&id) {
+                page.rest = Rest::Asked;
+            }
+            self.with_engine(|engine| engine.pause(id));
+        }
+        for id in unload {
+            self.unload(id);
+        }
+        // One timer is enough, unless something became due sooner.
+        if next.is_finite() && (self.rest_wake <= now || next < self.rest_wake - 0.5) {
+            self.rest_wake = next;
+            tx.wake_after(Duration::from_secs_f64((next - now).max(0.1)));
+        }
+    }
+
+    /// Closes a tab's page. The tab stays, and loads the page again when it is next selected.
+    fn unload(&mut self, id: TabId) {
+        if self.pages.remove(&id).is_some() {
+            self.browser.set_load(id, Load::Idle).ok();
+            self.with_engine(|engine| engine.close(id));
+        }
+    }
+
+    /// Whether an internal page is on screen.
+    fn shows(&self, page: InternalPage) -> bool {
+        let is = |id| self.browser.tab(id).is_some_and(|t| *t.location() == Location::Internal(page));
+        match self.browser.workspace().split() {
+            Some(split) => is(split.left) || is(split.right),
+            None => is(self.browser.active()),
+        }
+    }
+
+    fn sample(&mut self, now: f64) {
+        let cores = std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64);
+        let elapsed = now - self.usage.at;
+        let before = std::mem::take(&mut self.usage.processes);
+        let share = |process: &Process| {
+            let last = before.iter().find(|(p, _)| p.id == process.id)?.0.cpu;
+            // Too far apart to say anything about now.
+            (elapsed < SAMPLE_EVERY * 3.0).then(|| (process.cpu - last).max(0.0) / elapsed / cores)
+        };
+        self.usage.processes = self.processes().into_iter().map(|p| (p.clone(), share(&p))).collect();
+        self.usage.at = now;
+    }
+
+    /// Tabs on screen.
+    fn shown(&self) -> Vec<TabId> {
+        match self.browser.workspace().split() {
+            Some(split) => vec![split.left, split.right],
+            None => vec![self.browser.active()],
+        }
+        .into_iter()
+        .filter(|&id| self.browser.tab(id).is_some_and(|t| t.location().is_web()))
+        .collect()
+    }
+
     fn go(&mut self, id: TabId, location: Location) {
         let web = location.is_web();
         if self.browser.navigate(id, location).is_ok() && web {
@@ -335,8 +600,7 @@ impl Shell {
     fn load(&mut self, id: TabId) {
         let (Some(engine), Some(tab)) = (&mut self.engine, self.browser.tab(id)) else { return };
         let url = tab.location().url().to_owned();
-        let page =
-            self.pages.entry(id).or_insert_with(|| Page { slot: NativeView::new(), url: String::new(), zoom: 1.0 });
+        let page = self.pages.entry(id).or_insert_with(Page::new);
         engine.navigate(id, &page.slot, &url);
         page.url = url;
         self.browser.set_load(id, Load::Loading).ok();
@@ -355,12 +619,10 @@ impl Shell {
         if self.engine.is_none() {
             return;
         }
-        let shown: Vec<TabId> = match self.browser.workspace().split() {
-            Some(split) => vec![split.left, split.right],
-            None => vec![self.browser.active()],
-        };
-        let shown: Vec<TabId> =
-            shown.into_iter().filter(|&id| self.browser.tab(id).is_some_and(|t| t.location().is_web())).collect();
+        let shown = self.shown();
+        if self.find.as_ref().is_some_and(|f| !shown.contains(&f.tab)) {
+            self.close_find();
+        }
         for &id in &shown {
             if !self.pages.contains_key(&id) {
                 self.load(id);
@@ -371,6 +633,7 @@ impl Shell {
             self.pages.remove(&id);
             self.with_engine(|engine| engine.close(id));
         }
+        self.icons.retain(|&id, _| self.browser.tab(id).is_some());
         self.with_engine(|engine| engine.set_visible(&shown));
     }
 
@@ -381,7 +644,12 @@ impl Shell {
             .iter()
             .filter_map(|draw| {
                 let (&tab, _) = self.pages.iter().find(|(_, page)| page.slot.id() == draw.view_id)?;
-                Some(Placed { tab, rect: draw.rect, live: !draw.inert && self.overlay.is_none() })
+                Some(Placed {
+                    tab,
+                    rect: draw.rect,
+                    live: !draw.inert && self.overlay.is_none(),
+                    covered: draw.occluders.iter().map(|o| o.rect).collect(),
+                })
             })
             .collect();
         engine.place(&placed);
@@ -408,7 +676,7 @@ impl Shell {
     }
 
     fn engine_event(&mut self, id: TabId, event: EngineEvent, tx: &mut Tx) {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let now = unix_now();
         let b = &mut self.browser;
         // Late news of a tab that has closed finds nothing to change.
         match event {
@@ -425,7 +693,56 @@ impl Shell {
                     b.library.retitle_visit(&url, &title);
                 }
             }
-            EngineEvent::Started => drop(b.set_load(id, Load::Loading)),
+            EngineEvent::Started => {
+                b.set_load(id, Load::Loading).ok();
+                return;
+            }
+            EngineEvent::Icon(icon) => {
+                match icon {
+                    Some(icon) => self.icons.insert(id, Pixels::from_rgba(icon.width, icon.height, icon.rgba)),
+                    None => self.icons.remove(&id),
+                };
+                return;
+            }
+            EngineEvent::Sound { playing, muted } => {
+                if let Some(page) = self.pages.get_mut(&id) {
+                    (page.playing, page.muted) = (playing, muted);
+                }
+                return;
+            }
+            EngineEvent::FullScreen(on) => {
+                if on && b.active() == id {
+                    self.immersed = Some(id);
+                    tx.set_full_screen(true);
+                } else if !on && self.immersed == Some(id) {
+                    self.immersed = None;
+                    tx.set_full_screen(false);
+                }
+                return;
+            }
+            EngineEvent::Download(download) => {
+                match self.downloads.iter_mut().find(|d| d.id == download.id) {
+                    Some(known) => *known = download,
+                    None => self.downloads.push(download),
+                }
+                return;
+            }
+            EngineEvent::Paused { paused, edited } => {
+                if let Some(page) = self.pages.get_mut(&id).filter(|page| page.rest == Rest::Asked) {
+                    page.rest = if paused { Rest::Paused { edited } } else { Rest::Running };
+                    if !paused {
+                        // Asked again after as long as before.
+                        page.hidden_since = Some(tx.clock());
+                    }
+                }
+                return;
+            }
+            EngineEvent::Matches { current, count } => {
+                if let Some(find) = self.find.as_mut().filter(|f| f.tab == id) {
+                    (find.current, find.count) = (current, count);
+                }
+                return;
+            }
             EngineEvent::Finished => {
                 b.set_load(id, Load::Idle).ok();
                 if let Some(tab) = b.tab(id).filter(|t| t.location().url().starts_with("http")) {
@@ -446,6 +763,9 @@ impl Shell {
             }
             EngineEvent::Shortcut(command) => return self.run(command, tx),
             EngineEvent::Focused => {
+                if let Some(find) = &mut self.find {
+                    find.edit.focused = false;
+                }
                 if b.active() != id && b.workspace().split().is_some_and(|s| s.contains(id)) {
                     b.select_tab(id).ok();
                 }
@@ -456,6 +776,19 @@ impl Shell {
 }
 
 const FINDER_INPUT: &str = "finder-layer/finder/finder-field/finder-input";
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// What pages are told to prefer.
+fn page_scheme(theme: ThemePreference) -> Option<bool> {
+    match theme {
+        ThemePreference::System => None,
+        ThemePreference::Light => Some(false),
+        ThemePreference::Dark => Some(true),
+    }
+}
 
 fn scheme(theme: ThemePreference) -> ColorScheme {
     match theme {
@@ -469,6 +802,10 @@ fn scheme(theme: ThemePreference) -> ColorScheme {
 fn on_key_capture(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.rename.is_some() && event.key == Key::Escape {
         s.finish_rename(false, tx);
+        return true;
+    }
+    if s.retitle.is_some() && event.key == Key::Escape {
+        s.finish_retitle(false, tx);
         return true;
     }
     let step = match event.key {
@@ -511,6 +848,19 @@ fn on_key_capture(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
         s.run(Command::Dismiss, tx);
         return true;
     }
+    if s.finding() {
+        match event.key {
+            Key::Enter => {
+                s.apply(Command::FindNext(!event.mods.shift), tx);
+                return true;
+            }
+            Key::Escape => {
+                s.run(Command::CloseFind, tx);
+                return true;
+            }
+            _ => {}
+        }
+    }
     let Some(command) = Command::from_key(event) else { return false };
     s.run(command, tx);
     true
@@ -537,7 +887,9 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
     if !s.started {
         s.started = true;
         // Caption buttons and native parts follow the saved theme from the first frame.
-        tx.set_color_scheme(scheme(s.browser.prefs.theme));
+        let theme = s.browser.prefs.theme;
+        tx.set_color_scheme(scheme(theme));
+        s.with_engine(|engine| engine.set_dark(page_scheme(theme)));
     }
     if let Some(Overlay::Finder(finder)) = &mut s.overlay {
         changed |= finder.notice_typing();
@@ -547,8 +899,19 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
         s.engine_event(id, event, tx);
         changed = true;
     }
+    changed |= s.follow_find();
+    if s.immersed.is_some_and(|id| id != s.browser.active()) {
+        s.immersed = None;
+        tx.set_full_screen(false);
+    }
+    s.rest_pages(now, tx);
     if s.unsaved_since.is_some_and(|since| now - since >= SAVE_AFTER) {
         s.save();
+    }
+    if s.shows(InternalPage::Resources) && now >= s.usage.at + SAMPLE_EVERY {
+        s.sample(now);
+        tx.wake_after(Duration::from_secs_f64(SAMPLE_EVERY));
+        changed = true;
     }
     // The clock only runs while it is on screen.
     if s.browser.prefs.clock && s.browser.active_tab().location().is_new_tab() && now >= s.clock_due {
@@ -570,6 +933,14 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         Motion::System => {}
         Motion::Full => cx.reduced_motion(false),
         Motion::Reduced => cx.reduced_motion(true),
+    }
+    if let Some(slot) = s.immersed.filter(|&id| id == s.browser.active()).and_then(|id| s.slot(id)) {
+        return stage::alone(slot);
+    }
+    if s.focus {
+        let stage = stage::view(s, cx.window_size().0, 0.0, &t);
+        let root = row().w_full().h_full().fill(t.frame).child(stage);
+        return root.children(overlay::view(s, 0.0, cx.chrome_insets(), &t));
     }
     let sidebar_w = sidebar::width(prefs);
     let stage_w = (cx.window_size().0 - sidebar_w).max(0.0);

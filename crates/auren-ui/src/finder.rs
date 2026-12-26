@@ -183,12 +183,16 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
     if browser.active_tab().location().is_web() {
         all.push(offer(Glyph::Bookmark, "Bookmark this page", "Ctrl D", Command::ToggleBookmark));
         all.push(offer(Glyph::Reload, "Reload page", "Ctrl R", Command::Reload));
+        all.push(offer(Glyph::Search, "Find in page", "Ctrl F", Command::Find));
+        all.push(offer(Glyph::Page, "Print", "Ctrl P", Command::Print));
+        all.push(offer(Glyph::Page, "Copy address", "", Command::CopyAddress(active)));
     }
     for page in InternalPage::ALL.into_iter().filter(|&p| p != InternalPage::NewTab) {
         all.push(offer(page_glyph(page), page.title(), "Page", Command::ShowPage(page)));
     }
     all.push(offer(Glyph::Sidebar, "Toggle sidebar", "Ctrl B", Command::ToggleSidebar));
     all.push(offer(Glyph::Sidebar, "Toggle full screen", "F11", Command::ToggleFullScreen));
+    all.push(offer(Glyph::Page, "Focus mode", "Ctrl Shift F", Command::ToggleFocusMode));
     for theme in ThemePreference::ALL {
         all.push(offer(Glyph::Theme, &format!("Theme: {}", theme.name()), "", Command::SetTheme(theme)));
     }
@@ -220,6 +224,8 @@ fn page_glyph(page: InternalPage) -> Glyph {
         InternalPage::Settings => Glyph::Settings,
         InternalPage::History => Glyph::History,
         InternalPage::Bookmarks => Glyph::Bookmark,
+        InternalPage::Downloads => Glyph::Download,
+        InternalPage::Resources => Glyph::Gauge,
         InternalPage::About => Glyph::Info,
     }
 }

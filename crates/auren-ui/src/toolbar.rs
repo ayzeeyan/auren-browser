@@ -5,6 +5,8 @@ use rune::{ChromeInsets, El, row, text};
 
 use crate::Shell;
 use crate::command::Command;
+use crate::engine::DownloadState;
+use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph};
 use crate::theme::{LABEL, TOOLBAR_H, Theme};
 use crate::widgets::{icon_button, runs};
@@ -33,11 +35,26 @@ pub fn view(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
         .child(icon_button("forward", "Forward", Glyph::Forward, tab.can_go_forward().then_some(Command::Forward), t))
         .child(reload)
         .child(row().key("address-slot").grow(1.0).min_w(0.0).justify_center().px(10.0).child(address(tab, t)))
+        .children(downloads(s, t))
         .child(bookmark(s, tab, t))
         .child(match s.browser.workspace().split() {
             Some(_) => icon_button("split", "Leave split view", Glyph::Split, Some(Command::ExitSplit), t),
             None => icon_button("split", "Split view", Glyph::Split, Some(Command::SplitNew), t),
         })
+}
+
+/// Only there once something has been downloaded, and lit while something is coming in.
+fn downloads(s: &Shell, t: &Theme) -> Option<El> {
+    let running = s.downloads.iter().filter(|d| d.state == DownloadState::Running).count();
+    let label = match running {
+        0 => "Downloads".to_owned(),
+        1 => "Downloads: 1 in progress".to_owned(),
+        n => format!("Downloads: {n} in progress"),
+    };
+    let command = Some(Command::ShowPage(InternalPage::Downloads));
+    let button = icon_button("downloads", &label, Glyph::Download, command, t);
+    let button = if running > 0 { button.border(1.0, t.accent) } else { button };
+    (!s.downloads.is_empty()).then_some(button)
 }
 
 fn bookmark(s: &Shell, tab: &Tab, t: &Theme) -> El {
@@ -51,8 +68,11 @@ fn address(tab: &Tab, t: &Theme) -> El {
     let url = tab.location().url();
     let (icon, shown, ink) = match tab.location() {
         Location::Internal(InternalPage::NewTab) => (Glyph::Search, "Search or enter address", t.muted),
-        Location::Internal(page) => (Glyph::Page, page.title(), t.text),
-        Location::Web(url) if url.starts_with("https:") => (Glyph::Lock, display_url(url), t.text),
+        Location::Internal(page) => (location_glyph(tab.location()), page.title(), t.text),
+        // Nothing is known to be secure about a page that did not arrive.
+        Location::Web(url) if url.starts_with("https:") && !matches!(tab.load, Load::Failed(_)) => {
+            (Glyph::Lock, display_url(url), t.text)
+        }
         Location::Web(url) => (Glyph::Info, display_url(url), t.text),
     };
     let field = row()

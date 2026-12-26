@@ -1,38 +1,43 @@
 //! Where pages are: one, or two side by side.
 
 use auren_core::{Load, Location, Split, Tab, display_url};
-use rune::{Align, Cursor, Drag, El, Phase, Tx, col, el, row, text};
+use rune::{Align, Cursor, Drag, El, NativeView, Phase, Tx, col, el, row, text};
 
 use crate::Shell;
 use crate::command::Command;
 use crate::glyph::{Glyph, glyph};
-use crate::pages;
 use crate::theme::{BODY, HEADING, RADIUS, STAGE_RADIUS, Theme};
 use crate::widgets::{button, runs};
+use crate::{find, pages};
 
 const DIVIDER_W: f32 = 9.0;
 
 pub fn view(s: &Shell, stage_w: f32, sidebar_w: f32, t: &Theme) -> El {
+    let radius = if s.focus { 0.0 } else { STAGE_RADIUS };
     let stage = row()
         .key("stage")
         .role("main")
         .grow(1.0)
         .w_full()
         .min_h(0.0)
-        .corners([STAGE_RADIUS, 0.0, 0.0, 0.0])
-        .clip_corners([STAGE_RADIUS, 0.0, 0.0, 0.0])
+        .corners([radius, 0.0, 0.0, 0.0])
+        .clip_corners([radius, 0.0, 0.0, 0.0])
         .fill(t.stage)
         .shadow(0.0, 12.0, t.shadow);
     let workspace = s.browser.workspace();
     let Some(split) = workspace.split() else {
-        return stage.child(page(s, s.browser.active_tab(), t).grow(1.0));
+        return stage.child(page(s, s.browser.active_tab(), t).grow(1.0)).children(find::view(s, t));
     };
     let (Some(left), Some(right)) = (s.browser.tab(split.left), s.browser.tab(split.right)) else {
         return stage;
     };
     let room = (stage_w - DIVIDER_W).max(0.0);
     let left_w = (room * split.ratio).round();
-    stage.child(pane(s, left, t).w(left_w)).child(divider(sidebar_w, room, t)).child(pane(s, right, t).w(room - left_w))
+    stage
+        .child(pane(s, left, t).w(left_w))
+        .child(divider(sidebar_w, room, t))
+        .child(pane(s, right, t).w(room - left_w))
+        .children(find::view(s, t))
 }
 
 /// One side of a split. A line along the top marks the side with the focus.
@@ -79,6 +84,11 @@ fn page(s: &Shell, tab: &Tab, t: &Theme) -> El {
     };
     // A different page is a different element, so none inherits another's scroll position or focus.
     page.key(format!("page-{}-{kind}", tab.id().get())).min_w(0.0).h_full()
+}
+
+/// A page alone in the window, for full-screen video.
+pub fn alone(slot: &NativeView) -> El {
+    el().key("alone").w_full().h_full().native_view_under(slot)
 }
 
 fn failed(url: &str, reason: &str, t: &Theme) -> El {

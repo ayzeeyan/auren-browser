@@ -1,7 +1,9 @@
 //! Workspaces and tabs.
 
 use auren_core::{Preferences, Tab, TabId, Workspace};
-use rune::{Cursor, Drag, El, Phase, PointerPress, ScrollSpec, Side, TextEdit, Tx, col, el, row, spacer, text};
+use rune::{
+    Cursor, Drag, El, Phase, PointerPress, ScrollSpec, Side, SurfaceFit, TextEdit, Tx, col, el, row, spacer, text,
+};
 
 use crate::command::Command;
 use crate::finder::location_glyph;
@@ -139,7 +141,10 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
             s.open_menu(MenuKind::Tab(id), [at.x, at.y], tx);
         })
         .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_tab(s, id, d, tx))
-        .child(glyph(icon, if active { t.accent } else { t.muted }))
+        .child(match s.icons.get(&id).filter(|_| tab.location().is_web()) {
+            Some(pixels) => el().size(16.0, 16.0).shrink_by(0.0).radius(3.0).pixels_fit(pixels, SurfaceFit::Fit),
+            None => glyph(icon, if active { t.accent } else { t.muted }),
+        })
         .child(title);
     if active {
         item = item.fill(t.raised);
@@ -148,6 +153,11 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     }
     if !open {
         return item.help(tab.title()).help_side(Side::Right);
+    }
+    if let Some(page) = s.pages.get(&id).filter(|p| p.playing || p.muted) {
+        let (label, icon) = if page.muted { ("Unmute", Glyph::Muted) } else { ("Mute", Glyph::Sound) };
+        let command = Command::SetMuted(id, !page.muted);
+        item = item.child(row_button("sound", format!("{label} {}", tab.title()), icon, t.accent, command, t));
     }
     if tab.pinned() {
         return item.child(el().key("pin").child(glyph(Glyph::Pin, t.disabled)));
