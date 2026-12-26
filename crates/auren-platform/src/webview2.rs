@@ -611,6 +611,18 @@ fn connect_extras(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>
     connect_full_screen(core, tab, shared).ok();
     connect_downloads(core, tab, shared).ok();
     connect_find(core, tab, shared).ok();
+    refuse_other_programs(core).ok();
+}
+
+/// Frames can link to schemes that belong to other programs. None is started.
+fn refuse_other_programs(core: &ICoreWebView2) -> Result<()> {
+    let mut token = 0;
+    let launching = LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, args| {
+        // SAFETY: live arguments on their own thread.
+        args.map_or(Ok(()), |args| unsafe { args.SetCancel(true) })
+    }));
+    // SAFETY: a live page on its own thread, and `token` is a local.
+    unsafe { core.cast::<ICoreWebView2_18>()?.add_LaunchingExternalUriScheme(&launching, &mut token) }
 }
 
 fn connect_icon(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {

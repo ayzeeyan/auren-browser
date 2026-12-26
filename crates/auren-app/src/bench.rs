@@ -4,6 +4,7 @@
 //! Script: launch, toggle the sidebar repeatedly, rest, write JSON, quit. With `AUREN_BENCH_TABS`
 //! set to a count, a space and one or more addresses, it measures that many web tabs instead.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
@@ -145,6 +146,8 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
 
 /// The private memory of every process of Auren's, and the processor time they have used.
 struct Sample {
+    /// Private bytes by what the processes are for.
+    roles: BTreeMap<&'static str, u64>,
     processes: usize,
     memory: u64,
     cpu: f64,
@@ -154,7 +157,12 @@ fn sample(handle: &AppHandle<Shell>) -> Sample {
     let (send, receive) = mpsc::channel();
     handle.update(move |shell, _| drop(send.send(shell.processes())));
     let processes = receive.recv_timeout(Duration::from_secs(20)).unwrap_or_default();
+    let mut roles = BTreeMap::new();
+    for process in &processes {
+        *roles.entry(process.role).or_insert(0) += process.memory;
+    }
     Sample {
+        roles,
         processes: processes.len(),
         memory: processes.iter().map(|p| p.memory).sum(),
         cpu: processes.iter().map(|p| p.cpu).sum(),
@@ -195,19 +203,33 @@ fn measure_tabs(handle: &AppHandle<Shell>, plan: &str) -> String {
     let loaded = settle(15);
     run(handle, |_| Some(Command::SetMemory(Memory::Saver)));
     let paused = settle(50);
-    for _ in 0..count {
-        run(handle, |shell| {
-            let active = shell.browser().active();
-            let idle = |id: &TabId| *id != active && shell.has_page(*id);
-            shell.browser().all_tabs().map(|tab| tab.id()).find(idle).map(Command::Unload)
-        });
-    }
+    let unload_all = || {
+        for _ in 0..count {
+            run(handle, |shell| {
+                let active = shell.browser().active();
+                let idle = |id: &TabId| *id != active && shell.has_page(*id);
+                shell.browser().all_tabs().map(|tab| tab.id()).find(idle).map(Command::Unload)
+            });
+        }
+    };
+    unload_all();
     let unloaded = settle(10);
+    // Around once more: what grows again is lost, what does not is kept for reuse.
+    run(handle, |_| Some(Command::SetMemory(Memory::Performance)));
+    for _ in 0..count {
+        run(handle, |_| Some(Command::SelectRelative(1)));
+        sleep(Duration::from_millis(700));
+    }
+    unload_all();
+    let again = settle(10);
     let line = |name: &str, (sample, cpu): &(Sample, f64)| {
+        let roles: Vec<String> =
+            sample.roles.iter().map(|(role, bytes)| format!("\"{role}\": {}", mb(Some(*bytes)))).collect();
         format!(
-            "  \"{name}\": {{\"processes\": {}, \"private_mb\": {}, \"cpu_percent_of_one_core\": {cpu:.2}}}",
+            "  \"{name}\": {{\"processes\": {}, \"private_mb\": {}, \"cpu_percent_of_one_core\": {cpu:.2}, \"by_role_mb\": {{{}}}}}",
             sample.processes,
             mb(Some(sample.memory)),
+            roles.join(", "),
         )
     };
     let parts = [
@@ -216,6 +238,7 @@ fn measure_tabs(handle: &AppHandle<Shell>, plan: &str) -> String {
         line("loaded", &loaded),
         line("paused", &paused),
         line("unloaded_but_one", &unloaded),
+        line("reloaded_and_unloaded_again", &again),
     ];
     format!("{{\n{}\n}}\n", parts.join(",\n"))
 }

@@ -646,3 +646,15 @@ fn site_data_is_cleared_only_after_asking() {
     click(&mut rt, "confirm/proceed");
     assert_eq!(log.borrow().orders, ["clear"]);
 }
+
+#[test]
+fn a_website_cannot_open_files_on_this_pc() {
+    let (mut rt, log, id) = one_page();
+    let tabs = |rt: &Runtime<Shell>| rt.state.browser().workspace().tabs().len();
+    for url in ["file:///C:/secret.txt", "FILE:///C:/secret.txt", "auren://settings", "mailto:a@b.example"] {
+        tell(&mut rt, &log, id, EngineEvent::OpenTab(url.into()));
+        assert_eq!(tabs(&rt), 2, "{url}");
+    }
+    tell(&mut rt, &log, id, EngineEvent::OpenTab("https://b.example".into()));
+    assert_eq!(tabs(&rt), 3);
+}

@@ -10,6 +10,8 @@
 <button id="sound">Play a tone</button>
 <button id="full">Full screen</button>
 <a id="save" download="auren-fixture.txt">Download a file</a>
+<button id="where">Ask for location</button>
+<a href="mailto:someone@example.com">Mail link</a>
 <div id="box">Needle, needle, needle.</div>
 <script>
   const byId = (id) => document.getElementById(id);
@@ -21,6 +23,7 @@
   };
   byId("full").onclick = () => byId("box").requestFullscreen();
   byId("save").href = URL.createObjectURL(new Blob(["Auren fixture\n"]));
+  byId("where").onclick = () => navigator.geolocation.getCurrentPosition(() => {}, () => {});
   let ticks = 0;
   setInterval(() => { document.title = "Media " + ++ticks; }, 1000);
 </script>

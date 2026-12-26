@@ -1,0 +1,179 @@
+# Drives the real app with a throwaway profile and takes a screenshot after every step.
+#
+#   .\scripts\drive.ps1 -Name demo -Urls https://example.com -Steps 'size:1500,900 ctrl:F type:example enter esc'
+#
+# Steps, separated by spaces, with _ for a space inside text:
+#   size:W,H   click:X,Y   middle:X,Y   right:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
+#   ctrl:K     shift:K (Ctrl and Shift)   key:VIRTUAL_KEY   wait:SECONDS   minimize   restore
+# K is a capital letter, a digit or the number of a virtual key, such as ctrl:9 for the digit
+# and ctrl:187 for plus.
+# Coordinates are client pixels. Screenshots go to artifacts\drive.
+param(
+    [Parameter(Mandatory)][string]$Name,
+    [string[]]$Urls = @('auren://newtab'),
+    [string]$Steps = '',
+    [string]$Session,   # a session.json to start from, instead of -Urls
+    [switch]$Release,
+    [int]$Pause = 3     # seconds after each step
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$exe = Join-Path $root "target\$(if ($Release) { 'release' } else { 'debug' })\auren.exe"
+$out = Join-Path $root 'artifacts\drive'
+$data = Join-Path $env:TEMP "auren-drive-$PID"
+New-Item -ItemType Directory -Force $out, $data | Out-Null
+
+Add-Type -ReferencedAssemblies System.Drawing @'
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class Drive {
+    public struct Rect { public int Left, Top, Right, Bottom; }
+    public struct Pt { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Gui { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Move, Caret; public Rect R; }
+    public delegate bool Each(IntPtr window, IntPtr extra);
+
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(Each each, IntPtr extra);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref Pt point);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref Gui info);
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool on);
+    [DllImport("user32.dll")] public static extern bool SetKeyboardState(byte[] keys);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+
+    /// The process's largest visible window.
+    public static IntPtr Window(uint process) {
+        IntPtr found = IntPtr.Zero; long best = 0;
+        EnumWindows((window, extra) => {
+            uint owner; Rect r;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == process && IsWindowVisible(window) && GetWindowRect(window, out r)) {
+                long area = (long)(r.Right - r.Left) * (r.Bottom - r.Top);
+                if (area > best) { best = area; found = window; }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    /// The window with the keyboard: Auren's, or a page's.
+    public static IntPtr Focus(IntPtr main) {
+        uint process; var info = new Gui(); info.Size = Marshal.SizeOf(typeof(Gui));
+        GetGUIThreadInfo(GetWindowThreadProcessId(main, out process), ref info);
+        return info.Focus == IntPtr.Zero ? main : info.Focus;
+    }
+
+    static IntPtr At(int x, int y) { return (IntPtr)((y << 16) | (x & 0xFFFF)); }
+
+    public static void Click(IntPtr main, int x, int y, uint down, int held) {
+        PostMessage(main, 0x200, IntPtr.Zero, At(x, y)); Thread.Sleep(80);
+        PostMessage(main, down, (IntPtr)held, At(x, y)); Thread.Sleep(60);
+        PostMessage(main, down + 1, IntPtr.Zero, At(x, y));
+    }
+
+    public static void Wheel(IntPtr main, int x, int y, int delta) {
+        var point = new Pt { X = x, Y = y }; ClientToScreen(main, ref point);
+        PostMessage(main, 0x20A, (IntPtr)(delta << 16), At(point.X, point.Y));
+    }
+
+    public static void Type(IntPtr main, string text) {
+        foreach (char c in text) { PostMessage(Focus(main), 0x102, (IntPtr)c, (IntPtr)1); Thread.Sleep(30); }
+    }
+
+    /// Shares the app's keyboard state for a moment, so that a posted key arrives with its modifiers.
+    public static void Key(IntPtr main, int key, bool ctrl, bool shift) {
+        uint process; IntPtr target = Focus(main);
+        uint theirs = GetWindowThreadProcessId(target, out process), mine = GetCurrentThreadId();
+        AttachThreadInput(mine, theirs, true);
+        var keys = new byte[256];
+        if (ctrl) { keys[0x11] = keys[0xA2] = 0x80; }
+        if (shift) { keys[0x10] = keys[0xA0] = 0x80; }
+        SetKeyboardState(keys);
+        PostMessage(target, 0x100, (IntPtr)key, (IntPtr)1); Thread.Sleep(150);
+        SetKeyboardState(new byte[256]);
+        PostMessage(target, 0x101, (IntPtr)key, (IntPtr)0xC0000001L);
+        AttachThreadInput(mine, theirs, false);
+    }
+
+    /// From the screen, because composed pages are missing from a window's own picture.
+    public static void Shot(IntPtr main, string path) {
+        SetWindowPos(main, (IntPtr)(-1), 0, 0, 0, 0, 0x13); Thread.Sleep(250);
+        Rect r; GetClientRect(main, out r);
+        if (r.Right == 0) { return; } // minimized
+        var origin = new Pt(); ClientToScreen(main, ref origin);
+        using (var image = new Bitmap(r.Right, r.Bottom)) using (var g = Graphics.FromImage(image)) {
+            g.CopyFromScreen(origin.X, origin.Y, 0, 0, image.Size); image.Save(path);
+        }
+        SetWindowPos(main, (IntPtr)(-2), 0, 0, 0, 0, 0x13);
+    }
+}
+'@
+# A letter or digit, or the number of any other virtual key.
+function Code([string]$key) { if ($key.Length -eq 1) { [int][char]$key } else { [int]$key } }
+[void][Drive]::SetProcessDpiAwarenessContext([IntPtr](-4))
+
+if ($Session) { Copy-Item $Session "$data\session.json" }
+else {
+    $tabs = @($Urls | ForEach-Object { @{ url = $_ } })
+    @{ version = 1; active = 0; workspaces = @(@{ name = 'Personal'; active = 0; tabs = $tabs }) } |
+        ConvertTo-Json -Depth 5 | ForEach-Object { [IO.File]::WriteAllText("$data\session.json", $_) }
+}
+$env:AUREN_DATA = $data
+$app = Start-Process $exe -PassThru
+$null = $app.Handle
+$env:AUREN_DATA = $null
+Start-Sleep 6
+$window = [Drive]::Window($app.Id)
+if ($window -eq [IntPtr]::Zero) { throw 'No window appeared.' }
+[void][Drive]::ShowWindow($window, 9)
+Start-Sleep 1
+[Drive]::Shot($window, "$out\$Name-0.png")
+$index = 0
+try {
+    foreach ($step in ($Steps -split ' ' | Where-Object { $_ })) {
+        $index++
+        $verb, $rest = $step -split ':', 2
+        $n = @("$rest" -split ',')
+        switch ($verb) {
+            'size' { [void][Drive]::SetWindowPos($window, [IntPtr]0, 0, 0, [int]$n[0], [int]$n[1], 0x16) }
+            'click' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x201, 1) }
+            'right' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x204, 2) }
+            'middle' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x207, 16) }
+            'wheel' { [Drive]::Wheel($window, [int]$n[0], [int]$n[1], [int]$n[2]) }
+            'type' { [Drive]::Type($window, $rest.Replace('_', ' ')) }
+            'enter' { [Drive]::Key($window, 13, $false, $false) }
+            'esc' { [Drive]::Key($window, 27, $false, $false) }
+            'ctrl' { [Drive]::Key($window, (Code $rest), $true, $false) }
+            'shift' { [Drive]::Key($window, (Code $rest), $true, $true) }
+            'key' { [Drive]::Key($window, [int]$rest, $false, $false) }
+            'minimize' { [void][Drive]::ShowWindow($window, 6) }
+            'restore' { [void][Drive]::ShowWindow($window, 9) }
+            'wait' { Start-Sleep ([int]$rest) }
+            default { Write-Warning "Unknown step: $step" }
+        }
+        Start-Sleep $Pause
+        [Drive]::Shot($window, "$out\$Name-$index.png")
+    }
+    Copy-Item "$data\session.json" "$out\$Name-session.json"
+}
+finally {
+    [void][Drive]::PostMessage($window, 0x10, [IntPtr]0, [IntPtr]0)
+    if ($app.WaitForExit(10000)) { "Exit code $($app.ExitCode)" }
+    else { Write-Warning 'Auren did not close by itself.'; Stop-Process -Id $app.Id }
+    Start-Sleep 3
+}
+$left = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+        Where-Object { $_.CommandLine -like "*auren-drive-$PID*" })
+"Engine processes left: $($left.Count)"
+Remove-Item -Recurse -Force $data -ErrorAction SilentlyContinue
+"Screenshots: $out\$Name-*.png"

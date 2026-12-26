@@ -754,7 +754,12 @@ impl Shell {
             EngineEvent::Failed(reason) => drop(b.set_load(id, Load::Failed(reason))),
             EngineEvent::History { back, forward } => drop(b.set_engine_history(id, back, forward)),
             EngineEvent::OpenTab(url) => {
-                if let Some(location) = Location::from_url(&url).filter(Location::is_web)
+                // Only a page from this PC may open another file on it.
+                let local = |url: &str| url.starts_with("file:");
+                let from_file = b.tab(id).is_some_and(|tab| local(tab.location().url()));
+                if let Some(location) = Location::from_url(&url)
+                    .filter(Location::is_web)
+                    .filter(|l| from_file || !local(&l.url().to_ascii_lowercase()))
                     && let Ok(new) = b.open_behind(id, location)
                 {
                     b.select_tab(new).ok();
