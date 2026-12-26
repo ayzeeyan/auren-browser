@@ -1,0 +1,7 @@
+# Conservative parallelism for a 16 GB machine. Override with CARGO_BUILD_JOBS.
+[build]
+jobs = 8
+
+# The linker bundled with rustc; faster than link.exe and nothing extra to install.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"

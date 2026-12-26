@@ -1,0 +1,22 @@
+[package]
+name = "auren-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "auren"
+path = "src/main.rs"
+
+[features]
+# Rune's headless command line (--snap, --tree, --script). Development only.
+tooling = ["rune/tooling"]
+
+[dependencies]
+auren-ui.workspace = true
+procwatch.workspace = true
+rune.workspace = true
+
+[lints]
+workspace = true

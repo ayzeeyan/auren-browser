@@ -1,0 +1,17 @@
+[package]
+name = "auren-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+auren-core.workspace = true
+rune.workspace = true
+
+[dev-dependencies]
+# The same feature set as `auren-app --features tooling`, so both share one build of Rune.
+rune = { workspace = true, features = ["tooling"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/auren-core", "crates/auren-ui", "crates/auren-app"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[workspace.dependencies]
+auren-core = { path = "crates/auren-core" }
+auren-ui = { path = "crates/auren-ui" }
+
+# Both come from one repository and must share one revision. See docs/ARCHITECTURE.md before bumping.
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = [
+    "accessibility",
+    "cpu-boot",
+    "partial-damage",
+    "retained-paint",
+    "text-full",
+    "uber-shaders",
+] }
+procwatch = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Backtraces keep file and line; dependencies carry no debug info, which keeps target/ small.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
