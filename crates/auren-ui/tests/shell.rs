@@ -126,8 +126,8 @@ fn the_sidebar_springs_shut_and_stops() {
 #[test]
 fn dragging_the_sidebar_edge_resizes_within_limits() {
     let mut rt = open(SIZE);
-    rt.pointer_down(260.0, 400.0);
-    for x in [270.0, 300.0, 320.0] {
+    rt.pointer_down(272.0, 400.0);
+    for x in [280.0, 300.0, 320.0] {
         rt.pointer_move(x, 400.0);
         rt.frame(FRAME);
     }
@@ -479,7 +479,7 @@ impl Engine for Fake {
     fn clear_site_data(&mut self) {
         self.note("clear".into());
     }
-    fn place(&self, _: &[Placed]) {}
+    fn place(&self, _: &[Placed], _: Option<auren_ui::Glass>) {}
     fn set_visible(&mut self, _: &[TabId]) {}
     fn poll(&mut self) -> Vec<(TabId, EngineEvent)> {
         std::mem::take(&mut self.0.borrow_mut().events)
@@ -1323,8 +1323,8 @@ fn pinning_and_folding_keep_the_width_and_the_mode() {
     rt.pointer_move(2.0, 400.0);
     moment(&mut rt, 0.6);
     // Its edge drags like that of a pinned one, and it stays out meanwhile.
-    rt.pointer_move(266.0, 400.0);
-    rt.pointer_down(266.0, 400.0);
+    rt.pointer_move(278.0, 400.0);
+    rt.pointer_down(278.0, 400.0);
     rt.pointer_move(326.0, 400.0);
     moment(&mut rt, 1.0);
     rt.pointer_up(326.0, 400.0);
@@ -1362,6 +1362,38 @@ fn the_edge_is_dead_in_focus_mode_and_under_the_palette() {
     rt.pointer_move(2.0, 400.0);
     moment(&mut rt, 1.0);
     assert!(rt.find("panel").is_none());
+}
+
+#[test]
+fn the_address_offers_its_site_and_a_bookmark() {
+    let (mut rt, _, _) = sleek();
+    rt.pointer_move(2.0, 400.0);
+    moment(&mut rt, 0.6);
+    let page = url(&rt);
+    click(&mut rt, "bookmark");
+    assert!(rt.state.browser().library.is_bookmarked(&page));
+    click(&mut rt, "site");
+    assert!(rt.find("site-about").is_some());
+    assert!(rt.find("finder").is_none(), "the address itself was not pressed");
+    plain(&mut rt, Key::Escape);
+    moment(&mut rt, 0.5);
+    assert!(rt.find("site-about").is_none());
+    assert_eq!(url(&rt), page);
+}
+
+#[test]
+fn an_open_sidebar_has_its_tools_at_its_foot() {
+    let mut rt = open(SIZE);
+    for (key, page) in [
+        ("history", InternalPage::History),
+        ("downloads", InternalPage::Downloads),
+        ("Settings", InternalPage::Settings),
+    ] {
+        click(&mut rt, key);
+        assert_eq!(url(&rt), page.url());
+    }
+    click(&mut rt, "split");
+    assert!(rt.state.browser().workspace().split().is_some());
 }
 
 #[test]

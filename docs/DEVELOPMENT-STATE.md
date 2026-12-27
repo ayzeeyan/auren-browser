@@ -6,10 +6,10 @@ updates of its own.
 ## Now: phases 10 to 15
 Phases 4A to 9B are done; that story is in DEVELOPMENT-REPORT.md. The new brief is AUREN-NEXT.md (kept out of Git).
 - **10 Sleek mode: done.** The page has the window's width; the sidebar floats out over it from the left edge.
-- **Next: 11, the look of the panel**, with a trial of real blur over a page in isolation first. Then 12 to 15.
+- **11, the look of the panel: mostly done.** Real blur over live pages, the reference's layout, a menu for the site.
+  Left: the new tab's options. Then 12 to 15.
 
-
-    .\scripts\verify.ps1            formatting, lints, 138 tests
+    .\scripts\verify.ps1            formatting, lints, 140 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
     .\scripts\package.ps1           artifacts\package\Auren-portable.zip
@@ -19,8 +19,13 @@ Phases 4A to 9B are done; that story is in DEVELOPMENT-REPORT.md. The new brief 
 - Debug builds need the 8 MB stack set in `crates/auren-app/build.rs`.
 - Windows draws Acrylic only while the window has the focus, and not in Battery Saver, high contrast or
   with transparency turned off. It then shows a flat neutral colour.
-- Panels over pages are opaque. Rune's `backdrop_blur` sees only Rune's own drawing, and at 94% cover
-  the page's text showed through (seen in the app).
+- The floating sidebar blurs the live page behind it: `auren-platform/src/glass.rs` keeps pages in a composition tree of
+  Auren's own, with a pane that Windows blurs and tones, and Rune draws a tint and the controls above. It is committed
+  after each drawn frame, and the pane is held a frame back while it opens, or it runs ahead of the panel. The pane is
+  cut by a `RectangleClip`; with a geometry its corners were square while it moved. Seen over white, dark and
+  colourful pages, in both themes and in split view. Without glass, and over Auren's own pages, the panel is opaque.
+  Menus and cards over pages are opaque too.
+- The list's rows are not evenly spaced: a group ends with some room. `sidebar::tops` knows where each row is.
 - Rune springs sizes set with `animated_height`; absolute places and plain heights jump (measured in a test).
 - A tab keeps 25 addresses each way, its scroll position, zoom and mute through unloading and restarts. Scroll is
   noted when a page pauses, so the page open at exit starts at its top. Going back past an unload loads the address
@@ -76,7 +81,7 @@ Phases 4A to 9B are done; that story is in DEVELOPMENT-REPORT.md. The new brief 
 
 ## Tested only without a window
 Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. Importing
-and exporting bookmarks, folders, paste and go, closing duplicates. There are 138 tests.
+and exporting bookmarks, folders, paste and go, closing duplicates. There are 140 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.

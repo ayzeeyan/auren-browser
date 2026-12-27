@@ -1,6 +1,6 @@
 //! Workspaces and tabs.
 
-use auren_core::{Group, GroupId, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace};
+use auren_core::{Group, GroupId, InternalPage, Load, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace};
 use rune::{
     Color, Cursor, Drag, El, Phase, PointerPress, ScrollSpec, Side, Spring, SurfaceFit, TextEdit, Transition, Tx, col,
     el, row, spacer, text,
@@ -11,10 +11,10 @@ use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph, mark};
 use crate::overlay::MenuKind;
 use crate::theme::{
-    BAND, GUTTER, INSET, LABEL, PANEL_RADIUS, RADIUS, RAIL_W, REACH, ROW_GAP, ROW_H, SMALL, STRIP_H, STRONG, TILE_GAP,
-    TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
+    BAND, GUTTER, INSET, LABEL, PANEL_RADIUS, PANEL_TOP, RADIUS, RAIL_W, REACH, ROW_GAP, ROW_H, SMALL, STRIP_H, STRONG,
+    TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
 };
-use crate::widgets::{field, glass, panel, row_button, runs};
+use crate::widgets::{field, glass, hairline, icon_button, panel, row_button, runs};
 use crate::{Named, SELECT, Shell, TabDrag, toolbar};
 
 pub fn width(prefs: &Preferences) -> f32 {
@@ -27,7 +27,7 @@ pub fn width(prefs: &Preferences) -> f32 {
 
 /// Where the sidebar's own top left corner is.
 pub fn origin(s: &Shell) -> [f32; 2] {
-    if s.sleek() { [INSET, INSET] } else { [0.0, 0.0] }
+    if s.sleek() { [INSET, PANEL_TOP] } else { [0.0, 0.0] }
 }
 
 /// Along the window's edge, where the pointer calls a hidden sidebar out.
@@ -48,13 +48,22 @@ pub fn floating(s: &Shell, height: f32, t: &Theme) -> El {
     let width = s.browser.prefs.sidebar_width;
     let out = s.reveal.shown();
     let motion = if out { Spring::new(Reveal::IN as f32, 0.0) } else { Spring::new(Reveal::OUT as f32, 0.0) };
-    let panel = panel(el(), t)
+    // Windows blurs a web page behind it, but not one Auren drew itself.
+    let left = s.browser.workspace().split().map_or(s.browser.active(), |split| split.left);
+    let drawn = s.browser.tab(left).is_some_and(|tab| tab.location().is_web() && !matches!(tab.load, Load::Failed(_)));
+    let surface = match s.frosted.get() {
+        Some(_) if drawn => panel(el(), t).fill(t.frosted),
+        // Rune cannot blur its own drawing in a composed window, so over that the panel hides it.
+        Some(_) => panel(el(), t).fill(t.panel.alpha(1.0)),
+        None => panel(el(), t),
+    };
+    let panel = surface
         .key("panel")
         // Whole, so that the strip under it does not move the window through it.
         .hit()
-        .absolute(INSET, INSET)
+        .absolute(INSET, PANEL_TOP)
         .w(width)
-        .h(height - 2.0 * INSET)
+        .h(height - PANEL_TOP - INSET)
         .clip_rounded(PANEL_RADIUS)
         .offset(if out { 0.0 } else { -(width + 3.0 * INSET) }, 0.0)
         .offset_motion(motion)
@@ -72,6 +81,42 @@ pub fn floating(s: &Shell, height: f32, t: &Theme) -> El {
     // On its way out it takes no more presses, and Tab does not find it.
     place.child(if out { panel } else { panel.inert() })
 }
+
+/// Kept clear under the last row of a group: within its pane, and then below it.
+const FOOT: f32 = 5.0;
+const APART: f32 = 4.0;
+
+/// Where each row of the list begins, and where the next one would.
+pub(crate) fn tops(rows: &[Row]) -> Vec<f32> {
+    let mut y = 0.0;
+    let mut tops = vec![y];
+    for (i, row) in rows.iter().enumerate() {
+        y += ROW_H + ROW_GAP + if ends_group(rows, i, row) { FOOT + APART } else { 0.0 };
+        tops.push(y);
+    }
+    tops
+}
+
+/// Whether this is the last row of a group that shows its tabs.
+fn ends_group(rows: &[Row], i: usize, row: &Row) -> bool {
+    let of = |row: &Row| match row {
+        Row::Group(group) => Some(group.id()),
+        Row::Tab(tab) => tab.group(),
+    };
+    of(row).is_some() && rows.get(i + 1).is_none_or(|next| matches!(next, Row::Group(_)) || of(next) != of(row))
+}
+
+/// The row that a row picked up at `from` now lies on.
+fn row_under(tops: &[f32], from: usize, by: f32) -> usize {
+    let at = tops[from.min(tops.len() - 1)] + by;
+    let last = tops.len().saturating_sub(2);
+    (0..=last).min_by(|a, b| (tops[*a] - at).abs().total_cmp(&(tops[*b] - at).abs())).unwrap_or(0)
+}
+
+/// How far a group's tabs stand in from its edges.
+const INDENT: f32 = 5.0;
+/// Strength of the names of tabs that are not selected.
+const QUIET: f32 = 0.84;
 
 /// Labels fade while the sidebar folds, so the width spring never squeezes text.
 fn shown(open: bool) -> f32 {
@@ -113,16 +158,19 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .scroll(ScrollSpec::default())
         .transition(Transition::offset(18.0, 0.0).combined(Transition::opacity()));
     let rows = workspace.rows();
+    let tops = tops(&rows);
     // Each group lies on a pane of its own, tinted with its colour.
     for (start, row) in rows.iter().enumerate() {
         let Row::Group(group) = row else { continue };
         let own = |row: &&Row| matches!(row, Row::Tab(tab) if tab.group() == Some(group.id()));
         let count = 1 + rows[start + 1..].iter().take_while(own).count();
-        let above = el().key("above").w_full().animated_height(start as f32 * (ROW_H + ROW_GAP), SELECT).shrink_by(0.0);
-        let height = count as f32 * (ROW_H + ROW_GAP) - ROW_GAP;
-        let pane = el().key("pane").w_full().animated_height(height, SELECT).shrink_by(0.0).radius(RADIUS + 1.0);
+        let above = el().key("above").w_full().animated_height(tops[start], SELECT).shrink_by(0.0);
+        let foot = if count > 1 { FOOT } else { 0.0 };
+        let height = count as f32 * (ROW_H + ROW_GAP) - ROW_GAP + foot;
+        let pane = el().key("pane").w_full().animated_height(height, SELECT).shrink_by(0.0).radius(RADIUS + 3.0);
         let pane = if t.glows {
-            pane.fill(t.workspace(group.accent()).alpha(if t.dark { 0.085 } else { 0.11 }))
+            let tint = t.workspace(group.accent()).alpha(if t.dark { 0.075 } else { 0.10 });
+            pane.fill(tint).border_gradient(1.0, t.hairline, t.hairline.alpha(0.03))
         } else {
             pane.border(1.0, t.hairline)
         };
@@ -132,16 +180,20 @@ pub fn view(s: &Shell, t: &Theme) -> El {
     // One piece of glass for the whole list, so the selection travels instead of blinking.
     if let Some(row) = rows.iter().position(|row| matches!(row, Row::Tab(tab) if tab.id() == workspace.active())) {
         // Rune springs sizes, not places: a spacer above pushes the slab down.
-        let above =
-            el().key("selection-above").w_full().animated_height(row as f32 * (ROW_H + ROW_GAP), SELECT).shrink_by(0.0);
+        let above = el().key("selection-above").w_full().animated_height(tops[row], SELECT).shrink_by(0.0);
         let slab = glass(el().key("selection").w_full().h(ROW_H).shrink_by(0.0).radius(RADIUS), t);
-        tabs = tabs.child(col().key("selection-track").absolute(0.0, 0.0).w_full().child(above).child(slab));
+        // In a group it keeps clear of the group's own edge, on both sides.
+        let inset = if open && b.active_tab().group().is_some() { INDENT } else { 0.0 };
+        let track = col().key("selection-track").absolute(0.0, 0.0).w_full().px(inset);
+        tabs = tabs.child(track.child(above).child(slab));
     }
-    for row in rows {
-        tabs = tabs.child(match row {
+    for (i, row) in rows.iter().enumerate() {
+        let below = tops[i + 1] - tops[i] - ROW_H - ROW_GAP;
+        let line = match row {
             Row::Group(group) => group_row(s, group, workspace, open, t),
             Row::Tab(tab) => tab_row(tab, s, open, t),
-        });
+        };
+        tabs = tabs.child(if below > 0.0 { line.mb(below) } else { line });
     }
 
     col()
@@ -154,13 +206,35 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .pb(GUTTER)
         .clip_soft(0.0)
         .child(brand)
-        .children(holds_address.then(|| row().w_full().pb(8.0).child(toolbar::address(b.active_tab(), t))))
+        .children(holds_address.then(|| row().w_full().pb(8.0).child(toolbar::address(s, t))))
         .children(tiles(s, workspace, open, t))
         .child(workspace_row(s, workspace, open, t))
         .child(command_row("New tab", Glyph::Plus, Command::NewTab, open, t).mb(ROW_GAP))
         .child(tabs)
         .child(spacer())
-        .child(command_row("Settings", Glyph::Settings, Command::ShowPage(auren_core::InternalPage::Settings), open, t))
+        .child(if open { utilities(s, t) } else { command_row("Settings", Glyph::Gear, SETTINGS, open, t) })
+}
+
+const SETTINGS: Command = Command::ShowPage(InternalPage::Settings);
+
+/// What is wanted now and then, along the bottom.
+fn utilities(s: &Shell, t: &Theme) -> El {
+    let history = Some(Command::ShowPage(InternalPage::History));
+    row()
+        .key("utilities")
+        .role("toolbar")
+        .label("Tools")
+        .w_full()
+        .shrink_by(0.0)
+        .pt(8.0)
+        .gap(6.0)
+        .center_y()
+        .child(el().absolute(4.0, 0.0).w_full().pr(8.0).child(hairline(t)))
+        .child(icon_button("Settings", "Settings", Glyph::Gear, Some(SETTINGS), t))
+        .child(toolbar::downloads(s, "downloads", t))
+        .child(icon_button("history", "History", Glyph::History, history, t))
+        .child(spacer())
+        .child(toolbar::split(s, t))
 }
 
 /// Where the workspace's row ends, for its menu to open.
@@ -213,7 +287,7 @@ fn workspace_row(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> El 
 fn group_row(s: &Shell, group: &Group, workspace: &Workspace, open: bool, t: &Theme) -> El {
     let id = group.id();
     let ink = t.workspace(group.accent());
-    let chip = el().size(16.0, 16.0).center().child(el().size(10.0, 10.0).radius(3.0).fill(ink));
+    let chip = glyph(Glyph::Folder, ink);
     let base = row().w_full().h(ROW_H).shrink_by(0.0).px(10.0).gap(10.0).center_y().radius(RADIUS);
     if let Some((_, edit)) = s.rename.as_ref().filter(|(what, _)| *what == Named::Group(id) && open) {
         return base.key("group-rename").fill(t.well).border(1.0, ink).child(chip).child(
@@ -240,6 +314,7 @@ fn group_row(s: &Shell, group: &Group, workspace: &Workspace, open: bool, t: &Th
             s.open_menu(MenuKind::Group(id), [at.x, at.y], tx);
         })
         .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_group(s, id, d, tx))
+        .focus_ring(1.5, -1.5, t.accent)
         .transition(Transition::opacity())
         .child(chip)
         .child(text(group.name()).key("name").font(STRONG).color(t.text).grow(1.0).truncate().opacity(shown(open)));
@@ -249,7 +324,10 @@ fn group_row(s: &Shell, group: &Group, workspace: &Workspace, open: bool, t: &Th
     // A folded group shows whose pages are in it.
     let inside = workspace.members(id).take(if folded { 3 } else { 0 }).map(|tab| site_icon(tab, s, false, t));
     row.child(row_of_icons(inside))
-        .children(folded.then(|| text(count.to_string()).key("count").font(SMALL).color(t.muted)))
+        .children(folded.then(|| {
+            let number = text(count.to_string()).font(SMALL).color(t.muted);
+            rune::row().key("count").h(18.0).min_w(18.0).px(6.0).center().radius(9.0).fill(t.well).child(number)
+        }))
         .child(
             el().key("chevron")
                 .rotate(if folded { -std::f32::consts::FRAC_PI_2 } else { 0.0 })
@@ -265,12 +343,16 @@ fn drag_group(s: &mut Shell, id: GroupId, d: &mut Drag, tx: &mut Tx) {
     match d.phase {
         Phase::Down => {
             let was = s.browser.arrangement();
-            s.tab_drag = line(s).map(|from| TabDrag { from, start: d.window_point(), was });
+            s.tab_drag = line(s).map(|from| TabDrag {
+                from,
+                start: d.window_point(),
+                was,
+                tops: tops(&s.browser.workspace().rows()),
+            });
         }
         Phase::Move => {
             let Some(drag) = &s.tab_drag else { return };
-            let rows = ((d.window_point()[1] - drag.start[1]) / (ROW_H + ROW_GAP)).round() as isize;
-            let to = drag.from.saturating_add_signed(rows);
+            let to = row_under(&drag.tops, drag.from, d.window_point()[1] - drag.start[1]);
             let before = s.browser.arrangement();
             let index = s.browser.workspace().group_place(id, to);
             s.browser.move_group(id, index).ok();
@@ -362,7 +444,7 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     let title = text(tab.title())
         .key("title")
         .font(if active { STRONG } else { LABEL })
-        .color(if active { t.text } else { t.muted })
+        .color(if active { t.text } else { t.text.alpha(QUIET) })
         .grow(1.0)
         .truncate()
         .opacity(shown(open));
@@ -389,10 +471,15 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         })
         .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_tab(s, id, d, tx))
         .hover_group()
+        // Inside, since the list cuts off what reaches out of it.
+        .focus_ring(1.5, -1.5, t.accent)
         .transition(Transition::offset(-8.0, 0.0).combined(Transition::opacity()))
-        .children((open && grouped).then(|| el().key("indent").w(12.0).shrink_by(0.0)))
         .child(site_icon(tab, s, active, t))
         .child(title);
+    if open && grouped {
+        // Drawn within the group, as the selection is.
+        item = item.w(s.browser.prefs.sidebar_width - 2.0 * (GUTTER + INDENT)).ml(INDENT).px(9.0);
+    }
     if active {
         item = item.hover(Color::TRANSPARENT);
     } else if beside {
@@ -425,21 +512,27 @@ fn drag_tab(s: &mut Shell, id: TabId, d: &mut Drag, tx: &mut Tx) {
     match d.phase {
         Phase::Down => {
             let was = s.browser.arrangement();
-            s.tab_drag = index(s).map(|from| TabDrag { from, start: d.window_point(), was });
+            s.tab_drag = index(s).map(|from| TabDrag {
+                from,
+                start: d.window_point(),
+                was,
+                tops: tops(&s.browser.workspace().rows()),
+            });
         }
         Phase::Move => {
             let Some(drag) = &s.tab_drag else { return };
             let [x, y] = d.window_point();
             let (dx, dy) = (x - drag.start[0], y - drag.start[1]);
-            let rows = if pinned && s.browser.prefs.sidebar() != SidebarMode::Compact {
+            let to = if pinned && s.browser.prefs.sidebar() != SidebarMode::Compact {
                 let across = (s.browser.prefs.sidebar_width - 2.0 * GUTTER + TILE_GAP) / TILES as f32;
-                (dx / across).round() as isize + (dy / (TILE_H + TILE_GAP)).round() as isize * TILES as isize
+                drag.from.saturating_add_signed(
+                    (dx / across).round() as isize + (dy / (TILE_H + TILE_GAP)).round() as isize * TILES as isize,
+                )
             } else if pinned {
-                (dy / (TILE_H + TILE_GAP)).round() as isize
+                drag.from.saturating_add_signed((dy / (TILE_H + TILE_GAP)).round() as isize)
             } else {
-                (dy / (ROW_H + ROW_GAP)).round() as isize
+                row_under(&drag.tops, drag.from, dy)
             };
-            let to = drag.from.saturating_add_signed(rows);
             if index(s).is_some_and(|now| now != to) {
                 if pinned {
                     s.browser.move_tab(id, to).ok();
@@ -472,7 +565,7 @@ fn command_row(label: &'static str, icon: Glyph, command: Command, open: bool, t
         .press(t.press)
         .on_press(runs(command))
         .child(glyph(icon, t.muted))
-        .child(text(label).key("label").font(LABEL).color(t.muted).opacity(shown(open)));
+        .child(text(label).key("label").font(LABEL).color(t.text.alpha(QUIET)).opacity(shown(open)));
     if open { row } else { row.help(label).help_side(Side::Right) }
 }
 

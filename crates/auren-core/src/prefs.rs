@@ -314,7 +314,7 @@ impl Default for Preferences {
 
 impl Preferences {
     pub const SIDEBAR_MIN: f32 = 224.0;
-    pub const SIDEBAR_DEFAULT: f32 = 260.0;
+    pub const SIDEBAR_DEFAULT: f32 = 272.0;
     pub const SIDEBAR_MAX: f32 = 380.0;
 
     pub fn sidebar(&self) -> SidebarMode {

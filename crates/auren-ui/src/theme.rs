@@ -20,6 +20,8 @@ pub struct Theme {
     pub overlay: Color,
     /// A sidebar over a page. Nearly opaque, so its labels read over anything.
     pub panel: Color,
+    /// The same with the page behind it blurred.
+    pub frosted: Color,
     pub hairline: Color,
     /// Light along the top edge of glass, and what is left of it at the bottom.
     pub edge: (Color, Color),
@@ -65,6 +67,7 @@ impl Theme {
                     field: oklcha(1.0, 0.004, hue, 0.055),
                     overlay: tone(0.070),
                     panel: oklcha(base + 0.045, chroma, hue, if solid { 1.0 } else { 0.93 }),
+                    frosted: oklcha(base + 0.030, chroma, hue, 0.58),
                     hairline: oklcha(1.0, 0.004, hue, 0.085),
                     edge: (oklcha(1.0, 0.004, hue, 0.20), oklcha(1.0, 0.004, hue, 0.045)),
                     hover: oklcha(1.0, 0.004, hue, 0.060),
@@ -92,6 +95,7 @@ impl Theme {
                     field: ink(0.045),
                     overlay: oklch(0.990, tint * 0.4, hue),
                     panel: oklcha(0.965, tint, hue, if solid { 1.0 } else { 0.94 }),
+                    frosted: oklcha(0.975, tint, hue, 0.58),
                     hairline: ink(0.105),
                     edge: (oklcha(1.0, 0.0, hue, 0.95), ink(0.10)),
                     hover: ink(0.050),
@@ -121,6 +125,7 @@ impl Theme {
             field: system.window,
             overlay: system.window,
             panel: system.window,
+            frosted: system.window,
             hairline: system.text,
             edge: (system.highlight, system.highlight),
             hover: system.highlight.alpha(0.35),
@@ -169,6 +174,8 @@ pub const STRIP_H: f32 = 32.0;
 /// Between a floating sidebar and the window's edges.
 pub const INSET: f32 = 10.0;
 pub const PANEL_RADIUS: f32 = 20.0;
+/// Where a floating sidebar begins: under the strip, which stays whole and in reach.
+pub const PANEL_TOP: f32 = STRIP_H + 8.0;
 /// How near the window's left edge the pointer calls a hidden sidebar.
 pub const BAND: f32 = 4.0;
 /// How far past a floating sidebar the pointer may stray.

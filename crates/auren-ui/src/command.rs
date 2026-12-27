@@ -113,6 +113,8 @@ pub enum Command {
     /// Folds the sidebar or pins it. In Sleek mode, brings it out over the page or sends it away.
     ToggleSidebar,
     SetSidebar(SidebarMode),
+    /// Opens what there is to know and do about the site being shown.
+    ShowSite,
     /// Goes to Sleek mode, or from it to a pinned sidebar.
     ToggleSleek,
     /// Sends a sidebar that is out over the page away again.

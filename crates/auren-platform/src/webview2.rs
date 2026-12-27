@@ -5,7 +5,9 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use auren_core::{Location, TabId, Tracking};
-use auren_ui::{Command, Download, DownloadState, Engine, EngineEvent, Grant, Icon, Permission, Placed, Process};
+use auren_ui::{
+    Command, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed, Process,
+};
 use rune::{NativeView, Waker};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -13,10 +15,12 @@ use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::DirectComposition::IDCompositionDevice;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GW_OWNER, GetWindow, IsWindowVisible};
 use windows::core::{BOOL, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Result};
 
+use crate::glass::{Scene, Shape, Sheet};
 use crate::icon;
 use crate::input::{self, Target};
 use crate::keys;
@@ -35,6 +39,8 @@ pub struct WebView2 {
     version: String,
     runtime: Runtime,
     tabs: HashMap<TabId, Page>,
+    /// Where pages are drawn when Windows can blur them. Without it they draw into Rune's own slots.
+    scene: Option<Scene>,
     shared: Rc<RefCell<Shared>>,
 }
 
@@ -69,6 +75,7 @@ struct Ready {
     /// Which of the slot's surfaces the page draws into. Rune makes a new one if the GPU is reset.
     bound: Cell<u64>,
     bounds: Cell<[i32; 4]>,
+    sheet: Option<Sheet>,
 }
 
 type ProfileOrder = Box<dyn FnOnce(&ICoreWebView2Profile)>;
@@ -128,6 +135,7 @@ impl WebView2 {
             version,
             runtime: Runtime::Idle,
             tabs: HashMap::new(),
+            scene: None,
             shared: Rc::default(),
             dark: None,
             tracking: Tracking::default(),
@@ -224,6 +232,11 @@ impl WebView2 {
                     let Some(parent) = main_window() else { continue };
                     self.shared.borrow_mut().window = Some(parent);
                     input::attach(parent);
+                    if self.scene.is_none() {
+                        // SAFETY: a live window of this thread.
+                        let scale = unsafe { GetDpiForWindow(parent) }.max(96) as f32 / 96.0;
+                        self.scene = Scene::new(parent, scale).ok();
+                    }
                     page.view = View::Creating;
                     if let Err(error) = create(environment, parent, tab, page.private, &self.shared) {
                         failures.push((tab, error.message()));
@@ -315,7 +328,7 @@ impl WebView2 {
     /// Takes in a controller the runtime has finished making.
     fn adopt(&mut self, tab: TabId, made: Result<ICoreWebView2CompositionController>) {
         let ready = made.and_then(|composition| prepare(composition, tab, &self.shared));
-        let ready = match ready {
+        let mut ready = match ready {
             Ok(ready) if tab == TabId::NONE => {
                 self.meet_profile(&ready.core);
                 self.errand = Some(ready);
@@ -334,6 +347,12 @@ impl WebView2 {
             // Its tab closed while it was being made.
             return ready.close();
         };
+        if let Some(scene) = &self.scene {
+            ready.sheet = scene.sheet().ok().filter(|sheet| {
+                // SAFETY: a live controller, and a visual of this thread that it keeps.
+                unsafe { ready.composition.SetRootVisualTarget(&sheet.visual) }.is_ok()
+            });
+        }
         // A private page has a profile of its own, so what follows is set on every page's.
         prefer(&ready.core, self.dark).ok();
         block_trackers(&ready.core, self.tracking).ok();
@@ -763,7 +782,11 @@ impl Engine for WebView2 {
         }
     }
 
-    fn place(&self, pages: &[Placed]) {
+    fn has_glass(&self) -> bool {
+        self.scene.is_some()
+    }
+
+    fn place(&self, pages: &[Placed], glass: Option<Glass>) {
         let mut targets = Vec::with_capacity(pages.len());
         for placed in pages {
             let Some(page) = self.tabs.get(&placed.tab) else { continue };
@@ -776,9 +799,14 @@ impl Engine for WebView2 {
             };
             let rect = placed.rect.map(|v| v.round() as i32);
             ready.fit(rect);
-            if !ready.bind(&page.slot) {
+            match (&self.scene, &ready.sheet) {
+                (Some(scene), Some(sheet)) => {
+                    let whole = [placed.rect[0], placed.rect[1], placed.rect[2], placed.rect[3]].map(f32::round);
+                    scene.place(sheet, Some(Shape { rect: whole, clip: placed.clip, opacity: placed.opacity }));
+                }
+                _ if ready.bind(&page.slot) => {}
                 // The surface arrives with the next frame or so.
-                note(&self.shared, |_| {});
+                _ => note(&self.shared, |_| {}),
             }
             let (shared, tab) = (self.shared.clone(), placed.tab);
             targets.push(Target {
@@ -799,6 +827,17 @@ impl Engine for WebView2 {
             });
         }
         input::set_targets(targets);
+        if let Some(scene) = &self.scene {
+            for (tab, page) in &self.tabs {
+                if let View::Ready(Ready { sheet: Some(sheet), .. }) = &page.view
+                    && !pages.iter().any(|placed| placed.tab == *tab)
+                {
+                    scene.place(sheet, None);
+                }
+            }
+            scene.glass(glass);
+            scene.commit();
+        }
     }
 
     fn poll(&mut self) -> Vec<(TabId, EngineEvent)> {
@@ -1508,7 +1547,7 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
             &mut token,
         )?;
         connect_extras(&core, tab, shared);
-        Ok(Ready { controller, composition, core, bound: Cell::new(0), bounds: Cell::new([0; 4]) })
+        Ok(Ready { controller, composition, core, bound: Cell::new(0), bounds: Cell::new([0; 4]), sheet: None })
     }
 }
 

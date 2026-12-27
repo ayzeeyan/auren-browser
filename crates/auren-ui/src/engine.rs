@@ -170,6 +170,18 @@ pub struct Placed {
     pub watched: Vec<[f32; 4]>,
     /// Whether a sliver at the left belongs to a handle beside the page.
     pub grip: bool,
+    /// The rounded shape around the page, in window pixels, and how round it is.
+    pub clip: Option<([f32; 4], f32)>,
+    pub opacity: f32,
+}
+
+/// A pane that blurs the pages behind it, in window pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+    pub rect: [f32; 4],
+    pub radius: f32,
+    /// Whether what lies on it is light on dark.
+    pub dark: bool,
 }
 
 pub trait Engine {
@@ -267,7 +279,12 @@ pub trait Engine {
 
     /// Says where the pages on screen are. Called after every drawn frame, so a page follows the
     /// interface through resizes and animations.
-    fn place(&self, pages: &[Placed]);
+    fn place(&self, pages: &[Placed], glass: Option<Glass>);
+
+    /// Whether it can blur its pages under a pane. If not, what lies over them has to hide them.
+    fn has_glass(&self) -> bool {
+        false
+    }
 
     /// Says which pages are on screen. The rest may be throttled.
     fn set_visible(&mut self, tabs: &[TabId]);

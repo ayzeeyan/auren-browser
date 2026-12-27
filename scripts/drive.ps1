@@ -9,6 +9,7 @@
 #   press:NAME (a button in one of the engine's own prompts)
 #   ctrl:K     shift:K (Ctrl and Shift)   key:VIRTUAL_KEY   wait:SECONDS   minimize   restore
 #   point:X,Y[,MS] (moves the real pointer, puts it back at the end, and takes one more picture after MS)
+#   soon:MS (the next step gets one more picture, so long after it)
 #   hit:X,Y (prints what Windows is told lies there)
 #   front (makes Auren the window in use, which a hidden sidebar asks for)
 # K is a capital letter, a digit or the number of a virtual key, such as ctrl:9 for the digit
@@ -213,6 +214,7 @@ if ($window -eq [IntPtr]::Zero) { throw 'No window appeared.' }
 Start-Sleep 1
 [Drive]::Shot($window, "$out\$Name-0.png")
 $index = 0
+$soon = 0
 $pointer = New-Object Drive+Pt
 [void][Drive]::GetCursorPos([ref]$pointer)
 try {
@@ -250,10 +252,17 @@ try {
                     [Drive]::Shot($window, "$out\$Name-$index-midway.png", $true)
                 }
             }
+            'soon' { }
             'hit' { "$rest is $([Drive]::Hit($window, [int]$n[0], [int]$n[1]))" }
             'wait' { Start-Sleep ([int]$rest) }
             default { Write-Warning "Unknown step: $step" }
         }
+        if ($soon) {
+            Start-Sleep -Milliseconds $soon
+            [Drive]::Shot($window, "$out\$Name-$index-midway.png", $true)
+            $soon = 0
+        }
+        if ($verb -eq 'soon') { $soon = [int]$rest; continue }
         Start-Sleep $Pause
         [Drive]::Shot($window, "$out\$Name-$index.png")
     }

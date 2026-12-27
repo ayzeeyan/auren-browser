@@ -9,7 +9,7 @@ use crate::engine::DownloadState;
 use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph};
 use crate::theme::{LABEL, SMALL, STRIP_H, TOOLBAR_H, Theme};
-use crate::widgets::{icon_button, runs, sunken};
+use crate::widgets::{icon_button, row_button, runs, sunken};
 
 /// Whether the sidebar holds navigation and the address, rather than the bar above the page.
 pub fn in_sidebar(s: &Shell) -> bool {
@@ -84,55 +84,77 @@ pub fn strip(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
         .child(drag("drag-left"))
         .child(origin)
         .child(drag("drag-right"))
-        .children(downloads(s, t).map(|button| button.size(28.0, 26.0)))
+        .children(coming(s).then(|| downloads(s, "arriving", t).size(28.0, 26.0)))
         .child(el().w(insets.trailing + 4.0).h(1.0))
 }
 
 pub fn view(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
-    let tab = s.browser.active_tab();
-    let bar = row()
-        .key("toolbar")
-        .role("toolbar")
-        .label("Navigation")
-        .h(TOOLBAR_H)
-        .w_full()
+    let bar = row().key("toolbar").role("toolbar").label("Navigation").w_full().center_y().window_drag();
+    if in_sidebar(s) {
+        // Everything is in the sidebar. This is what the window is moved by.
+        return bar.h(STRIP_H);
+    }
+    bar.h(TOOLBAR_H)
         .pl(6.0)
         .pr(insets.trailing + 12.0)
         .gap(2.0)
-        .center_y()
-        .window_drag();
-    let bar = if in_sidebar(s) {
-        bar.child(el().grow(1.0))
-    } else {
-        bar.child(sidebar_toggle(t))
-            .children(navigation(s, t))
-            .child(row().key("address-slot").grow(1.0).min_w(0.0).justify_center().px(10.0).child(address(tab, t)))
-    };
-    bar.children(downloads(s, t)).child(bookmark(s, tab, t)).child(match s.browser.workspace().split() {
-        Some(_) => icon_button("split", "Leave split view", Glyph::Split, Some(Command::ExitSplit), t),
-        None => icon_button("split", "Split view", Glyph::Split, Some(Command::SplitNew), t),
-    })
+        .child(sidebar_toggle(t))
+        .children(navigation(s, t))
+        .child(row().key("address-slot").grow(1.0).min_w(0.0).justify_center().px(10.0).child(address(s, t)))
+        // An open sidebar has these at its foot.
+        .children(
+            (s.browser.prefs.sidebar() == SidebarMode::Compact)
+                .then(|| [downloads(s, "downloads", t), split(s, t)])
+                .into_iter()
+                .flatten(),
+        )
 }
 
-/// Only there once something has been downloaded, and lit while something is coming in.
-fn downloads(s: &Shell, t: &Theme) -> Option<El> {
+pub fn split(s: &Shell, t: &Theme) -> El {
+    match s.browser.workspace().split() {
+        Some(_) => icon_button("split", "Leave split view", Glyph::Split, Some(Command::ExitSplit), t),
+        None => icon_button("split", "Split view", Glyph::Split, Some(Command::SplitNew), t),
+    }
+}
+
+/// Whether a file is coming in.
+fn coming(s: &Shell) -> bool {
+    s.downloads.iter().any(|d| d.state == DownloadState::Running)
+}
+
+/// Lit while something is coming in.
+pub fn downloads(s: &Shell, key: &'static str, t: &Theme) -> El {
     let running = s.downloads.iter().filter(|d| d.state == DownloadState::Running).count();
     let label = match running {
         0 => "Downloads".to_owned(),
         1 => "Downloads: 1 in progress".to_owned(),
         n => format!("Downloads: {n} in progress"),
     };
-    let command = Some(Command::ShowPage(InternalPage::Downloads));
-    let button = icon_button("downloads", &label, Glyph::Download, command, t);
-    let button = if running > 0 { button.border(1.0, t.accent) } else { button };
-    (!s.downloads.is_empty()).then_some(button)
+    let button = icon_button(key, &label, Glyph::Download, Some(Command::ShowPage(InternalPage::Downloads)), t);
+    if running > 0 { button.border(1.0, t.accent) } else { button }
+}
+
+/// Opens what there is to know and do about the page's site.
+fn site(tab: &Tab, icon: Glyph, t: &Theme) -> El {
+    let label = format!("About this site. {}", said(tab.trust()));
+    row_button("site", label, icon, t.muted, Command::ShowSite, t).size(24.0, 24.0).help("About this site")
+}
+
+/// What is known of how a page came, in words.
+pub fn said(trust: Trust) -> &'static str {
+    match trust {
+        Trust::Encrypted => "The connection is encrypted.",
+        Trust::Open => "The connection is not encrypted.",
+        Trust::Unknown => "The page has not come yet.",
+    }
 }
 
 fn bookmark(s: &Shell, tab: &Tab, t: &Theme) -> El {
     let marked = s.browser.library.is_bookmarked(tab.location().url());
     let (label, icon) =
         if marked { ("Remove bookmark", Glyph::Bookmarked) } else { ("Bookmark this page", Glyph::Bookmark) };
-    icon_button("bookmark", label, icon, tab.location().is_web().then_some(Command::ToggleBookmark), t)
+    let ink = if marked { t.accent } else { t.muted };
+    row_button("bookmark", label.to_owned(), icon, ink, Command::ToggleBookmark, t).size(24.0, 24.0).help(label)
 }
 
 /// A sign for how the page came, whose it is, and the ink to say so in.
@@ -149,7 +171,11 @@ fn shown_address<'a>(tab: &'a Tab, t: &Theme) -> (Glyph, &'a str, Color) {
     }
 }
 
-pub fn address(tab: &Tab, t: &Theme) -> El {
+/// The address at rest: what is known of the page and what can be done about its site, where it is, and
+/// whether it is bookmarked.
+pub fn address(s: &Shell, t: &Theme) -> El {
+    let tab = s.browser.active_tab();
+    let web = tab.location().is_web();
     let url = tab.location().url();
     let (icon, shown, ink) = shown_address(tab, t);
     let field = row()
@@ -161,14 +187,14 @@ pub fn address(tab: &Tab, t: &Theme) -> El {
         .grow(1.0)
         .min_w(0.0)
         .max_w(620.0)
-        .h(32.0)
-        .px(11.0)
-        .gap(9.0)
+        .h(34.0)
+        .px(if web { 5.0 } else { 11.0 })
+        .gap(if web { 5.0 } else { 9.0 })
         .center_y()
-        .radius(10.0)
+        .radius(12.0)
         .hover(t.hover)
         .on_press(runs(Command::EditAddress))
-        .child(glyph(icon, t.muted))
+        .child(if web { site(tab, icon, t) } else { glyph(icon, t.muted) })
         .child(text(shown).key("address-text").font(LABEL).color(ink).min_w(0.0).grow(1.0).truncate())
         .children((tab.location().is_web() && tab.view.zoom != 100).then(|| {
             text(format!("{}%", tab.view.zoom))
@@ -181,7 +207,8 @@ pub fn address(tab: &Tab, t: &Theme) -> El {
                 .shrink_by(0.0)
                 .on_press(runs(Command::Zoom(ZoomStep::Reset)))
         }))
-        .children(tab.private().then(|| text("Private").font(LABEL).color(t.accent).shrink_by(0.0)));
+        .children(tab.private().then(|| text("Private").font(LABEL).color(t.accent).shrink_by(0.0)))
+        .children(web.then(|| bookmark(s, tab, t)));
     let field = sunken(field, t);
     if tab.load == Load::Loading { field.border(1.0, t.accent) } else { field }
 }

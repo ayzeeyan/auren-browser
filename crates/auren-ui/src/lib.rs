@@ -29,7 +29,7 @@ use rune::{
 };
 
 pub use command::{Command, ZoomStep};
-pub use engine::{Download, DownloadState, Engine, EngineEvent, Grant, Icon, Permission, Placed, Process};
+pub use engine::{Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed, Process};
 use find::Find;
 use finder::Finder;
 use overlay::{Menu, MenuKind, Overlay};
@@ -184,6 +184,8 @@ struct TabDrag {
     from: usize,
     start: [f32; 2],
     was: Arrangement,
+    /// Where each line of the list began.
+    tops: Vec<f32>,
 }
 
 /// The window's state. Rune owns it on the UI thread; nothing is shared or locked.
@@ -242,6 +244,10 @@ pub struct Shell {
     sizing: bool,
     /// The keyboard goes to the sidebar once it is out.
     enter_sidebar: bool,
+    /// Where the address began when last drawn, for the menu of its site.
+    site_at: std::cell::Cell<f32>,
+    /// Whether pages are blurred behind the sidebar as last drawn, and whether it is a dark one.
+    frosted: std::cell::Cell<Option<bool>>,
     /// Only the page, over the whole screen.
     focus: bool,
     usage: Usage,
@@ -681,6 +687,16 @@ impl Shell {
                 self.set_sidebar(mode, tx);
             }
             Command::HideSidebar => self.hide_sidebar(tx),
+            Command::ShowSite if b.active_tab().location().is_web() => {
+                let at = if toolbar::in_sidebar(self) {
+                    let [x, y] = sidebar::origin(self);
+                    [x + theme::GUTTER, y + theme::TOOLBAR_H + 36.0]
+                } else {
+                    [self.site_at.get(), theme::TOOLBAR_H - 4.0]
+                };
+                self.open_menu(MenuKind::Site, at, tx);
+            }
+            Command::ShowSite => {}
             Command::SetDwell(dwell) => b.prefs.sidebar_dwell = dwell,
             Command::ResetSidebarWidth => {
                 b.prefs.sidebar_width = Preferences::SIDEBAR_DEFAULT;
@@ -750,6 +766,7 @@ impl Shell {
         }
         if self.browser.active() != active {
             self.filter = TextEdit::default();
+            self.show_active(tx);
         }
         if arrives {
             self.reveal.dismiss(tx.clock());
@@ -853,6 +870,11 @@ impl Shell {
         }
     }
 
+    /// Scrolls a long list of tabs to the one in use.
+    fn show_active(&self, tx: &mut Tx) {
+        tx.scroll_into_view(format!("tab-{}", self.browser.active().get()));
+    }
+
     /// Sends a sidebar that is out away, and gives the page the keyboard.
     fn hide_sidebar(&mut self, tx: &mut Tx) {
         self.reveal.dismiss(tx.clock());
@@ -888,6 +910,9 @@ impl Shell {
             // Nothing was pressed in this frame, so Rune has to be told that this is to be seen.
             tx.animated();
             self.with_engine(|engine| engine.claim_escape(shown));
+            if shown {
+                self.show_active(tx);
+            }
             if shown && std::mem::take(&mut self.enter_sidebar) {
                 let active = self.browser.active();
                 tx.focus_when_shown(format!("tab-{}", active.get()), true);
@@ -1211,6 +1236,7 @@ impl Shell {
         let drawn: &[NativeViewDraw] = rt.native_views();
         let Some(engine) = &self.engine else { return };
         let scale = rt.env().scale;
+        self.site_at.set(rt.presented("address").map_or(0.0, |(rect, _)| rect[0]));
         let place = |key| rt.presented(key).map(|(rect, _)| rect.map(|v| v * scale));
         let mut watched = Vec::new();
         if self.sleek() && self.overlay.is_none() {
@@ -1228,10 +1254,17 @@ impl Shell {
                     covered: draw.occluders.iter().map(|o| o.rect).collect(),
                     watched: watched.clone(),
                     grip: !self.sleek() || draw.rect[0] > 1.0,
+                    clip: draw.rounded_clip.map(|clip| (clip.rect, clip.radii[0].max(clip.radii[1]))),
+                    opacity: draw.opacity,
                 })
             })
             .collect();
-        engine.place(&placed);
+        let out = || rt.presented("panel").filter(|_| self.reveal.mounted());
+        let glass = self.frosted.get().filter(|_| !placed.is_empty()).and_then(|dark| {
+            let (rect, _) = out()?;
+            Some(Glass { rect: rect.map(|v| v * scale), radius: theme::PANEL_RADIUS * scale, dark })
+        });
+        engine.place(&placed, glass);
     }
 
     fn zoom(&mut self, id: TabId, step: ZoomStep) {
@@ -1689,8 +1722,12 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let zoom = cx.system_text_scale().min(width / MIN_SIZE.0).max(1.0);
     s.zoomed.set(zoom);
     cx.zoom(zoom);
+    let glass = !solid && s.engine.as_ref().is_some_and(|engine| engine.has_glass());
+    s.frosted.set(glass.then_some(t.dark));
     let sleek = s.sleek() && !s.focus;
-    cx.titlebar_height(if sleek { theme::STRIP_H } else { theme::TOOLBAR_H } * zoom);
+    cx.titlebar_height(
+        if sleek || (!s.focus && toolbar::in_sidebar(s)) { theme::STRIP_H } else { theme::TOOLBAR_H } * zoom,
+    );
     cx.focus_ring(if contrast.is_some() { 3.0 } else { 1.5 }, 1.0, t.accent);
     match prefs.motion {
         Motion::System => {}
