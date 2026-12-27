@@ -214,8 +214,12 @@ fn tiles(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> Option<El> 
     }
     let across = if open { TILES } else { 1 };
     let grid = col().key("pinned").role("tablist").label("Pinned tabs").w_full().gap(TILE_GAP).pb(10.0);
-    Some(grid.children(pinned.chunks(across).map(|line| {
-        let row = row().w_full().gap(TILE_GAP).children(line.iter().map(|tab| tile(tab, s, open, t)));
+    Some(grid.children(pinned.chunks(across).enumerate().map(|(i, line)| {
+        let row = row()
+            .key(format!("line-{i}"))
+            .w_full()
+            .gap(TILE_GAP)
+            .children(line.iter().map(|tab| tile(tab, s, open, t)));
         // Empty places keep the last row's tiles the size of the others.
         row.children((line.len()..across).map(|_| el().grow(1.0).flex_basis(0.0)))
     })))
@@ -227,7 +231,7 @@ fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     let tile = el()
         .key(format!("tab-{}", id.get()))
         .role("tab")
-        .label(tab.title())
+        .label(if tab.private() { format!("{}, private", tab.title()) } else { tab.title().to_owned() })
         .a11y_selected(active)
         .help(tab.title())
         .help_side(if open { Side::Bottom } else { Side::Right })
@@ -252,6 +256,9 @@ fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
 }
 
 fn site_icon(tab: &Tab, s: &Shell, active: bool, t: &Theme) -> El {
+    if tab.private() {
+        return glyph(Glyph::Private, if active { t.text } else { t.muted });
+    }
     match s.icons.get(&tab.id()).filter(|_| tab.location().is_web()) {
         Some(pixels) => el().size(16.0, 16.0).shrink_by(0.0).radius(3.0).pixels_fit(pixels, SurfaceFit::Fit),
         None => glyph(location_glyph(tab.location()), if active { t.text } else { t.muted }),
@@ -274,7 +281,7 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     let mut item = row()
         .key(format!("tab-{}", id.get()))
         .role("tab")
-        .label(tab.title())
+        .label(if tab.private() { format!("{}, private", tab.title()) } else { tab.title().to_owned() })
         .a11y_selected(active)
         .focusable(true)
         .press_on_return()

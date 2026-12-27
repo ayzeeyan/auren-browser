@@ -1,0 +1,71 @@
+# Security and privacy
+
+A defensive review of Auren's own code, 27 December 2026. It is not an outside audit. Auren draws web
+pages with the WebView2 runtime that comes with Windows, and relies on it for the sandbox, site
+isolation, TLS, certificate checks, cookies and SmartScreen. Auren changes none of those.
+
+PASS means tested or seen; how is given. UNVERIFIED means the code says so and nobody has watched it.
+
+## What was found and fixed
+
+| Problem | Fix | Check |
+|---|---|---|
+| The runtime keeps its own list of visits on disk. "Clear history" emptied Auren's list and left that one. | Clearing everything, the last hour or one visit now reaches both. | Watched the `History` file: the address was there before, gone after |
+| "Clear cookies and site data" with no web page open waited for the next page. Closing Auren first left the cookies on disk. | A hidden page is made just to do it, then closed. | Watched the files with no page open: gone within 5 s |
+| If the runtime's main process ended, every page kept a dead view and Reload did nothing. | Auren notices, says so on each page, and starts it again on request. | Ended the process with the driver's `crash` step; both tabs loaded again |
+| `https://evil\@bank/` and `https://bank@evil/` could make Auren show the wrong site's name until the page arrived. | Addresses are read as browsers read them, and a name before the host is not shown. | Unit test |
+
+## Checked
+
+| | Result | How |
+|---|---|---|
+| Pages get no bridge to Auren: web messages and host objects are off, and nothing is registered | PASS | Code; no other way in exists |
+| Pages can go only to `http`, `https` and files. `javascript:`, `data:` and other schemes are refused | PASS | Unit tests; `mailto:` seen refused |
+| No page can start another program, frames included | PASS | `mailto:` seen refused; the event for frames is always cancelled |
+| A web page cannot open a file from this PC in a new tab | PASS | Interface test |
+| Pop-ups nobody clicked for are dropped, and new windows get no handle on their opener | PASS | Code, and earlier live run |
+| Bad certificates: the page is not opened, and there is no way past | PASS | expired.badssl.com, live |
+| Runtime started with no switches that weaken it | PASS | Code: no extra arguments are passed |
+| Camera, microphone, location and the rest ask first, using the runtime's own prompt | PASS for location | Live. Camera and microphone UNVERIFIED |
+| Downloads are never opened by Auren; "Show in folder" passes one quoted path to Explorer | PASS | Code and live |
+| Auren's data is in its own folder and other browsers' profiles are never touched | PASS | Code: two paths, both under `AUREN_DATA` or `Auren Dev` |
+| Session and library files are replaced whole; damaged ones are set aside | PASS | Unit tests |
+| Nothing but file errors is logged, and never an address or title | PASS | Every `eprintln!` was read |
+| The clipboard is written only by "Copy address"; sites must ask to read it | PASS / UNVERIFIED | Code / not tried live |
+| Passwords and form contents are never saved | PASS | Both runtime settings are off |
+| Opening files through a page's own file chooser | UNVERIFIED | The runtime's dialog |
+
+## Private tabs
+
+Ctrl Shift N opens one. Its page uses the runtime's InPrivate profile. On a runtime too old to have one,
+the page fails; it never falls back to an ordinary page. Tabs opened from a private tab are private.
+
+- Not in history, the saved session or the closed tabs: PASS, by tests and by reading the saved file.
+- Cookies and storage apart from ordinary tabs, shared between private ones, and gone once the last
+  private page closes: PASS, live, with a page that shows its own cookie and storage.
+- Nothing of it found in the profile folder while it was open or after, while an ordinary tab's marker
+  was found by the same search: PASS. The search reads bytes, so it would miss anything compressed or
+  encrypted.
+- Bookmarks and downloaded files stay. The network and the sites still see the visitor.
+- An open private page is never unloaded to save memory, because its cookies could go with it.
+
+## Privacy
+
+- Auren has no telemetry, account, sync or updater. It makes no requests of its own.
+- **The runtime makes some.** SmartScreen, which is on, checks addresses and downloads with Microsoft.
+  It was left on because it protects people from known bad sites. The runtime's other traffic is
+  Microsoft's to describe and was not captured here.
+- Crash reports of the runtime are kept on this PC instead of being sent. UNVERIFIED: set through the
+  documented option, not observed.
+- Tracking prevention is the runtime's own: Basic, Balanced (the default) or Strict, in Settings. It
+  was set through the documented option; what each level blocks was not measured.
+- Typed addresses without a scheme open with `https`, except those on this PC and the local network.
+
+## Known gaps
+
+- Auren is not signed. Windows cannot tell people who made it.
+- The profile is as private as the Windows account. Bookmarks and history are plain files in it.
+- Removing one visit also removes the runtime's record of others within two minutes of it. Auren never
+  shows that list, so nothing visible is lost.
+- Visits older than Auren's own list goes back stay in the runtime's list until history is cleared.
+- The runtime updates with Windows' own mechanism. If that is off, Auren's engine grows old too.

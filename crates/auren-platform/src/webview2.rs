@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use auren_core::{Location, TabId};
+use auren_core::{Location, TabId, Tracking};
 use auren_ui::{Download, DownloadState, Engine, EngineEvent, Grant, Permission, Placed, Process};
 use rune::{NativeView, Waker};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -22,6 +22,11 @@ use crate::usage;
 
 pub struct WebView2 {
     dark: Option<bool>,
+    tracking: Tracking,
+    folder: Option<HSTRING>,
+    /// A page nobody sees, there only to reach the profile when no other page is open.
+    errand: Option<Ready>,
+    errand_asked: bool,
     data: PathBuf,
     version: String,
     runtime: Runtime,
@@ -44,6 +49,7 @@ struct Page {
     pending: Option<String>,
     zoom: f64,
     visible: bool,
+    private: bool,
 }
 
 enum View {
@@ -70,10 +76,17 @@ struct Shared {
     /// Downloads in progress, which keeps them going and lets them be cancelled.
     downloads: HashMap<u64, ICoreWebView2DownloadOperation>,
     next_download: u64,
-    /// The profile every page shares, from the first page on.
+    /// The profile every page shares that is not private, while there is such a page.
     profile: Option<ICoreWebView2Profile>,
     /// Orders for the profile that came before there was one.
     waiting: Vec<ProfileOrder>,
+    /// One of them cannot wait for the next page.
+    urgent: bool,
+    /// Clearings that have begun and not ended.
+    clearing: usize,
+    /// Which start of the runtime this is, and which one was lost.
+    generation: u64,
+    lost: Option<u64>,
     /// The keyboard is Auren's until a page is pressed or handed it.
     typing: bool,
     events: VecDeque<(TabId, EngineEvent)>,
@@ -109,6 +122,10 @@ impl WebView2 {
             tabs: HashMap::new(),
             shared: Rc::default(),
             dark: None,
+            tracking: Tracking::default(),
+            folder: None,
+            errand: None,
+            errand_asked: false,
         })
     }
 
@@ -128,14 +145,34 @@ impl WebView2 {
         }
     }
 
-    fn clear(&self, kinds: COREWEBVIEW2_BROWSING_DATA_KINDS) {
-        self.with_profile(move |profile| {
-            let done = ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(())));
-            if let Ok(profile) = profile.cast::<ICoreWebView2Profile2>() {
-                // SAFETY: a live profile on its own thread.
-                unsafe { profile.ClearBrowsingData(kinds, &done).ok() };
+    /// Clears data of these kinds, all of it or what came between two times.
+    fn clear(&self, kinds: COREWEBVIEW2_BROWSING_DATA_KINDS, between: Option<(u64, u64)>) {
+        let shared = self.shared.clone();
+        let order = move |profile: &ICoreWebView2Profile| {
+            let Ok(profile) = profile.cast::<ICoreWebView2Profile2>() else { return };
+            shared.borrow_mut().clearing += 1;
+            let ended = shared.clone();
+            let done = ClearBrowsingDataCompletedHandler::create(Box::new(move |_| {
+                note(&ended, |s| s.clearing -= 1);
+                Ok(())
+            }));
+            // SAFETY: a live profile on its own thread.
+            let begun = unsafe {
+                match between {
+                    Some((from, to)) => profile.ClearBrowsingDataInTimeRange(kinds, from as f64, to as f64, &done),
+                    None => profile.ClearBrowsingData(kinds, &done),
+                }
+            };
+            if begun.is_err() {
+                shared.borrow_mut().clearing -= 1;
             }
-        });
+        };
+        let private = self.tabs.values().filter(|page| page.private).find_map(|page| page.view.core());
+        if let Some(profile) = private.and_then(|core| profile(core).ok()) {
+            order.clone()(&profile);
+        }
+        self.with_profile(order);
+        note(&self.shared, |s| s.urgent = !s.waiting.is_empty());
     }
 
     /// Moves everything that is waiting one step on.
@@ -144,6 +181,13 @@ impl WebView2 {
             let mut shared = self.shared.borrow_mut();
             (shared.environment.take(), std::mem::take(&mut shared.controllers))
         };
+        let (lost, generation) = {
+            let mut shared = self.shared.borrow_mut();
+            (shared.lost.take(), shared.generation)
+        };
+        if lost == Some(generation) {
+            self.restart();
+        }
         match environment {
             Some(Ok(environment)) => self.runtime = Runtime::Ready(environment),
             Some(Err(error)) => self.runtime = Runtime::Failed(error.message()),
@@ -152,7 +196,8 @@ impl WebView2 {
         for (tab, controller) in controllers {
             self.adopt(tab, controller);
         }
-        if matches!(self.runtime, Runtime::Idle) && !self.tabs.is_empty() {
+        self.run_errand();
+        if matches!(self.runtime, Runtime::Idle) && (!self.tabs.is_empty() || self.shared.borrow().urgent) {
             self.runtime = match self.start() {
                 Ok(()) => Runtime::Starting,
                 Err(error) => Runtime::Failed(error.message()),
@@ -171,7 +216,7 @@ impl WebView2 {
                     self.shared.borrow_mut().window = Some(parent);
                     input::attach(parent);
                     page.view = View::Creating;
-                    if let Err(error) = create(environment, parent, tab, &self.shared) {
+                    if let Err(error) = create(environment, parent, tab, page.private, &self.shared) {
                         failures.push((tab, error.message()));
                     }
                 }
@@ -180,6 +225,50 @@ impl WebView2 {
         }
         for (tab, reason) in failures {
             self.fail(tab, &reason);
+        }
+    }
+
+    /// The runtime's main process is gone and took every page with it. Each says so and can be loaded
+    /// again, which starts a new one.
+    fn restart(&mut self) {
+        self.runtime = Runtime::Idle;
+        (self.errand, self.errand_asked) = (None, false);
+        let mut shared = self.shared.borrow_mut();
+        shared.profile = None;
+        shared.clearing = 0;
+        shared.downloads.clear();
+        for (&tab, page) in &mut self.tabs {
+            page.view = View::None;
+            page.pending = None;
+            shared.events.push_back((tab, EngineEvent::Failed("The page stopped working.".to_owned())));
+        }
+    }
+
+    /// Clearing data must not wait until a page happens to open, so without one a page is made for it.
+    fn run_errand(&mut self) {
+        let (urgent, clearing) = {
+            let shared = self.shared.borrow();
+            (shared.urgent, shared.clearing)
+        };
+        if self.errand.is_some() && clearing == 0 {
+            self.errand_asked = false;
+            self.errand.take().iter().for_each(Ready::close);
+            self.forget_profile();
+        }
+        if let Runtime::Ready(environment) = &self.runtime
+            && urgent
+            && !self.errand_asked
+            && let Some(parent) = main_window()
+        {
+            self.errand_asked = create(environment, parent, TabId::NONE, false, &self.shared).is_ok();
+        }
+    }
+
+    /// Lets go of the profile once no page is left to reach it through.
+    fn forget_profile(&self) {
+        let lives = |page: &Page| !page.private && page.view.core().is_some();
+        if self.errand.is_none() && !self.tabs.values().any(lives) {
+            self.shared.borrow_mut().profile = None;
         }
     }
 
@@ -193,6 +282,11 @@ impl WebView2 {
     }
 
     fn start(&self) -> Result<()> {
+        self.shared.borrow_mut().generation += 1;
+        let options = CoreWebView2EnvironmentOptions::default();
+        // SAFETY: nothing else has the options yet. Crash reports then stay on this PC.
+        unsafe { options.set_is_custom_crash_reporting_enabled(true) };
+        let options = ICoreWebView2EnvironmentOptions::from(options);
         let shared = self.shared.clone();
         let done = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |status, environment| {
             let result = status.and_then(|()| environment.ok_or_else(windows::core::Error::empty));
@@ -205,12 +299,7 @@ impl WebView2 {
         unsafe {
             // Already initialised by the window system in practice; a repeat is harmless.
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            CreateCoreWebView2EnvironmentWithOptions(
-                PCWSTR::null(),
-                &data,
-                None::<&ICoreWebView2EnvironmentOptions>,
-                &done,
-            )
+            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &data, &options, &done)
         }
     }
 
@@ -218,6 +307,17 @@ impl WebView2 {
     fn adopt(&mut self, tab: TabId, made: Result<ICoreWebView2CompositionController>) {
         let ready = made.and_then(|composition| prepare(composition, tab, &self.shared));
         let ready = match ready {
+            Ok(ready) if tab == TabId::NONE => {
+                self.meet_profile(&ready.core);
+                self.errand = Some(ready);
+                return;
+            }
+            Err(_) if tab == TabId::NONE => {
+                // It is done when a page next opens.
+                self.errand_asked = false;
+                self.shared.borrow_mut().urgent = false;
+                return;
+            }
             Ok(ready) => ready,
             Err(error) => return self.fail(tab, &error.message()),
         };
@@ -225,6 +325,13 @@ impl WebView2 {
             // Its tab closed while it was being made.
             return ready.close();
         };
+        // A private page has a profile of its own, so what follows is set on every page's.
+        prefer(&ready.core, self.dark).ok();
+        block_trackers(&ready.core, self.tracking).ok();
+        if let (Some(folder), Ok(profile)) = (&self.folder, profile(&ready.core)) {
+            // SAFETY: a live profile on its own thread.
+            unsafe { profile.SetDefaultDownloadFolderPath(folder).ok() };
+        }
         // SAFETY: live objects on their own thread; the URL outlives the call.
         unsafe {
             ready.controller.SetZoomFactor(page.zoom).ok();
@@ -233,16 +340,32 @@ impl WebView2 {
                 ready.core.Navigate(&HSTRING::from(url)).ok();
             }
         }
-        prefer(&ready.core, self.dark).ok();
-        if let Ok(profile) = profile(&ready.core) {
-            let waiting = {
-                let mut shared = self.shared.borrow_mut();
-                shared.profile = Some(profile.clone());
-                std::mem::take(&mut shared.waiting)
-            };
-            waiting.into_iter().for_each(|order| order(&profile));
-        }
+        let (private, core) = (page.private, ready.core.clone());
         page.view = View::Ready(ready);
+        if !private {
+            self.meet_profile(&core);
+        }
+    }
+
+    /// Carries out what was waiting for the shared profile.
+    fn meet_profile(&self, core: &ICoreWebView2) {
+        let Ok(profile) = profile(core) else { return };
+        let waiting = {
+            let mut shared = self.shared.borrow_mut();
+            shared.profile = Some(profile.clone());
+            shared.urgent = false;
+            std::mem::take(&mut shared.waiting)
+        };
+        waiting.into_iter().for_each(|order| order(&profile));
+    }
+}
+
+impl View {
+    fn core(&self) -> Option<&ICoreWebView2> {
+        match self {
+            Self::Ready(ready) => Some(&ready.core),
+            _ => None,
+        }
     }
 }
 
@@ -299,13 +422,14 @@ impl Engine for WebView2 {
         self.shared.borrow_mut().waker = Some(waker);
     }
 
-    fn navigate(&mut self, tab: TabId, slot: &NativeView, url: &str) {
+    fn navigate(&mut self, tab: TabId, slot: &NativeView, url: &str, private: bool) {
         let page = self.tabs.entry(tab).or_insert_with(|| Page {
             slot: slot.clone(),
             view: View::None,
             pending: None,
             zoom: 1.0,
             visible: true,
+            private,
         });
         if let View::Ready(Ready { core, .. }) = &page.view {
             // SAFETY: a live view on its own thread; the URL outlives the call.
@@ -318,6 +442,7 @@ impl Engine for WebView2 {
     fn close(&mut self, tab: TabId) {
         if let Some(Page { view: View::Ready(ready), .. }) = self.tabs.remove(&tab) {
             ready.close();
+            self.forget_profile();
         }
     }
 
@@ -412,6 +537,12 @@ impl Engine for WebView2 {
         unsafe { core.ExecuteScript(&HSTRING::from(script), &look).ok() };
     }
 
+    fn forget_visits(&mut self, from: u64, to: u64) {
+        let kinds =
+            COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY | COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY;
+        self.clear(kinds, Some((from, to)));
+    }
+
     fn forget_trails(&mut self) {
         for tab in self.tabs.keys().copied().collect::<Vec<_>>() {
             let Some((_, core)) = self.page(tab) else { continue };
@@ -443,10 +574,13 @@ impl Engine for WebView2 {
 
     fn set_dark(&mut self, dark: Option<bool>) {
         self.dark = dark;
-        // The preference belongs to the profile, which every page shares.
-        if let Some(View::Ready(ready)) = self.tabs.values().map(|p| &p.view).find(|v| matches!(v, View::Ready(_))) {
-            prefer(&ready.core, dark).ok();
-        }
+        // The preference belongs to the profile, of which private pages have another.
+        self.tabs.values().filter_map(|page| page.view.core()).for_each(|core| drop(prefer(core, dark)));
+    }
+
+    fn set_tracking(&mut self, tracking: Tracking) {
+        self.tracking = tracking;
+        self.tabs.values().filter_map(|page| page.view.core()).for_each(|core| drop(block_trackers(core, tracking)));
     }
 
     fn cancel_download(&mut self, id: u64) {
@@ -500,20 +634,21 @@ impl Engine for WebView2 {
     }
 
     fn clear_cache(&mut self) {
-        self.clear(COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE);
+        self.clear(COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE, None);
     }
 
     fn clear_site_data(&mut self) {
-        self.clear(COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE);
+        self.clear(COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE, None);
     }
 
     fn set_download_folder(&mut self, folder: Option<&Path>) {
         // Nothing puts the runtime's own folder back.
         let folder = HSTRING::from(folder.map(Path::as_os_str).unwrap_or_default());
-        self.with_profile(move |profile| {
+        for profile in self.tabs.values().filter_map(|page| page.view.core()).filter_map(|core| profile(core).ok()) {
             // SAFETY: a live profile on its own thread.
             unsafe { profile.SetDefaultDownloadFolderPath(&folder).ok() };
-        });
+        }
+        self.folder = Some(folder);
     }
 
     fn list_grants(&mut self) {
@@ -789,6 +924,16 @@ fn prefer(core: &ICoreWebView2, dark: Option<bool>) -> Result<()> {
     unsafe { profile(core)?.SetPreferredColorScheme(scheme) }
 }
 
+fn block_trackers(core: &ICoreWebView2, tracking: Tracking) -> Result<()> {
+    let level = match tracking {
+        Tracking::Basic => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BASIC,
+        Tracking::Balanced => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
+        Tracking::Strict => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT,
+    };
+    // SAFETY: a live profile on its own thread.
+    unsafe { profile(core)?.cast::<ICoreWebView2Profile3>()?.SetPreferredTrackingPreventionLevel(level) }
+}
+
 fn start_find(core: &ICoreWebView2, text: &str) -> Result<()> {
     // SAFETY: live objects on their own thread; the text outlives the calls that read it.
     unsafe {
@@ -1034,6 +1179,7 @@ fn create(
     environment: &ICoreWebView2Environment,
     parent: HWND,
     tab: TabId,
+    private: bool,
     shared: &Rc<RefCell<Shared>>,
 ) -> Result<()> {
     let shared = shared.clone();
@@ -1043,7 +1189,16 @@ fn create(
         Ok(())
     }));
     // SAFETY: `parent` is a live window of this thread, and COM keeps the handler alive.
-    unsafe { environment.cast::<ICoreWebView2Environment3>()?.CreateCoreWebView2CompositionController(parent, &done) }
+    unsafe {
+        if private {
+            // On a runtime too old for this the page fails, and never opens as an ordinary one.
+            let environment = environment.cast::<ICoreWebView2Environment10>()?;
+            let options = environment.CreateCoreWebView2ControllerOptions()?;
+            options.SetIsInPrivateModeEnabled(true)?;
+            return environment.CreateCoreWebView2CompositionControllerWithOptions(parent, &options, &done);
+        }
+        environment.cast::<ICoreWebView2Environment3>()?.CreateCoreWebView2CompositionController(parent, &done)
+    }
 }
 
 /// Locks a new page down to what a browser needs and connects its events.
@@ -1187,15 +1342,16 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
         )?;
 
         let events = shared.clone();
+        let generation = shared.borrow().generation;
         core.add_ProcessFailed(
             &ProcessFailedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED;
                 args.ProcessFailedKind(&mut kind)?;
-                // The runtime replaces its helper processes by itself.
-                if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
-                    || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
-                {
+                // The runtime replaces its helper processes by itself, but not its main one.
+                if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                    note(&events, |s| s.lost = Some(generation));
+                } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
                     let event = EngineEvent::Failed("The page stopped working.".to_owned());
                     note(&events, |s| s.events.push_back((tab, event)));
                 }

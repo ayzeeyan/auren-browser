@@ -32,6 +32,8 @@ pub enum Glyph {
     Chevron,
     Check,
     Warning,
+    /// An eye that is shut out.
+    Private,
 }
 
 const RIBBON: &str = "M4.5 3.5 A1 1 0 0 1 5.5 2.5 H10.5 A1 1 0 0 1 11.5 3.5 V13 L8 10.4 L4.5 13 Z";
@@ -90,6 +92,7 @@ impl Glyph {
             Self::More => &["M3.6 8 V8.05", "M8 8 V8.05", "M12.4 8 V8.05"],
             Self::Chevron => &["M5 6.5 L8 9.5 L11 6.5"],
             Self::Check => &["M3.8 8.4 L6.8 11.2 L12.4 5"],
+            Self::Private => &["M2.2 8 C4.6 4.2 11.4 4.2 13.8 8 C11.4 11.8 4.6 11.8 2.2 8 Z", "M3.6 12.6 L12.4 3.4"],
             Self::Warning => &["M8 2.8 L13.8 12.8 H2.2 Z", "M8 6.6 V9.4", "M8 11.2 V11.25"],
         }
     }

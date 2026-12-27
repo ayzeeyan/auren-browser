@@ -77,7 +77,14 @@ impl Location {
     /// Parses an absolute URL Auren is willing to open. `javascript:`, `data:` and every other
     /// scheme are refused, whoever asks.
     pub fn from_url(url: &str) -> Option<Self> {
-        let url = url.trim();
+        // Browsers drop line breaks and tabs, and read a backslash before the query as a slash. Doing
+        // the same here keeps the site Auren names the site that is opened.
+        let mut url: String = url.trim().chars().filter(|c| !c.is_control()).collect();
+        if url.get(..4).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http")) {
+            let end = url.find(['?', '#']).unwrap_or(url.len());
+            url = url[..end].replace('\\', "/") + &url[end..];
+        }
+        let url = url.as_str();
         let (scheme, rest) = url.split_once(':')?;
         match scheme.to_ascii_lowercase().as_str() {
             "auren" => InternalPage::parse(url).map(Self::Internal),
@@ -217,9 +224,12 @@ fn bare_host_scheme(input: &str) -> Option<&'static str> {
 }
 
 /// A URL as shown at rest: no `https://`, no `www.`, no lone trailing slash. Plain `http` stays
-/// visible because it matters.
+/// visible because it matters. A name before the host is left out, because it can pose as the host.
 pub fn display_url(url: &str) -> &str {
     let shown = url.strip_prefix("https://").unwrap_or(url);
+    let host = shown.find("://").map_or(0, |i| i + 3);
+    let end = shown[host..].find(['/', '?', '#']).map_or(shown.len(), |i| host + i);
+    let shown = shown[..end].rfind('@').map_or(shown, |i| &shown[i + 1..]);
     let shown = shown.strip_prefix("www.").unwrap_or(shown);
     match shown.strip_suffix('/') {
         Some(host) if !host.contains('/') => host,

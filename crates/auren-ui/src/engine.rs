@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use auren_core::TabId;
+use auren_core::{TabId, Tracking};
 use rune::{NativeView, Waker};
 
 use crate::command::Command;
@@ -169,8 +169,10 @@ pub trait Engine {
     /// Gives the engine the means to have [`Engine::poll`] called when something has happened.
     fn attach(&mut self, waker: Waker);
 
-    /// Loads `url` in a tab, creating the page inside `slot` if the tab has none.
-    fn navigate(&mut self, tab: TabId, slot: &NativeView, url: &str);
+    /// Loads `url` in a tab, creating the page inside `slot` if the tab has none. A
+    /// `private` page is made with cookies and storage of its own that are never written to disk, or
+    /// not made at all.
+    fn navigate(&mut self, tab: TabId, slot: &NativeView, url: &str, private: bool);
 
     /// Destroys a tab's page and frees what it held. Unknown tabs are ignored, as they are below.
     fn close(&mut self, tab: TabId);
@@ -195,6 +197,9 @@ pub trait Engine {
     /// Tells pages which appearance to prefer; `None` follows the system.
     fn set_dark(&mut self, dark: Option<bool>);
 
+    /// How firmly to block known trackers, from now on.
+    fn set_tracking(&mut self, tracking: Tracking);
+
     /// Every process of Auren's, itself first.
     fn processes(&self) -> Vec<Process>;
 
@@ -217,7 +222,7 @@ pub trait Engine {
     /// Shows a finished download in its folder. Auren never opens the file itself.
     fn reveal(&mut self, path: &Path);
 
-    /// Forgets cookies, storage and caches of every site.
+    /// Forgets cookies, storage and caches of every site, whether or not a page is open.
     fn clear_site_data(&mut self);
 
     /// Empties the cache and nothing else.
@@ -225,6 +230,10 @@ pub trait Engine {
 
     /// Forgets the cookies and storage of the site a tab shows.
     fn clear_site(&mut self, tab: TabId);
+
+    /// Removes visits between two times, in seconds since 1970, from the list the engine keeps of its
+    /// own accord. Auren never reads that list, so removing one too many costs nothing.
+    fn forget_visits(&mut self, from: u64, to: u64);
 
     /// Makes every page forget where it has been.
     fn forget_trails(&mut self);

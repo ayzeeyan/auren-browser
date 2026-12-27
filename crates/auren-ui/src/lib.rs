@@ -141,6 +141,8 @@ pub struct Shell {
     browser: Browser,
     /// The window was opened without glass, and has none until the next start.
     opaque: bool,
+    /// How much larger than usual the view was last drawn.
+    zoomed: std::cell::Cell<f32>,
     overlay: Option<Overlay>,
     rename: Option<(Named, TextEdit)>,
     /// What the history and bookmarks pages are filtered by.
@@ -288,6 +290,7 @@ impl Shell {
         let active = b.active();
         match command {
             Command::NewTab => drop(b.open_tab(Location::default())),
+            Command::NewPrivateTab => drop(b.open_private_tab()),
             Command::SelectTab(id) => drop(b.select_tab(id)),
             Command::SelectRelative(offset) => b.select_relative(offset),
             Command::SelectIndex(index) => b.select_index(index),
@@ -445,14 +448,18 @@ impl Shell {
             Command::RemoveBookmark(url) => drop(b.library.remove_bookmark(&url)),
             // Tabs do not know when they were where, so either choice clears all of their trails.
             Command::ClearHistory | Command::ClearLastHour => {
-                match command {
-                    Command::ClearHistory => b.library.clear_visits(),
-                    _ => b.library.forget_since(unix_now().saturating_sub(3600)),
-                }
+                let now = unix_now();
+                let from = if command == Command::ClearHistory { 0 } else { now.saturating_sub(3600) };
+                b.library.forget_since(from);
                 b.forget_trails();
+                self.with_engine(|engine| engine.forget_visits(from, now + 1));
                 self.with_engine(|engine| engine.forget_trails());
             }
-            Command::RemoveVisit(url, at) => b.library.remove_visit(&url, at),
+            Command::RemoveVisit(url, at) => {
+                b.library.remove_visit(&url, at);
+                // The engine notes a visit when it begins, Auren when the page has loaded.
+                self.with_engine(|engine| engine.forget_visits(at.saturating_sub(120), at + 2));
+            }
             Command::ClearSiteData => self.with_engine(|engine| engine.clear_site_data()),
             Command::ClearCache => self.with_engine(|engine| engine.clear_cache()),
             Command::ClearThisSite => {
@@ -535,6 +542,10 @@ impl Shell {
             Command::SetLayout(layout) => {
                 b.prefs.layout = layout;
                 tx.motion(motion::GLIDE);
+            }
+            Command::SetTracking(tracking) => {
+                b.prefs.tracking = tracking;
+                self.with_engine(|engine| engine.set_tracking(tracking));
             }
             Command::SetMemory(memory) => {
                 b.prefs.memory = memory;
@@ -704,8 +715,12 @@ impl Shell {
                 _ => continue,
             };
             let Some(tab) = self.browser.tab(id) else { continue };
-            // A pinned page can pause, but stays.
-            if tab.keep || (paused && tab.pinned()) || page.capturing || may_capture(&self.grants, tab) {
+            // A pinned page can pause, but stays. So does a private one: its cookies may go with it.
+            if tab.keep
+                || (paused && (tab.pinned() || tab.private()))
+                || page.capturing
+                || may_capture(&self.grants, tab)
+            {
                 continue;
             }
             if page.playing || busy {
@@ -829,7 +844,7 @@ impl Shell {
         let (Some(engine), Some(tab)) = (&mut self.engine, self.browser.tab(id)) else { return };
         let url = tab.location().url().to_owned();
         let page = self.pages.entry(id).or_insert_with(Page::new);
-        engine.navigate(id, &page.slot, &url);
+        engine.navigate(id, &page.slot, &url, tab.private());
         page.url = url;
         if page.fresh && tab.view.zoom != 100 {
             page.zoom = f64::from(tab.view.zoom) / 100.0;
@@ -929,7 +944,7 @@ impl Shell {
             }
             EngineEvent::Title(title) => {
                 b.set_title(id, &title).ok();
-                if let Some(tab) = b.tab(id).filter(|t| t.location().is_web()) {
+                if let Some(tab) = b.tab(id).filter(|t| t.location().is_web() && !t.private()) {
                     let url = tab.location().url().to_owned();
                     b.library.retitle_visit(&url, &title);
                 }
@@ -1045,7 +1060,7 @@ impl Shell {
                     self.with_engine(|engine| engine.scroll_to(id, scroll));
                 }
                 let b = &mut self.browser;
-                if let Some(tab) = b.tab(id).filter(|t| t.location().url().starts_with("http")) {
+                if let Some(tab) = b.tab(id).filter(|t| t.location().url().starts_with("http") && !t.private()) {
                     let (url, title) = (tab.location().url().to_owned(), tab.page_title().unwrap_or("").to_owned());
                     b.library.record_visit(&url, &title, now);
                 }
@@ -1207,6 +1222,8 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
         let theme = s.browser.prefs.theme;
         tx.set_color_scheme(scheme(theme));
         s.with_engine(|engine| engine.set_dark(page_scheme(theme)));
+        let tracking = s.browser.prefs.tracking;
+        s.with_engine(|engine| engine.set_tracking(tracking));
         if let Some(folder) = s.browser.prefs.download_folder.clone() {
             s.with_engine(|engine| engine.set_download_folder(Some(&folder)));
         }
@@ -1253,8 +1270,19 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
 fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let prefs = &s.browser.prefs;
     let material = s.browser.workspace().material().unwrap_or(prefs.material);
-    let t = Theme::new(prefs.theme.resolve(cx.system_dark()), material, prefs.solid || s.opaque);
-    cx.focus_ring(1.5, 1.0, t.accent);
+    let contrast = cx.system_contrast();
+    let solid = prefs.solid || s.opaque || contrast.is_some() || cx.system_reduced_transparency();
+    let mut t = Theme::new(prefs.theme.resolve(cx.system_dark()), material, solid);
+    if let Some(system) = contrast {
+        t = t.contrast(&system);
+    }
+    // Windows' text size scales everything together, as far as the window has room for it.
+    let width = cx.window_size().0 * s.zoomed.get().max(1.0);
+    let zoom = cx.system_text_scale().min(width / MIN_SIZE.0).max(1.0);
+    s.zoomed.set(zoom);
+    cx.zoom(zoom);
+    cx.titlebar_height(theme::TOOLBAR_H * zoom);
+    cx.focus_ring(if contrast.is_some() { 3.0 } else { 1.5 }, 1.0, t.accent);
     match prefs.motion {
         Motion::System => {}
         Motion::Full => cx.reduced_motion(false),

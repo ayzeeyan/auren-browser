@@ -105,8 +105,19 @@ impl LibraryFile {
     pub const VERSION: u32 = 1;
 }
 
+/// Groups with something in them that is saved.
+fn kept_groups(w: &Workspace) -> impl Iterator<Item = &Group> {
+    w.groups.iter().filter(|g| w.tabs.iter().any(|t| t.group == Some(g.id) && !t.private))
+}
+
 impl Browser {
     pub fn session(&self) -> SessionFile {
+        // Private tabs are left out, and places are counted without them.
+        let at = |w: &Workspace, id: TabId| w.tabs.iter().filter(|t| !t.private).position(|t| t.id() == id);
+        let near = |w: &Workspace| {
+            let before = w.tabs.iter().take_while(|t| t.id() != w.active).filter(|t| !t.private).count();
+            before.min(w.tabs.iter().filter(|t| !t.private).count().saturating_sub(1))
+        };
         let position = |id| self.workspaces.iter().position(|w| w.id == id);
         SessionFile {
             version: SessionFile::VERSION,
@@ -120,18 +131,17 @@ impl Browser {
                     name: w.name.clone(),
                     accent: w.accent,
                     material: w.material,
-                    active: w.index_of(w.active).unwrap_or(0),
+                    active: near(w),
                     split: w.split.and_then(|s| {
-                        Some(SplitEntry { left: w.index_of(s.left)?, right: w.index_of(s.right)?, ratio: s.ratio })
+                        Some(SplitEntry { left: at(w, s.left)?, right: at(w, s.right)?, ratio: s.ratio })
                     }),
-                    groups: w
-                        .groups
-                        .iter()
+                    groups: kept_groups(w)
                         .map(|g| GroupEntry { name: g.name.clone(), accent: g.accent, collapsed: g.collapsed })
                         .collect(),
                     tabs: w
                         .tabs
                         .iter()
+                        .filter(|t| !t.private)
                         .map(|t| {
                             let (before, after) = t.kept();
                             TabEntry {
@@ -139,7 +149,7 @@ impl Browser {
                                 title: t.page_title().map(str::to_owned),
                                 pinned: t.pinned(),
                                 keep: t.keep,
-                                group: w.groups.iter().position(|g| Some(g.id) == t.group),
+                                group: kept_groups(w).position(|g| Some(g.id) == t.group),
                                 before,
                                 after,
                                 view: t.view,

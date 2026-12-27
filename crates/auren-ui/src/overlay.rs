@@ -101,6 +101,7 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
     let Some(tab) = b.tab(id) else { return Vec::new() };
     let mut items = vec![
         MenuItem::new("New tab", Command::NewTab).keys("Ctrl T"),
+        MenuItem::new("New private tab", Command::NewPrivateTab).keys("Ctrl Shift N"),
         MenuItem::new("Duplicate", Command::Duplicate(id)),
         MenuItem::new(if tab.pinned() { "Unpin" } else { "Pin" }, Command::SetPinned(id, !tab.pinned())),
     ];

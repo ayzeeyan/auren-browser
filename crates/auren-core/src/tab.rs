@@ -69,6 +69,8 @@ pub struct Tab {
     id: TabId,
     pub(crate) pinned: bool,
     pub(crate) group: Option<GroupId>,
+    /// Leaves no trace: not saved, not in history, and its page has cookies of its own.
+    pub(crate) private: bool,
     /// Its page is never paused or unloaded.
     pub keep: bool,
     trail: Vec<Location>,
@@ -93,6 +95,7 @@ impl Tab {
             id,
             pinned: false,
             group: None,
+            private: false,
             keep: false,
             trail: vec![location],
             at: 0,
@@ -114,6 +117,10 @@ impl Tab {
 
     pub fn group(&self) -> Option<GroupId> {
         self.group
+    }
+
+    pub fn private(&self) -> bool {
+        self.private
     }
 
     pub fn pinned(&self) -> bool {

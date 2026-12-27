@@ -111,7 +111,8 @@ pub fn address(tab: &Tab, t: &Theme) -> El {
         .hover(t.hover)
         .on_press(runs(Command::EditAddress))
         .child(glyph(icon, t.muted))
-        .child(text(shown).key("address-text").font(LABEL).color(ink).min_w(0.0).truncate());
+        .child(text(shown).key("address-text").font(LABEL).color(ink).min_w(0.0).grow(1.0).truncate())
+        .children(tab.private().then(|| text("Private").font(LABEL).color(t.accent).shrink_by(0.0)));
     let field = sunken(field, t);
     if tab.load == Load::Loading { field.border(1.0, t.accent) } else { field }
 }

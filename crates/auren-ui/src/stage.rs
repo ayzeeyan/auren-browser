@@ -75,7 +75,7 @@ fn divider(sidebar_w: f32, room: f32, t: &Theme) -> El {
 
 fn page(s: &Shell, tab: &Tab, t: &Theme) -> El {
     let (kind, page) = match tab.location() {
-        Location::Internal(page) => (page.title(), pages::view(*page, s, t)),
+        Location::Internal(page) => (page.title(), pages::view(*page, tab.private(), s, t)),
         Location::Web(url) => match (&tab.load, s.slot(tab.id())) {
             (Load::Failed(reason), _) => ("failed", failed(url, reason, t)),
             (_, Some(slot)) => ("web", el().w_full().h_full().fill(t.stage).native_view_under(slot)),

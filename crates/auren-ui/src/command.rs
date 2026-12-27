@@ -3,7 +3,7 @@
 use crate::engine::Permission;
 use auren_core::{
     GroupId, InternalPage, Layout, Location, Material, Memory, Motion, SearchProvider, Startup, TabId, ThemePreference,
-    WorkspaceId,
+    Tracking, WorkspaceId,
 };
 use rune::{Key, KeyEvent};
 
@@ -11,6 +11,7 @@ use rune::{Key, KeyEvent};
 pub enum Command {
     // Tabs.
     NewTab,
+    NewPrivateTab,
     SelectTab(TabId),
     SelectRelative(isize),
     SelectIndex(usize),
@@ -112,6 +113,7 @@ pub enum Command {
     SetSearch(SearchProvider),
     SetClock(bool),
     SetMemory(Memory),
+    SetTracking(Tracking),
     SetMaterial(Material),
     SetSolid(bool),
     SetLayout(Layout),
@@ -126,8 +128,9 @@ pub enum ZoomStep {
 
 impl Command {
     /// Listed on the About page.
-    pub const SHORTCUTS: [(&'static str, &'static str); 25] = [
+    pub const SHORTCUTS: [(&'static str, &'static str); 26] = [
         ("Ctrl T", "New tab"),
+        ("Ctrl Shift N", "New private tab"),
         ("Ctrl W", "Close tab"),
         ("Ctrl Shift T", "Reopen closed tab"),
         ("Ctrl Tab", "Next tab"),
@@ -189,6 +192,7 @@ impl Command {
         Some(match (key, shift) {
             (Key::Command('t'), false) => Self::NewTab,
             (Key::Command('t'), true) => Self::ReopenTab,
+            (Key::Command('n'), true) => Self::NewPrivateTab,
             (Key::Command('w'), false) => Self::CloseActiveTab,
             (Key::Command('l'), false) => Self::EditAddress,
             (Key::Command('l'), true) => Self::CycleTheme,

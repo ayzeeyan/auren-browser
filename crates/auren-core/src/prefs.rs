@@ -135,6 +135,27 @@ impl Memory {
     }
 }
 
+/// How firmly the engine blocks sites known to follow people around the web.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tracking {
+    Basic,
+    #[default]
+    Balanced,
+    Strict,
+}
+
+impl Tracking {
+    pub const ALL: [Self; 3] = [Self::Basic, Self::Balanced, Self::Strict];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Basic => "Basic",
+            Self::Balanced => "Balanced",
+            Self::Strict => "Strict",
+        }
+    }
+}
+
 /// The tint of the glass around the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Material {
@@ -203,6 +224,7 @@ pub struct Preferences {
     pub search: SearchProvider,
     pub clock: bool,
     pub memory: Memory,
+    pub tracking: Tracking,
     /// Where downloads go; the runtime's usual folder if unset.
     pub download_folder: Option<PathBuf>,
     pub sidebar_open: bool,
@@ -222,6 +244,7 @@ impl Default for Preferences {
             search: SearchProvider::default(),
             clock: true,
             memory: Memory::default(),
+            tracking: Tracking::default(),
             download_folder: None,
             sidebar_open: true,
             sidebar_width: Self::SIDEBAR_DEFAULT,

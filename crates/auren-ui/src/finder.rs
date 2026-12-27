@@ -174,6 +174,7 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
     };
     let mut all = vec![
         offer(Glyph::Plus, "New tab", "Ctrl T", Command::NewTab),
+        offer(Glyph::Private, "New private tab", "Ctrl Shift N", Command::NewPrivateTab),
         offer(Glyph::Close, "Close tab", "Ctrl W", Command::CloseActiveTab),
         offer(Glyph::Page, "Duplicate tab", "", Command::Duplicate(active)),
     ];

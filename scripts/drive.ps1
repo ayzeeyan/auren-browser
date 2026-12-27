@@ -5,6 +5,7 @@
 # Steps, separated by spaces, with _ for a space inside text:
 #   size:W,H   click:X,Y   middle:X,Y   right:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
 #   drag:X1,Y1,X2,Y2
+#   crash (ends the engine's main process, as a crash would)
 #   press:NAME (a button in one of the engine's own prompts)
 #   ctrl:K     shift:K (Ctrl and Shift)   key:VIRTUAL_KEY   wait:SECONDS   minimize   restore
 # K is a capital letter, a digit or the number of a virtual key, such as ctrl:9 for the digit
@@ -190,6 +191,11 @@ try {
             'shift' { [Drive]::Key($window, (Code $rest), $true, $true) }
             'key' { [Drive]::Key($window, [int]$rest, $false, $false) }
             'press' { Press $rest.Replace('_', ' ') }
+            'crash' {
+                Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+                    Where-Object { $_.CommandLine -like "*auren-drive-$PID*" -and $_.CommandLine -notlike '*--type=*' } |
+                    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            }
             'minimize' { [void][Drive]::ShowWindow($window, 6) }
             'restore' { [void][Drive]::ShowWindow($window, 9) }
             'wait' { Start-Sleep ([int]$rest) }

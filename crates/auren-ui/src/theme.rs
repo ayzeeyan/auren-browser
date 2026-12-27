@@ -2,7 +2,7 @@
 
 use auren_core::{Appearance, Material, Workspace};
 use rune::tok::TextStyle;
-use rune::{Color, oklch, oklcha};
+use rune::{Color, SystemContrast, oklch, oklcha};
 
 #[derive(Clone, Copy)]
 pub struct Theme {
@@ -100,6 +100,31 @@ impl Theme {
                     dark: false,
                 }
             }
+        }
+    }
+
+    /// The same in the colours of a Windows contrast theme, which are all it may use.
+    pub fn contrast(self, system: &SystemContrast) -> Self {
+        Self {
+            frame: system.window,
+            stage: system.window,
+            raised: system.window,
+            well: system.window,
+            field: system.window,
+            overlay: system.window,
+            hairline: system.text,
+            edge: (system.highlight, system.highlight),
+            hover: system.highlight.alpha(0.35),
+            press: system.highlight.alpha(0.5),
+            text: system.text,
+            muted: system.text,
+            disabled: system.disabled,
+            accent: system.highlight,
+            selection: system.highlight.alpha(0.5),
+            danger: system.text,
+            shadow: system.window.alpha(0.0),
+            scrim: system.window.alpha(0.6),
+            ..self
         }
     }
 

@@ -116,15 +116,26 @@ impl Browser {
         id
     }
 
-    /// Opens a tab next to `opener`, in the opener's workspace, without leaving the current tab.
+    /// Opens a new tab whose visits are not recorded and which is not saved.
+    pub fn open_private_tab(&mut self) -> TabId {
+        let id = self.open_tab(Location::default());
+        if let Ok(tab) = self.tab_mut(id) {
+            tab.private = true;
+        }
+        id
+    }
+
+    /// Opens a tab next to `opener`, in the opener's workspace, without leaving the current tab. A private
+    /// tab opens private ones.
     pub fn open_behind(&mut self, opener: TabId, location: Location) -> Result<TabId, NotFound> {
-        let (w, index) = self.locate(opener)?;
+        let (w, index_of_opener) = self.locate(opener)?;
         let id = self.issue_tab_id();
         let workspace = &mut self.workspaces[w];
-        let group = workspace.tabs[index].group;
-        let index = (index + 1).max(workspace.pinned_len());
+        let group = workspace.tabs[index_of_opener].group;
+        let index = (index_of_opener + 1).max(workspace.pinned_len());
         let mut tab = Tab::new(id, location);
         tab.group = group;
+        tab.private = workspace.tabs[index_of_opener].private;
         workspace.tabs.insert(index, tab);
         Ok(id)
     }
@@ -569,7 +580,7 @@ impl Browser {
     }
 
     fn remember_closed(&mut self, workspace: WorkspaceId, index: usize, tab: &Tab) {
-        if tab.location().is_new_tab() {
+        if tab.location().is_new_tab() || tab.private {
             return;
         }
         if self.closed.len() == Self::MAX_CLOSED {

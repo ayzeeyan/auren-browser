@@ -156,3 +156,43 @@ fn forgetting_leaves_no_old_address_in_the_file() {
     assert!(!file.contains("secret") && file.contains("here.example"));
     assert!(!b.tab(id).unwrap().can_go_back());
 }
+
+#[test]
+fn private_tabs_leave_nothing_behind() {
+    let mut b = Browser::default();
+    b.navigate(b.active(), web("https://a.example")).unwrap();
+    let secret = b.open_private_tab();
+    b.navigate(secret, web("https://secret.example")).unwrap();
+    let child = b.open_behind(secret, web("https://secret.example/child")).unwrap();
+    assert!(b.tab(child).unwrap().private(), "what a private tab opens is private");
+    let copy = b.duplicate_tab(secret).unwrap();
+    assert!(b.tab(copy).unwrap().private());
+    let last = b.open_tab(web("https://b.example"));
+    b.select_tab(secret).unwrap();
+    b.split_with(last).unwrap();
+
+    let saved = serde_json::to_string(&b.session()).unwrap();
+    assert!(!saved.contains("secret"), "{saved}");
+    let restored = Browser::restore(b.session(), b.library_file());
+    let urls: Vec<&str> = restored.workspace().tabs().iter().map(|t| t.location().url()).collect();
+    assert_eq!(urls, ["https://a.example", "https://b.example"]);
+    assert_eq!(restored.active_tab().location().url(), "https://b.example", "its neighbour takes its place");
+    assert_eq!(restored.check(), Ok(()));
+
+    for id in [secret, child, copy] {
+        b.close_tab(id).unwrap();
+    }
+    assert!(!b.can_reopen());
+}
+
+#[test]
+fn a_session_of_only_private_tabs_opens_with_a_new_tab() {
+    let mut b = Browser::default();
+    let blank = b.active();
+    let secret = b.open_private_tab();
+    b.navigate(secret, web("https://secret.example")).unwrap();
+    b.close_tab(blank).unwrap();
+    let restored = Browser::restore(b.session(), b.library_file());
+    assert!(restored.active_tab().is_blank() && !restored.active_tab().private());
+    assert_eq!(restored.check(), Ok(()));
+}

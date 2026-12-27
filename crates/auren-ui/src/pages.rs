@@ -2,7 +2,7 @@
 
 use auren_core::{
     InternalPage, Layout, Location, Material, Memory, Motion, Preferences, SearchProvider, Startup, Tab,
-    ThemePreference, Visit, display_url,
+    ThemePreference, Tracking, Visit, display_url,
 };
 use chrono::{DateTime, Local, NaiveDate};
 use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, el, row, spacer, text};
@@ -19,8 +19,9 @@ use crate::{Rest, Shell};
 /// History rows drawn at once. Older visits are still found by typing in the filter.
 const MOST_VISITS: usize = 150;
 
-pub fn view(page: InternalPage, s: &Shell, t: &Theme) -> El {
+pub fn view(page: InternalPage, private: bool, s: &Shell, t: &Theme) -> El {
     match page {
+        InternalPage::NewTab if private => private_tab(s, t),
         InternalPage::NewTab => new_tab(s, t),
         InternalPage::Settings => settings(s, t),
         InternalPage::History => history(s, t),
@@ -49,8 +50,28 @@ fn heading(title: &str, t: &Theme) -> El {
 
 // New tab.
 
-fn new_tab(s: &Shell, t: &Theme) -> El {
-    let search = row()
+fn private_tab(s: &Shell, t: &Theme) -> El {
+    let says = |line: &'static str| text(line).font(LABEL).color(t.muted).align(Align::Center).wrap().w_full();
+    let column = col()
+        .w_full()
+        .max_w(560.0)
+        .items_center()
+        .gap(10.0)
+        .child(glyph(Glyph::Private, t.accent))
+        .child(text("Private tab").font(TITLE).color(t.text))
+        .child(search_field(s, t).my(14.0))
+        .child(says(
+            "Auren doesn’t record what you visit here or reopen it next time. Cookies and site data are kept apart and \
+             are not written to disk. They last until the last private page closes.",
+        ))
+        .child(says(
+            "Downloads and bookmarks stay. Websites, your network and your internet provider can still see you.",
+        ));
+    col().role("document").label("New private tab").w_full().center().px(32.0).child(column)
+}
+
+fn search_field(s: &Shell, t: &Theme) -> El {
+    row()
         .key("search")
         .role("button")
         .label("Search or enter address")
@@ -72,7 +93,11 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
                 .font(INPUT)
                 .color(t.muted)
                 .truncate(),
-        );
+        )
+}
+
+fn new_tab(s: &Shell, t: &Theme) -> El {
+    let search = search_field(s, t);
     let mut column =
         col().w_full().max_w(560.0).child(row().w_full().justify_center().child(if s.browser.prefs.clock {
             text(s.clock.clone()).key("clock").font(CLOCK).color(t.text)
@@ -243,7 +268,29 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
         (
             "Privacy",
             vec![
-                ("History", "Stored only on this PC.", danger("clear-history", "Clear history", Command::ClearHistory)),
+                (
+                    "Tracking prevention",
+                    match p.tracking {
+                        Tracking::Basic => "The web engine blocks only trackers known to be harmful.",
+                        Tracking::Balanced => "The web engine blocks trackers from sites you haven’t visited.",
+                        Tracking::Strict => {
+                            "The web engine blocks most trackers from every site. Some pages may not work."
+                        }
+                    },
+                    segmented(
+                        "Tracking prevention",
+                        &Tracking::ALL,
+                        p.tracking,
+                        Tracking::name,
+                        Command::SetTracking,
+                        t,
+                    ),
+                ),
+                (
+                    "History",
+                    "Kept only on this PC, until you clear it.",
+                    danger("clear-history", "Clear history", Command::ClearHistory),
+                ),
                 (
                     "Site permissions",
                     "Camera, microphone, location and other things sites may ask for.",

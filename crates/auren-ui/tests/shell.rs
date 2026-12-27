@@ -1,6 +1,6 @@
 //! Drives the real view headlessly: layout, input and state together.
 
-use auren_core::{Appearance, Browser, InternalPage, Layout, Load, Location, Memory, TabId, ThemePreference};
+use auren_core::{Appearance, Browser, InternalPage, Layout, Load, Location, Memory, TabId, ThemePreference, Tracking};
 use auren_ui::{
     Command, Download, DownloadState, Engine, EngineEvent, Grant, Opening, Permission, Placed, Process, Shell, app,
 };
@@ -396,8 +396,8 @@ impl Engine for Fake {
         "Fake".into()
     }
     fn attach(&mut self, _: Waker) {}
-    fn navigate(&mut self, tab: TabId, _: &NativeView, url: &str) {
-        self.note(format!("navigate {} {url}", tab.get()));
+    fn navigate(&mut self, tab: TabId, _: &NativeView, url: &str, private: bool) {
+        self.note(format!("navigate {} {url}{}", tab.get(), if private { " private" } else { "" }));
     }
     fn close(&mut self, tab: TabId) {
         self.note(format!("close {}", tab.get()));
@@ -438,6 +438,9 @@ impl Engine for Fake {
     fn set_grant(&mut self, origin: &str, permission: Permission, allowed: Option<bool>) {
         self.note(format!("grant {origin} {} {allowed:?}", permission.name()));
     }
+    fn forget_visits(&mut self, from: u64, to: u64) {
+        self.note(format!("forget-visits {}", to - from));
+    }
     fn forget_trails(&mut self) {
         self.note("forget-trails".into());
     }
@@ -455,6 +458,7 @@ impl Engine for Fake {
         self.note(format!("pause {}", tab.get()));
     }
     fn set_dark(&mut self, _: Option<bool>) {}
+    fn set_tracking(&mut self, _: Tracking) {}
     fn processes(&self) -> Vec<Process> {
         Vec::new()
     }
@@ -972,4 +976,156 @@ fn calls_and_kept_tabs_are_never_disturbed() {
         pass(&mut rt, 2000);
         assert_eq!(count(&log, "pause") == 0, spared, "{why}");
     }
+}
+
+#[test]
+fn private_tabs_use_private_pages_and_leave_no_history() {
+    let (mut rt, log) = with_engine(Browser::default());
+    ctrl_shift(&mut rt, 'n');
+    let tab = rt.state.browser().active();
+    assert!(rt.state.browser().active_tab().private());
+    assert!(rt.find("search").is_some(), "its new tab page has the address field");
+    ctrl(&mut rt, 'l');
+    type_text(&mut rt, "secret.example");
+    plain(&mut rt, Key::Enter);
+    let sent = format!("navigate {} https://secret.example private", tab.get());
+    assert!(log.borrow().orders.contains(&sent), "{:?}", log.borrow().orders);
+    log.borrow_mut().events.push((tab, EngineEvent::Title("Secret".into())));
+    log.borrow_mut().events.push((tab, EngineEvent::Finished));
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert_eq!(rt.state.browser().active_tab().title(), "Secret");
+    assert_eq!(rt.state.browser().library.visits().count(), 0);
+}
+
+#[test]
+fn clearing_history_reaches_the_engines_own_list() {
+    let mut b = Browser::default();
+    b.library.record_visit("https://a.example", "A", 1_000);
+    let (mut rt, log) = with_engine(b);
+    rt.update(|s, tx| s.run(Command::RemoveVisit("https://a.example".into(), 1_000), tx));
+    assert!(log.borrow().orders.contains(&"forget-visits 122".to_owned()), "{:?}", log.borrow().orders);
+    rt.update(|s, tx| s.run(Command::ClearLastHour, tx));
+    assert!(log.borrow().orders.contains(&"forget-visits 3601".to_owned()), "{:?}", log.borrow().orders);
+}
+
+#[test]
+fn large_text_scales_everything_and_leaves_room() {
+    let (mut rt, _) = with_tabs(3);
+    let usual = rt.presented("sidebar").unwrap().0[2];
+    rt.set_system_text_scale(1.5);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert_eq!(rt.presented("sidebar").unwrap().0[2], usual, "laid out as before, drawn larger");
+    // Drawn 1.5 times as large, the window holds that much less.
+    let stage = rt.presented("stage-room").unwrap().0;
+    assert!((stage[0] + stage[2] - SIZE.0 / 1.5).abs() < 1.0, "{stage:?}");
+    click(&mut rt, "toggle-sidebar");
+    assert!(!rt.state.browser().prefs.sidebar_open);
+
+    // Far too large for the window: as large as fits the smallest layout.
+    rt.set_system_text_scale(2.25);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    let stage = rt.presented("stage-room").unwrap().0;
+    assert!((stage[0] + stage[2] - 720.0).abs() < 1.0, "{stage:?}");
+    rt.set_system_text_scale(1.0);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    let stage = rt.presented("stage-room").unwrap().0;
+    assert!((stage[0] + stage[2] - SIZE.0).abs() < 1.0, "{stage:?}");
+}
+
+/// Presses, commands and resizes in no sensible order, which must never break an invariant.
+#[test]
+fn nothing_breaks_under_haste() {
+    let (mut rt, log) = with_engine(Browser::default());
+    let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+    let mut pick = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for step in 0..1_500 {
+        let tabs: Vec<TabId> = rt.state.browser().all_tabs().map(|t| t.id()).collect();
+        let tab = tabs[pick(tabs.len() as u64) as usize];
+        let spaces: Vec<_> = rt.state.browser().workspaces().iter().map(|w| w.id()).collect();
+        let space = spaces[pick(spaces.len() as u64) as usize];
+        let command = match pick(34) {
+            0..=2 if tabs.len() < 40 => Command::NewTab,
+            3 if tabs.len() < 40 => Command::NewPrivateTab,
+            4 if tabs.len() < 40 => Command::Duplicate(tab),
+            5..=7 => Command::CloseTab(tab),
+            8 => Command::ReopenTab,
+            9..=11 => Command::SelectTab(tab),
+            12 => Command::SetPinned(tab, step % 2 == 0),
+            13 => Command::GroupActive,
+            14 => Command::SplitWith(tab),
+            15 => Command::ExitSplit,
+            16 => Command::SwapPanes,
+            17 if spaces.len() < 6 => Command::NewWorkspace,
+            18 => Command::SelectWorkspace(space),
+            19 => Command::DeleteWorkspace(space),
+            20 => Command::ToggleSidebar,
+            21 => Command::ToggleFocusMode,
+            22 => Command::CycleTheme,
+            23..=26 => Command::Open(web(&format!("https://{}.example", pick(50)))),
+            27 => Command::Unload(tab),
+            28 => Command::OpenPalette,
+            29 => Command::EditAddress,
+            30 => Command::ShowPage(InternalPage::ALL[pick(InternalPage::ALL.len() as u64) as usize]),
+            31 => Command::Back,
+            32 => Command::Find,
+            _ => Command::SelectRelative(1),
+        };
+        rt.update(|s, tx| s.run(command.clone(), tx));
+        match pick(12) {
+            0 => log.borrow_mut().events.push((tab, EngineEvent::Finished)),
+            1 => log.borrow_mut().events.push((tab, EngineEvent::Failed("no".into()))),
+            2 if tabs.len() < 40 => {
+                log.borrow_mut().events.push((tab, EngineEvent::OpenTab("https://new.example".into())))
+            }
+            3 => log.borrow_mut().events.push((tab, EngineEvent::Icon(None))),
+            4 => {
+                rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+            }
+            5 => {
+                rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+            }
+            6 => rt.set_viewport((720.0 + pick(900) as f32, 480.0 + pick(600) as f32), 1.0),
+            _ => {}
+        }
+        rt.frame(FRAME * (1 + pick(4)) as f64);
+        assert_eq!(rt.state.browser().check(), Ok(()), "step {step} after {command:?}");
+    }
+    let saved = rt.state.browser().session();
+    let again = Browser::restore(saved.clone(), rt.state.browser().library_file());
+    assert_eq!(again.check(), Ok(()));
+    assert!(again.session() == saved, "what is saved comes back the same");
+    rest(&mut rt);
+}
+
+#[test]
+fn a_contrast_theme_replaces_every_colour_without_trouble() {
+    use rune::{Color, SystemContrast};
+    let rgb = Color::srgb_u8;
+    let (mut rt, _) = with_tabs(3);
+    let (black, white, yellow) = (rgb(0, 0, 0), rgb(255, 255, 255), rgb(255, 255, 0));
+    rt.set_system_contrast(Some(SystemContrast {
+        window: black,
+        text: white,
+        highlight: yellow,
+        highlight_text: black,
+        disabled: rgb(0, 255, 0),
+        button: black,
+        button_text: white,
+        link: yellow,
+    }));
+    rt.frame(FRAME);
+    rest(&mut rt);
+    ctrl(&mut rt, 'k');
+    plain(&mut rt, Key::Escape);
+    click(&mut rt, "toggle-sidebar");
+    assert!(!rt.state.browser().prefs.sidebar_open);
 }

@@ -74,3 +74,13 @@ fn display() {
     assert_eq!(site("https://me@example.com"), "example.com");
     assert_eq!(site("file:///C:/a.html"), "");
 }
+
+#[test]
+fn a_site_cannot_pose_as_another() {
+    let sneaky = Location::from_url("https://evil.example\\@bank.example/a\\b?c\\d").unwrap();
+    assert_eq!(sneaky.url(), "https://evil.example/@bank.example/a/b?c\\d");
+    assert_eq!(site(sneaky.url()), "evil.example");
+    assert_eq!(display_url("https://bank.example@evil.example/a@b"), "evil.example/a@b");
+    assert_eq!(Location::from_url("java\nscript:alert(1)"), None);
+    assert_eq!(Location::from_url("https://a.exam\nple/").unwrap().url(), "https://a.example/");
+}

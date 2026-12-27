@@ -6,7 +6,7 @@ updates of its own.
 ## Now: phases 4A to 9B
 Order: 4A glass, 4B type and layout, 4C motion, 5A tab restore, 5B downloads and permissions, 5C groups,
 6A–C resources and benchmarks, 7A–B security and access, 8A features, 8B engine study, 9A–B release and review.
-**Current: 7A.** Done: 4A, 4B's first pass, 4C's travelling selection, 5A to 6C. The window is real Windows Acrylic with live pages in it;
+**Current: 8A.** Done: 4A, 4B's first pass, 4C's travelling selection, 5A to 7B. The window is real Windows Acrylic with live pages in it;
 five materials, Reduce transparency, Inter, address and pinned tiles in the sidebar, or a top bar.
 - A transparent window needs `composition_topmost(true)`, or pages load without appearing.
 - Debug builds need the 8 MB stack set in `crates/auren-app/build.rs`.
@@ -32,6 +32,11 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
   screen, or marked "Keep loaded" are left alone. Tested without a window only; memory was never really short.
 - With Reduce transparency on, the window opens opaque and starts about 140 ms sooner. Turning it off needs a restart.
 - `compare.ps1` weighs any installed browser from outside. Results and their limits are in PERFORMANCE.md.
+- Private tabs (Ctrl Shift N), tracking prevention, and clearing that also reaches the runtime's own files. See
+  SECURITY.md. `drive.ps1` has `crash`, which ends the engine's main process.
+- Windows' text size scales the whole interface, contrast themes replace its colours, and Windows' transparency switch
+  makes it opaque. Tested without a window only: seeing them means changing Windows' settings.
+- One test runs 1,500 random commands, events and resizes; no order of them may break an invariant.
 - Later in 4C: workspace switching, closing rows. Internal pages still need
   their own design pass (new tab, history, bookmarks). `reference.png` stays out of Git.
 
@@ -46,7 +51,7 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
 - The portable package, run from another folder. No engine processes were left after any run.
 
 ## Tested only without a window
-Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. There are 101 tests.
+Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. There are 109 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.
