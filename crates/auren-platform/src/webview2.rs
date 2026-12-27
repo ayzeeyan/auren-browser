@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use auren_core::{Location, TabId, Tracking};
-use auren_ui::{Download, DownloadState, Engine, EngineEvent, Grant, Icon, Permission, Placed, Process};
+use auren_ui::{Command, Download, DownloadState, Engine, EngineEvent, Grant, Icon, Permission, Placed, Process};
 use rune::{NativeView, Waker};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -13,6 +13,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::DirectComposition::IDCompositionDevice;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GW_OWNER, GetWindow, IsWindowVisible};
 use windows::core::{BOOL, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Result};
 
@@ -92,6 +93,8 @@ struct Shared {
     lost: Option<u64>,
     /// The keyboard is Auren's until a page is pressed or handed it.
     typing: bool,
+    /// Esc sends Auren's sidebar away instead of going to the page.
+    escape: bool,
     events: VecDeque<(TabId, EngineEvent)>,
     environment: Option<Result<ICoreWebView2Environment>>,
     controllers: Vec<(TabId, Result<ICoreWebView2CompositionController>)>,
@@ -713,6 +716,17 @@ impl Engine for WebView2 {
         }
     }
 
+    fn refocus(&mut self, tab: TabId) {
+        let window = self.shared.borrow().window;
+        if window.is_some_and(input::has_focus) {
+            self.focus(tab);
+        }
+    }
+
+    fn claim_escape(&mut self, claim: bool) {
+        self.shared.borrow_mut().escape = claim;
+    }
+
     fn set_visible(&mut self, tabs: &[TabId]) {
         for (tab, page) in &mut self.tabs {
             let visible = tabs.contains(tab);
@@ -769,10 +783,13 @@ impl Engine for WebView2 {
                 rect,
                 live: placed.live,
                 covered: placed.covered.iter().map(|r| r.map(|v| v.round() as i32)).collect(),
+                watched: placed.watched.iter().map(|r| r.map(|v| v.round() as i32)).collect(),
+                grip: placed.grip,
                 page: ready.composition.clone(),
                 pressed: Rc::new(move || {
                     note(&shared, |s| {
                         s.typing = false;
+                        s.events.push_back((tab, EngineEvent::Pressed));
                         s.events.push_back((tab, EngineEvent::Focused));
                     })
                 }),
@@ -1399,7 +1416,12 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                 }
                 let mut key = 0;
                 args.VirtualKey(&mut key)?;
-                if let Some(command) = keys::command(key) {
+                let command = if key == u32::from(VK_ESCAPE.0) && events.borrow().escape {
+                    Some(Command::HideSidebar)
+                } else {
+                    keys::command(key)
+                };
+                if let Some(command) = command {
                     args.SetHandled(true)?;
                     note(&events, |s| s.events.push_back((tab, EngineEvent::Shortcut(command))));
                 }

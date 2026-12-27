@@ -19,12 +19,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
     Arrangement, Browser, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Preferences,
-    Rest as Due, Step, Tab, TabId, ThemePreference, WindowFrame, WorkspaceId, read_html, resolve, site, write_html,
+    Rest as Due, Reveal, SidebarMode, Signals, Step, Tab, TabId, ThemePreference, WindowFrame, WorkspaceId, read_html,
+    resolve, site, write_html,
 };
 use rune::tok::motion;
 use rune::{
     App, AppSpec, ColorScheme, Cx, El, FileDialogOptions, Key, KeyEvent, NativeView, NativeViewDraw, Pixels,
-    QuitReason, QuitResponse, TextEdit, Titlebar, Tx, WindowPlacement, col, el, row,
+    QuitReason, QuitResponse, Runtime, TextEdit, Titlebar, Tx, WakeKey, WindowPlacement, col, row,
 };
 
 pub use command::{Command, ZoomStep};
@@ -233,8 +234,14 @@ pub struct Shell {
     /// The picture behind new tabs, and the file it was asked from.
     picture: Option<Pixels>,
     picture_from: Option<PathBuf>,
-    /// A hidden sidebar is out, over the page.
-    peek: bool,
+    /// Whether a hidden sidebar is out, over the page. The four below are what it goes by.
+    reveal: Reveal,
+    over_edge: bool,
+    over_panel: bool,
+    /// The sidebar's edge is being dragged.
+    sizing: bool,
+    /// The keyboard goes to the sidebar once it is out.
+    enter_sidebar: bool,
     /// Only the page, over the whole screen.
     focus: bool,
     usage: Usage,
@@ -375,6 +382,22 @@ impl Shell {
     }
 
     fn apply(&mut self, command: Command, tx: &mut Tx) {
+        // Whoever asks for a page wants to see it, not the sidebar it was asked from.
+        let arrives = matches!(
+            command,
+            Command::SelectTab(_)
+                | Command::SelectIndex(_)
+                | Command::SelectLast
+                | Command::NewTab
+                | Command::NewPrivateTab
+                | Command::Open(_)
+                | Command::ShowPage(_)
+                | Command::Reopen(_)
+                | Command::ReopenTab
+                | Command::SplitWith(_)
+                | Command::SplitNew
+                | Command::ToggleFocusMode
+        );
         let b = &mut self.browser;
         let active = b.active();
         match command {
@@ -641,17 +664,24 @@ impl Shell {
             }
             Command::Quit => tx.quit(),
 
-            Command::ToggleSidebar => {
-                b.prefs.sidebar_open = !b.prefs.sidebar_open;
-                self.peek = false;
-                // One spring for the whole window, so every edge moves together.
-                tx.motion(motion::GLIDE);
+            Command::ToggleSidebar => match b.prefs.sidebar() {
+                SidebarMode::Sleek if self.reveal.shown() => self.hide_sidebar(tx),
+                SidebarMode::Sleek => {
+                    self.reveal.call(tx.clock());
+                    self.enter_sidebar = true;
+                }
+                SidebarMode::Compact => self.set_sidebar(SidebarMode::Pinned, tx),
+                SidebarMode::Pinned if b.prefs.sidebar_hides => self.set_sidebar(SidebarMode::Sleek, tx),
+                SidebarMode::Pinned => self.set_sidebar(SidebarMode::Compact, tx),
+            },
+            Command::SetSidebar(mode) => self.set_sidebar(mode, tx),
+            Command::ToggleSleek => {
+                let mode =
+                    if b.prefs.sidebar() == SidebarMode::Sleek { SidebarMode::Pinned } else { SidebarMode::Sleek };
+                self.set_sidebar(mode, tx);
             }
-            Command::SetSidebarHides(hides) => {
-                b.prefs.sidebar_hides = hides;
-                self.peek = false;
-                tx.motion(motion::GLIDE);
-            }
+            Command::HideSidebar => self.hide_sidebar(tx),
+            Command::SetDwell(dwell) => b.prefs.sidebar_dwell = dwell,
             Command::ResetSidebarWidth => {
                 b.prefs.sidebar_width = Preferences::SIDEBAR_DEFAULT;
                 tx.motion(motion::GLIDE);
@@ -666,6 +696,12 @@ impl Shell {
                 tx.set_full_screen(self.focus);
             }
             Command::EditAddress => {
+                // A new tab has a field of its own to open under.
+                let new_tab = b.active_tab().location().is_new_tab();
+                if self.sleek() && !new_tab {
+                    self.reveal.call(tx.clock());
+                }
+                let b = &self.browser;
                 self.overlay = Some(Overlay::Finder(Box::new(Finder::address(b.active_tab().location()))));
                 tx.motion(motion::SNAP);
                 tx.focus(FINDER_INPUT, false);
@@ -715,8 +751,11 @@ impl Shell {
         if self.browser.active() != active {
             self.filter = TextEdit::default();
         }
+        if arrives {
+            self.reveal.dismiss(tx.clock());
+        }
         self.sync_pages();
-        let typing = self.overlay.is_some() || self.rename.is_some() || self.finding();
+        let typing = self.overlay.is_some() || self.rename.is_some() || self.finding() || self.enter_sidebar;
         if typing || !self.browser.active_tab().location().is_web() {
             self.with_engine(|engine| engine.unfocus());
         } else if self.browser.active() != active {
@@ -761,13 +800,10 @@ impl Shell {
             Named::Group(id) => workspaces.find_map(|w| w.group(id)).map(|group| group.name()),
         };
         let Some(name) = name.map(str::to_owned) else { return };
-        if !self.browser.prefs.sidebar_open {
-            if self.browser.prefs.sidebar_hides {
-                self.peek = true;
-            } else {
-                self.browser.prefs.sidebar_open = true;
-            }
-            tx.motion(motion::GLIDE);
+        match self.browser.prefs.sidebar() {
+            SidebarMode::Pinned => {}
+            SidebarMode::Compact => self.set_sidebar(SidebarMode::Pinned, tx),
+            SidebarMode::Sleek => self.reveal.call(tx.clock()),
         }
         // Focused through the model: a menu that is closing hands focus back to its opener.
         let mut edit = TextEdit::new(name.as_str());
@@ -786,6 +822,83 @@ impl Shell {
             };
             self.changed(tx);
         }
+    }
+
+    // The sidebar.
+
+    /// Whether the page has the window's width and the sidebar is out of sight until wanted.
+    fn sleek(&self) -> bool {
+        self.browser.prefs.sidebar() == SidebarMode::Sleek
+    }
+
+    fn set_sidebar(&mut self, mode: SidebarMode, tx: &mut Tx) {
+        let was = self.browser.prefs.sidebar();
+        self.browser.prefs.set_sidebar(mode);
+        if was == mode {
+            return;
+        }
+        (self.reveal, self.over_panel, self.sizing) = (Reveal::default(), false, false);
+        if mode == SidebarMode::Sleek && was == SidebarMode::Pinned {
+            // The pointer may well be on it, which is not known until it has been drawn there.
+            self.over_panel = true;
+            // It stays where it was for a moment, over the page now, and is then seen to go.
+            self.reveal.release();
+        }
+        if mode == SidebarMode::Sleek || was == SidebarMode::Sleek {
+            // The page is given its new size once, not one for every frame of a spring.
+            tx.instant();
+        } else {
+            // One spring for the whole window, so every edge moves together.
+            tx.motion(motion::GLIDE);
+        }
+    }
+
+    /// Sends a sidebar that is out away, and gives the page the keyboard.
+    fn hide_sidebar(&mut self, tx: &mut Tx) {
+        self.reveal.dismiss(tx.clock());
+        self.enter_sidebar = false;
+        self.focus_page();
+    }
+
+    /// Brings the hidden sidebar in line with the pointer, the clock and what is in use.
+    fn step_sidebar(&mut self, now: f64, tx: &mut Tx) -> bool {
+        const TIMER: WakeKey = WakeKey::new(1);
+        let before = self.reveal.shown();
+        let changed = if self.sleek() && !self.focus && self.immersed.is_none() {
+            let busy = self.overlay.is_some();
+            let signals = Signals {
+                edge: self.over_edge,
+                panel: self.over_panel,
+                held: before && (busy || self.rename.is_some() || self.tab_drag.is_some() || self.sizing),
+                blocked: busy,
+            };
+            self.reveal.step(now, signals, self.browser.prefs.sidebar_dwell.seconds())
+        } else {
+            std::mem::take(&mut self.reveal) != Reveal::default()
+        };
+        if !self.reveal.mounted() {
+            self.over_panel = false;
+        }
+        match self.reveal.due() {
+            Some(due) => tx.wake_at_key(TIMER, due),
+            None => tx.cancel_wake(TIMER),
+        }
+        let shown = self.reveal.shown();
+        if shown != before {
+            // Nothing was pressed in this frame, so Rune has to be told that this is to be seen.
+            tx.animated();
+            self.with_engine(|engine| engine.claim_escape(shown));
+            if shown && std::mem::take(&mut self.enter_sidebar) {
+                let active = self.browser.active();
+                tx.focus_when_shown(format!("tab-{}", active.get()), true);
+            }
+            let web = self.browser.active_tab().location().is_web();
+            if !shown && web && self.overlay.is_none() && self.rename.is_none() && !self.finding() {
+                let active = self.browser.active();
+                self.with_engine(|engine| engine.refocus(active));
+            }
+        }
+        changed
     }
 
     fn start_retitle(&mut self, what: Retitled, name: &str) {
@@ -1094,8 +1207,16 @@ impl Shell {
     }
 
     /// Tells the engine where this frame put its pages.
-    fn place_pages(&self, drawn: &[NativeViewDraw]) {
+    fn place_pages(&self, rt: &Runtime<Shell>) {
+        let drawn: &[NativeViewDraw] = rt.native_views();
         let Some(engine) = &self.engine else { return };
+        let scale = rt.env().scale;
+        let place = |key| rt.presented(key).map(|(rect, _)| rect.map(|v| v * scale));
+        let mut watched = Vec::new();
+        if self.sleek() && self.overlay.is_none() {
+            watched.extend(place(sidebar::EDGE));
+            watched.extend(place(sidebar::FLOATING).filter(|_| self.reveal.shown()));
+        }
         let placed: Vec<Placed> = drawn
             .iter()
             .filter_map(|draw| {
@@ -1105,6 +1226,8 @@ impl Shell {
                     rect: draw.rect,
                     live: !draw.inert && self.overlay.is_none(),
                     covered: draw.occluders.iter().map(|o| o.rect).collect(),
+                    watched: watched.clone(),
+                    grip: !self.sleek() || draw.rect[0] > 1.0,
                 })
             })
             .collect();
@@ -1341,6 +1464,10 @@ impl Shell {
                 }
             }
             EngineEvent::Shortcut(command) => return self.run(command, tx),
+            EngineEvent::Pressed => {
+                self.reveal.dismiss(tx.clock());
+                return;
+            }
             EngineEvent::Focused => {
                 if let Some(find) = &mut self.find {
                     find.edit.focused = false;
@@ -1431,6 +1558,10 @@ fn on_key_capture(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
         s.run(Command::Dismiss, tx);
         return true;
     }
+    if s.reveal.shown() && event.key == Key::Escape && s.tab_drag.is_none() {
+        s.run(Command::HideSidebar, tx);
+        return true;
+    }
     if s.finding() {
         match event.key {
             Key::Enter => {
@@ -1515,6 +1646,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
         s.immersed = None;
         tx.set_full_screen(false);
     }
+    changed |= s.step_sidebar(now, tx);
     s.rest_pages(now, tx);
     if s.unsaved_since.is_some_and(|since| now - since >= SAVE_AFTER) {
         s.save();
@@ -1550,7 +1682,8 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let zoom = cx.system_text_scale().min(width / MIN_SIZE.0).max(1.0);
     s.zoomed.set(zoom);
     cx.zoom(zoom);
-    cx.titlebar_height(theme::TOOLBAR_H * zoom);
+    let sleek = s.sleek() && !s.focus;
+    cx.titlebar_height(if sleek { theme::STRIP_H } else { theme::TOOLBAR_H } * zoom);
     cx.focus_ring(if contrast.is_some() { 3.0 } else { 1.5 }, 1.0, t.accent);
     match prefs.motion {
         Motion::System => {}
@@ -1569,26 +1702,29 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         return root.children(overlay::view(s, 0.0, cx.window_size().1, cx.chrome_insets(), &t));
     }
     let sidebar_w = sidebar::width(prefs);
-    let hidden = prefs.sidebar_hides && !prefs.sidebar_open;
-    let side = if hidden { el().key("sidebar").w(sidebar_w).h_full() } else { sidebar::view(s, &t) };
-    let stage_w = (cx.window_size().0 - sidebar_w - theme::MARGIN).max(0.0);
-    let mut root = row().w_full().h_full().fill(t.frame).child(side).child(
-        col().key("main").grow(1.0).min_w(0.0).h_full().child(toolbar::view(s, cx.chrome_insets(), &t)).child(
+    // In Sleek mode the page goes to the window's edges, and nothing the sidebar does moves it.
+    let margin = if sleek { 0.0 } else { theme::MARGIN };
+    let bar = if sleek { toolbar::strip(s, cx.chrome_insets(), &t) } else { toolbar::view(s, cx.chrome_insets(), &t) };
+    let stage_w = (cx.window_size().0 - sidebar_w - margin).max(0.0);
+    let mut root = row().w_full().h_full().fill(t.frame).children((!sleek).then(|| sidebar::view(s, &t))).child(
+        col().key("main").grow(1.0).min_w(0.0).h_full().child(bar).child(
             row()
                 .key("stage-room")
                 .grow(1.0)
                 .min_h(0.0)
                 .w_full()
-                .pr(theme::MARGIN)
-                .pb(theme::MARGIN)
+                .pr(margin)
+                .pb(margin)
                 .child(stage::view(s, stage_w, sidebar_w, &t)),
         ),
     );
     if prefs.sidebar_open {
         root = root.child(sidebar::resizer(sidebar_w));
     }
-    if hidden {
-        root = root.child(sidebar::edge()).children(s.peek.then(|| sidebar::peek(s, &t)));
+    if sleek {
+        let height = cx.window_size().1;
+        // The edge lies on top, or the panel arriving would take the pointer from it.
+        root = root.children(s.reveal.mounted().then(|| sidebar::floating(s, height, &t))).child(sidebar::edge());
     }
     match overlay::view(s, sidebar_w, cx.window_size().1, cx.chrome_insets(), &t) {
         Some(overlay) => root.child(overlay),
@@ -1656,7 +1792,7 @@ pub fn app(init: impl FnOnce() -> Shell + 'static, opening: Opening, glass: bool
     .on_key_capture(on_key_capture)
     .on_placement(on_placement)
     .on_quit_request_with_reason(on_quit)
-    .on_frame_drawn(|rt| rt.state.place_pages(rt.native_views()));
+    .on_frame_drawn(|rt| rt.state.place_pages(rt));
     let app = if glass { app.window_backdrop(rune::WindowBackdrop::Acrylic) } else { app };
     match opening {
         Opening::At(frame) => app.window_placement(WindowPlacement {

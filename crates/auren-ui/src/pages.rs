@@ -1,8 +1,8 @@
 //! The pages Auren draws itself.
 
 use auren_core::{
-    Bookmark, InternalPage, Layout, Location, Material, Memory, Motion, Preferences, SearchProvider, Startup, Tab,
-    ThemePreference, Tracking, Visit, display_url, site,
+    Bookmark, Dwell, InternalPage, Layout, Location, Material, Memory, Motion, Preferences, SearchProvider,
+    SidebarMode, Startup, Tab, ThemePreference, Tracking, Visit, display_url, site,
 };
 use chrono::{DateTime, Local, NaiveDate};
 use rune::{Align, El, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row, spacer, text};
@@ -293,13 +293,20 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
                 ),
                 (
                     "Sidebar",
-                    "Ctrl B folds it to icons. Drag its edge to resize it.",
-                    toggle("Show sidebar labels", p.sidebar_open, Command::ToggleSidebar, t),
+                    match p.sidebar() {
+                        SidebarMode::Pinned => "Beside the page. Ctrl B folds it, and its edge can be dragged.",
+                        SidebarMode::Compact => "Folded to icons beside the page. Ctrl B unfolds it.",
+                        SidebarMode::Sleek => {
+                            "The page has the whole window. Rest the pointer at the left edge, or press Ctrl B, and the \
+                             sidebar comes out over it."
+                        }
+                    },
+                    segmented("Sidebar", &SidebarMode::ALL, p.sidebar(), SidebarMode::name, Command::SetSidebar, t),
                 ),
                 (
-                    "Hide the folded sidebar",
-                    "Folded, it leaves the window. Move the pointer to the left edge to bring it out.",
-                    toggle("Hide the folded sidebar", p.sidebar_hides, Command::SetSidebarHides(!p.sidebar_hides), t),
+                    "Sleek reveal",
+                    "How soon a hidden sidebar comes out when the pointer rests at the edge.",
+                    segmented("Sleek reveal", &Dwell::ALL, p.sidebar_dwell, Dwell::name, Command::SetDwell, t),
                 ),
                 (
                     "Clock",

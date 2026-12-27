@@ -8,6 +8,9 @@
 #   crash (ends the engine's main process, as a crash would)
 #   press:NAME (a button in one of the engine's own prompts)
 #   ctrl:K     shift:K (Ctrl and Shift)   key:VIRTUAL_KEY   wait:SECONDS   minimize   restore
+#   point:X,Y[,MS] (moves the real pointer, puts it back at the end, and takes one more picture after MS)
+#   hit:X,Y (prints what Windows is told lies there)
+#   front (makes Auren the window in use, which a hidden sidebar asks for)
 # K is a capital letter, a digit or the number of a virtual key, such as ctrl:9 for the digit
 # and ctrl:187 for plus.
 # Coordinates are client pixels. Screenshots go to artifacts\drive.
@@ -50,11 +53,16 @@ public static class Drive {
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref Pt point);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref Gui info);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool on);
     [DllImport("user32.dll")] public static extern bool SetKeyboardState(byte[] keys);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out Pt point);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
 
     /// The process's largest visible window.
@@ -100,6 +108,12 @@ public static class Drive {
         PostMessage(main, 0x202, IntPtr.Zero, At(x2, y2));
     }
 
+    /// What Windows is told lies there: 1 the window's inside, 2 a part that moves it, 10 its left edge.
+    public static int Hit(IntPtr main, int x, int y) {
+        var point = new Pt { X = x, Y = y }; ClientToScreen(main, ref point);
+        return (int)SendMessage(main, 0x84, IntPtr.Zero, At(point.X, point.Y));
+    }
+
     public static void Wheel(IntPtr main, int x, int y, int delta) {
         var point = new Pt { X = x, Y = y }; ClientToScreen(main, ref point);
         PostMessage(main, 0x20A, (IntPtr)(delta << 16), At(point.X, point.Y));
@@ -124,16 +138,36 @@ public static class Drive {
         AttachThreadInput(mine, theirs, false);
     }
 
+    /// Makes the window the one in use, which Windows allows to whoever shares the input of the one that is.
+    public static bool Front(IntPtr main) {
+        uint process; uint mine = GetCurrentThreadId();
+        uint theirs = GetWindowThreadProcessId(GetForegroundWindow(), out process);
+        AttachThreadInput(mine, theirs, true);
+        SetForegroundWindow(main);
+        AttachThreadInput(mine, theirs, false);
+        Thread.Sleep(200);
+        return GetForegroundWindow() == main;
+    }
+
+    /// Moves the real pointer, since a posted move does not last: Windows says at once that it has left.
+    public static void Point(IntPtr main, int x, int y) {
+        var point = new Pt { X = x, Y = y }; ClientToScreen(main, ref point);
+        Pt from; GetCursorPos(out from);
+        for (int i = 1; i <= 6; i++) {
+            SetCursorPos(from.X + (point.X - from.X) * i / 6, from.Y + (point.Y - from.Y) * i / 6); Thread.Sleep(8);
+        }
+    }
+
     /// From the screen, because composed pages are missing from a window's own picture.
-    public static void Shot(IntPtr main, string path) {
-        SetWindowPos(main, (IntPtr)(-1), 0, 0, 0, 0, 0x13); Thread.Sleep(250);
+    public static void Shot(IntPtr main, string path, bool now = false) {
+        if (!now) { SetWindowPos(main, (IntPtr)(-1), 0, 0, 0, 0, 0x13); Thread.Sleep(250); }
         Rect r; GetClientRect(main, out r);
         if (r.Right == 0) { return; } // minimized
         var origin = new Pt(); ClientToScreen(main, ref origin);
         using (var image = new Bitmap(r.Right, r.Bottom)) using (var g = Graphics.FromImage(image)) {
             g.CopyFromScreen(origin.X, origin.Y, 0, 0, image.Size); image.Save(path);
         }
-        SetWindowPos(main, (IntPtr)(-2), 0, 0, 0, 0, 0x13);
+        if (!now) { SetWindowPos(main, (IntPtr)(-2), 0, 0, 0, 0, 0x13); }
     }
 }
 '@
@@ -179,6 +213,8 @@ if ($window -eq [IntPtr]::Zero) { throw 'No window appeared.' }
 Start-Sleep 1
 [Drive]::Shot($window, "$out\$Name-0.png")
 $index = 0
+$pointer = New-Object Drive+Pt
+[void][Drive]::GetCursorPos([ref]$pointer)
 try {
     foreach ($step in ($Steps -split ' ' | Where-Object { $_ })) {
         $index++
@@ -206,6 +242,15 @@ try {
             }
             'minimize' { [void][Drive]::ShowWindow($window, 6) }
             'restore' { [void][Drive]::ShowWindow($window, 9) }
+            'front' { if (-not [Drive]::Front($window)) { Write-Warning 'Auren is not the window in use.' } }
+            'point' {
+                [Drive]::Point($window, [int]$n[0], [int]$n[1])
+                if ($n.Count -gt 2) {
+                    Start-Sleep -Milliseconds ([int]$n[2])
+                    [Drive]::Shot($window, "$out\$Name-$index-midway.png", $true)
+                }
+            }
+            'hit' { "$rest is $([Drive]::Hit($window, [int]$n[0], [int]$n[1]))" }
             'wait' { Start-Sleep ([int]$rest) }
             default { Write-Warning "Unknown step: $step" }
         }
@@ -216,6 +261,7 @@ try {
     Copy-Item "$data\icons.bin" "$out\$Name-icons.bin" -ErrorAction SilentlyContinue
 }
 finally {
+    [void][Drive]::SetCursorPos($pointer.X, $pointer.Y)
     [void][Drive]::PostMessage($window, 0x10, [IntPtr]0, [IntPtr]0)
     if ($app.WaitForExit(10000)) { "Exit code $($app.ExitCode)" }
     else { Write-Warning 'Auren did not close by itself.'; Stop-Process -Id $app.Id }

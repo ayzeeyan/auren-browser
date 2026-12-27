@@ -12,6 +12,7 @@ mod library;
 mod location;
 mod prefs;
 mod rest;
+mod reveal;
 mod session;
 mod tab;
 mod workspace;
@@ -22,9 +23,11 @@ pub use group::{Arrangement, Group, GroupId, Row};
 pub use library::{Bookmark, Library, Visit};
 pub use location::{InternalPage, Location, SearchProvider, display_url, resolve, site};
 pub use prefs::{
-    Appearance, Layout, Material, Memory, Motion, Preferences, Startup, ThemePreference, Tracking, WindowFrame,
+    Appearance, Dwell, Layout, Material, Memory, Motion, Preferences, SidebarMode, Startup, ThemePreference, Tracking,
+    WindowFrame,
 };
 pub use rest::{Idle, Rest};
+pub use reveal::{Phase, Reveal, Signals};
 pub use session::{LibraryFile, SessionFile};
 pub use tab::{Load, PageView, Step, Tab, TabId};
 pub use workspace::{Split, Workspace, WorkspaceId};

@@ -18,6 +18,8 @@ pub struct Theme {
     pub field: Color,
     /// Menus and the command bar. Opaque: a page beneath cannot be blurred, and its text would show.
     pub overlay: Color,
+    /// A sidebar over a page. Nearly opaque, so its labels read over anything.
+    pub panel: Color,
     pub hairline: Color,
     /// Light along the top edge of glass, and what is left of it at the bottom.
     pub edge: (Color, Color),
@@ -62,6 +64,7 @@ impl Theme {
                     well: oklcha(1.0, 0.004, hue, 0.060),
                     field: oklcha(1.0, 0.004, hue, 0.055),
                     overlay: tone(0.070),
+                    panel: oklcha(base + 0.045, chroma, hue, if solid { 1.0 } else { 0.93 }),
                     hairline: oklcha(1.0, 0.004, hue, 0.085),
                     edge: (oklcha(1.0, 0.004, hue, 0.20), oklcha(1.0, 0.004, hue, 0.045)),
                     hover: oklcha(1.0, 0.004, hue, 0.060),
@@ -88,6 +91,7 @@ impl Theme {
                     well: ink(0.060),
                     field: ink(0.045),
                     overlay: oklch(0.990, tint * 0.4, hue),
+                    panel: oklcha(0.965, tint, hue, if solid { 1.0 } else { 0.94 }),
                     hairline: ink(0.105),
                     edge: (oklcha(1.0, 0.0, hue, 0.95), ink(0.10)),
                     hover: ink(0.050),
@@ -116,6 +120,7 @@ impl Theme {
             well: system.window,
             field: system.window,
             overlay: system.window,
+            panel: system.window,
             hairline: system.text,
             edge: (system.highlight, system.highlight),
             hover: system.highlight.alpha(0.35),
@@ -159,6 +164,15 @@ pub const STRONG: TextStyle = TextStyle::new(13.5, 550.0).lh(18.0);
 pub const SMALL: TextStyle = TextStyle::new(12.0, 450.0).lh(16.0);
 
 pub const TOOLBAR_H: f32 = 44.0;
+/// The strip above the page in Sleek mode: the window's own buttons, and whose page it is.
+pub const STRIP_H: f32 = 32.0;
+/// Between a floating sidebar and the window's edges.
+pub const INSET: f32 = 10.0;
+pub const PANEL_RADIUS: f32 = 20.0;
+/// How near the window's left edge the pointer calls a hidden sidebar.
+pub const BAND: f32 = 4.0;
+/// How far past a floating sidebar the pointer may stray.
+pub const REACH: f32 = 12.0;
 pub const ROW_H: f32 = 34.0;
 pub const ROW_GAP: f32 = 3.0;
 pub const TILE_H: f32 = 40.0;

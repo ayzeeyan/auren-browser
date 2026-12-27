@@ -1,9 +1,9 @@
 //! Workspaces and tabs.
 
-use auren_core::{Group, GroupId, Preferences, Row, Tab, TabId, Workspace};
+use auren_core::{Group, GroupId, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace};
 use rune::{
-    Color, Cursor, Drag, El, Phase, PointerPress, ScrollSpec, Side, SurfaceFit, TextEdit, Transition, Tx, col, el, row,
-    spacer, text,
+    Color, Cursor, Drag, El, Phase, PointerPress, ScrollSpec, Side, Spring, SurfaceFit, TextEdit, Transition, Tx, col,
+    el, row, spacer, text,
 };
 
 use crate::command::Command;
@@ -11,48 +11,66 @@ use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph, mark};
 use crate::overlay::MenuKind;
 use crate::theme::{
-    GUTTER, LABEL, MARGIN, RADIUS, RAIL_W, ROW_GAP, ROW_H, SMALL, STRONG, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme,
-    WORDMARK,
+    BAND, GUTTER, INSET, LABEL, PANEL_RADIUS, RADIUS, RAIL_W, REACH, ROW_GAP, ROW_H, SMALL, STRIP_H, STRONG, TILE_GAP,
+    TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
 };
-use crate::widgets::{field, glass, overlay, row_button, runs};
+use crate::widgets::{field, glass, panel, row_button, runs};
 use crate::{Named, SELECT, Shell, TabDrag, toolbar};
 
 pub fn width(prefs: &Preferences) -> f32 {
-    match (prefs.sidebar_open, prefs.sidebar_hides) {
-        (true, _) => prefs.sidebar_width,
-        (false, false) => RAIL_W,
-        (false, true) => MARGIN,
+    match prefs.sidebar() {
+        SidebarMode::Pinned => prefs.sidebar_width,
+        SidebarMode::Compact => RAIL_W,
+        SidebarMode::Sleek => 0.0,
     }
+}
+
+/// Where the sidebar's own top left corner is.
+pub fn origin(s: &Shell) -> [f32; 2] {
+    if s.sleek() { [INSET, INSET] } else { [0.0, 0.0] }
 }
 
 /// Along the window's edge, where the pointer calls a hidden sidebar out.
 pub fn edge() -> El {
-    el().key("sidebar-call").absolute(0.0, TOOLBAR_H).w(14.0).h_full().on_hover_change(
-        |s: &mut Shell, over, _: &mut Tx| {
-            if over {
-                s.peek = true;
-            }
-        },
-    )
+    el().key(EDGE).absolute(0.0, STRIP_H).w(BAND).h_full().on_hover_change(|s: &mut Shell, over, _: &mut Tx| {
+        s.over_edge = over;
+    })
 }
 
-/// A hidden sidebar, out over the page until the pointer leaves it.
-pub fn peek(s: &Shell, t: &Theme) -> El {
-    let panel = overlay(t).w_full().h_full().pt(GUTTER).clip_rounded(14.0).child(view(s, t));
-    el().key("peek")
+pub const EDGE: &str = "sidebar-call";
+pub const FLOATING: &str = "floating";
+
+/// The sidebar out over the page. The page keeps its size and place under it.
+///
+/// The space it stands in stays put while the panel slides, so the pointer cannot fall between the
+/// window's edge and a panel that is still arriving.
+pub fn floating(s: &Shell, height: f32, t: &Theme) -> El {
+    let width = s.browser.prefs.sidebar_width;
+    let out = s.reveal.shown();
+    let motion = if out { Spring::new(Reveal::IN as f32, 0.0) } else { Spring::new(Reveal::OUT as f32, 0.0) };
+    let panel = panel(el(), t)
+        .key("panel")
+        // Whole, so that the strip under it does not move the window through it.
+        .hit()
+        .absolute(INSET, INSET)
+        .w(width)
+        .h(height - 2.0 * INSET)
+        .clip_rounded(PANEL_RADIUS)
+        .offset(if out { 0.0 } else { -(width + 3.0 * INSET) }, 0.0)
+        .offset_motion(motion)
+        .opacity(if out { 1.0 } else { 0.6 })
+        .opacity_motion(motion)
+        .child(view(s, t))
+        .child(resizer(width - GRIP));
+    let place = el()
+        .key(FLOATING)
         .absolute(0.0, 0.0)
-        .w(s.browser.prefs.sidebar_width + 2.0 * MARGIN)
+        .w(INSET + width + REACH)
         .h_full()
-        // Under the bar, whose buttons stay in reach.
-        .pt(TOOLBAR_H)
-        .pl(MARGIN)
-        .pr(MARGIN)
-        .pb(MARGIN)
-        .transition(Transition::offset(-24.0, 0.0).combined(Transition::opacity()))
-        .on_hover_change(|s: &mut Shell, over, _: &mut Tx| {
-            s.peek = over || s.rename.is_some() || s.tab_drag.is_some();
-        })
-        .child(panel)
+        .transition(Transition::none())
+        .on_hover_change(|s: &mut Shell, over, _: &mut Tx| s.over_panel = over);
+    // On its way out it takes no more presses, and Tab does not find it.
+    place.child(if out { panel } else { panel.inert() })
 }
 
 /// Labels fade while the sidebar folds, so the width spring never squeezes text.
@@ -62,7 +80,8 @@ fn shown(open: bool) -> f32 {
 
 pub fn view(s: &Shell, t: &Theme) -> El {
     let b = &s.browser;
-    let open = b.prefs.sidebar_open || s.peek;
+    let open = b.prefs.sidebar() != SidebarMode::Compact;
+    let sleek = s.sleek();
     let workspace = b.workspace();
     let brand = row()
         .key("brand")
@@ -70,15 +89,14 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .px(8.0)
         .gap(10.0)
         .center_y()
-        .window_drag()
         .child(mark(20.0, t.text, t.accent))
         .child(text("Auren").key("wordmark").font(WORDMARK).color(t.text).opacity(shown(open)));
     let holds_address = toolbar::in_sidebar(s);
+    // Windows takes the pointer over a part that moves the window, and would seem to have left the panel.
+    let brand = if sleek { brand } else { brand.window_drag() };
     let brand = if holds_address {
-        brand
-            .gap(8.0)
-            .pr(0.0)
-            .child(row().grow(1.0).justify_end().child(toolbar::sidebar_toggle(t)).children(toolbar::navigation(s, t)))
+        let pin = if sleek { toolbar::pin(t) } else { toolbar::sidebar_toggle(t) };
+        brand.gap(8.0).pr(0.0).child(row().grow(1.0).justify_end().children(toolbar::navigation(s, t)).child(pin))
     } else {
         brand
     };
@@ -135,7 +153,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .px(GUTTER)
         .pb(GUTTER)
         .clip_soft(0.0)
-        .children((!s.peek).then_some(brand))
+        .child(brand)
         .children(holds_address.then(|| row().w_full().pb(8.0).child(toolbar::address(b.active_tab(), t))))
         .children(tiles(s, workspace, open, t))
         .child(workspace_row(s, workspace, open, t))
@@ -147,7 +165,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
 
 /// Where the workspace's row ends, for its menu to open.
 fn under_workspace(s: &Shell) -> f32 {
-    let open = s.browser.prefs.sidebar_open || s.peek;
+    let open = s.browser.prefs.sidebar() != SidebarMode::Compact;
     let pinned = s.browser.workspace().tabs().iter().filter(|tab| tab.pinned()).count();
     let lines = pinned.div_ceil(if open { TILES } else { 1 }) as f32;
     let tiles = if pinned > 0 { lines * (TILE_H + TILE_GAP) - TILE_GAP + 10.0 } else { 0.0 };
@@ -181,7 +199,8 @@ fn workspace_row(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> El 
         .hover(t.hover)
         .press(t.press)
         .on_press(|s: &mut Shell, tx: &mut Tx| {
-            let at = [GUTTER, under_workspace(s)];
+            let [x, y] = origin(s);
+            let at = [x + GUTTER, y + under_workspace(s)];
             s.open_menu(MenuKind::Workspaces, at, tx);
         })
         .child(dot)
@@ -412,7 +431,7 @@ fn drag_tab(s: &mut Shell, id: TabId, d: &mut Drag, tx: &mut Tx) {
             let Some(drag) = &s.tab_drag else { return };
             let [x, y] = d.window_point();
             let (dx, dy) = (x - drag.start[0], y - drag.start[1]);
-            let rows = if pinned && s.browser.prefs.sidebar_open {
+            let rows = if pinned && s.browser.prefs.sidebar() != SidebarMode::Compact {
                 let across = (s.browser.prefs.sidebar_width - 2.0 * GUTTER + TILE_GAP) / TILES as f32;
                 (dx / across).round() as isize + (dy / (TILE_H + TILE_GAP)).round() as isize * TILES as isize
             } else if pinned {
@@ -457,21 +476,29 @@ fn command_row(label: &'static str, icon: Glyph, command: Command, open: bool, t
     if open { row } else { row.help(label).help_side(Side::Right) }
 }
 
+/// Half the width of the draggable edge.
+const GRIP: f32 = 4.0;
+
 /// The draggable edge between the sidebar and the page. Double-press resets it.
-pub fn resizer(sidebar_w: f32) -> El {
+pub fn resizer(at: f32) -> El {
     el().key("sidebar-edge")
-        .absolute(sidebar_w - 4.0, TOOLBAR_H)
-        .w(8.0)
+        .absolute(at - GRIP, TOOLBAR_H)
+        .w(2.0 * GRIP)
         .h_full()
         .cursor(Cursor::ResizeColumn)
         .on_double_press(runs(Command::ResetSidebarWidth))
         .on_drag(|s: &mut Shell, d: &mut Drag, tx: &mut Tx| match d.phase {
-            Phase::Down => {}
+            Phase::Down => s.sizing = true,
             Phase::Move => {
-                let width = d.window_point()[0];
+                // Over a page it lies inside the panel, since the page has every press outside it.
+                let inside = if s.sleek() { GRIP } else { 0.0 };
+                let width = d.window_point()[0] - origin(s)[0] + inside;
                 s.browser.prefs.sidebar_width = width.clamp(Preferences::SIDEBAR_MIN, Preferences::SIDEBAR_MAX);
             }
-            Phase::Up => s.changed(tx),
+            Phase::Up => {
+                s.sizing = false;
+                s.changed(tx);
+            }
         })
 }
 

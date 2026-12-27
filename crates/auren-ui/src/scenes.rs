@@ -18,6 +18,11 @@ pub const SCENES: &[Scene] = &[
         sample(s);
         s.browser.prefs.sidebar_open = false;
     }),
+    ("sleek", |s| {
+        sample(s);
+        s.browser.prefs.set_sidebar(auren_core::SidebarMode::Sleek);
+        s.reveal.call(0.0);
+    }),
     ("tabs", |s| sample(s)),
     ("tabs-light", |s| {
         sample(s);

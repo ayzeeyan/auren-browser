@@ -1,6 +1,8 @@
 //! Drives the real view headlessly: layout, input and state together.
 
-use auren_core::{Appearance, Browser, InternalPage, Layout, Load, Location, Memory, TabId, ThemePreference, Tracking};
+use auren_core::{
+    Appearance, Browser, InternalPage, Layout, Load, Location, Memory, SidebarMode, TabId, ThemePreference, Tracking,
+};
 use auren_ui::{
     Command, Download, DownloadState, Engine, EngineEvent, Grant, Opening, Permission, Placed, Process, Shell, app,
 };
@@ -1067,6 +1069,7 @@ fn nothing_breaks_under_haste() {
             17 if spaces.len() < 6 => Command::NewWorkspace,
             18 => Command::SelectWorkspace(space),
             19 => Command::DeleteWorkspace(space),
+            20 if step % 3 == 0 => Command::SetSidebar(SidebarMode::ALL[pick(3) as usize]),
             20 => Command::ToggleSidebar,
             21 => Command::ToggleFocusMode,
             22 => Command::CycleTheme,
@@ -1171,27 +1174,207 @@ fn bookmarks_go_out_to_a_file_and_come_back() {
     assert_eq!((marks.len(), marks[0].title.as_str()), (1, "A & B"));
 }
 
-#[test]
-fn a_hidden_sidebar_comes_out_at_the_edge() {
-    let (mut rt, _) = with_tabs(2);
-    rt.update(|s, tx| s.run(Command::SetSidebarHides(true), tx));
-    rt.frame(FRAME);
-    rest(&mut rt);
-    assert_eq!(width(&rt, "sidebar"), 260.0, "an open one stays");
-    ctrl(&mut rt, 'b');
-    assert!((width(&rt, "stage") - (SIZE.0 - 2.0 * MARGIN)).abs() < 0.5, "the page has the window's width");
+/// Two web tabs in Sleek mode, with the pointer on the page.
+fn sleek() -> (Runtime<Shell>, Rc<RefCell<Log>>, Vec<TabId>) {
+    let mut b = Browser::default();
+    b.navigate(b.active(), web("https://a.example")).unwrap();
+    b.open_tab(web("https://b.example"));
+    b.prefs.set_sidebar(SidebarMode::Sleek);
+    let ids = b.workspace().tabs().iter().map(|t| t.id()).collect();
+    let (mut rt, log) = with_engine(b);
     rt.pointer_move(600.0, 400.0);
     rt.frame(FRAME);
-    assert!(rt.find("peek").is_none());
-    rt.pointer_move(3.0, 400.0);
-    rt.frame(FRAME);
-    rest(&mut rt);
-    assert!(rt.find("peek").is_some());
-    assert!((width(&rt, "stage") - (SIZE.0 - 2.0 * MARGIN)).abs() < 0.5, "the page does not move");
+    (rt, log, ids)
+}
+
+/// Lets a moment pass at sixty frames a second.
+fn moment(rt: &mut Runtime<Shell>, seconds: f64) {
+    for _ in 0..(seconds / FRAME).ceil() as usize {
+        rt.frame(FRAME);
+    }
+}
+
+fn left(rt: &Runtime<Shell>, key: &str) -> Option<f32> {
+    rt.presented(key).map(|(rect, _)| rect[0])
+}
+
+fn whole_page(rt: &Runtime<Shell>) {
+    let stage = rt.presented("stage").unwrap().0;
+    assert_eq!([stage[0], stage[2]], [0.0, SIZE.0], "the page keeps the window's width");
+}
+
+#[test]
+fn sleek_brings_the_sidebar_out_over_a_page_that_does_not_move() {
+    let (mut rt, _, _) = sleek();
+    whole_page(&rt);
+    assert!(rt.find("panel").is_none() && rt.find("sidebar").is_none());
+    rt.pointer_move(2.0, 400.0);
+    moment(&mut rt, 0.05);
+    rt.pointer_move(300.0, 400.0);
+    moment(&mut rt, 1.0);
+    assert!(rt.find("panel").is_none(), "a quick pass does nothing");
+
+    rt.pointer_move(2.0, 400.0);
+    moment(&mut rt, 0.15);
+    let midway = left(&rt, "panel").unwrap();
+    assert!(midway < 10.0 && midway > -290.0, "on its way at {midway}");
+    whole_page(&rt);
+    moment(&mut rt, 1.0);
+    assert!((left(&rt, "panel").unwrap() - 10.0).abs() < 0.5);
+    assert!(!rt.animating(), "and then rests");
+    // The gap between the edge and the panel belongs to it too.
+    rt.pointer_move(7.0, 300.0);
+    moment(&mut rt, 1.0);
+    assert!(rt.find("panel").is_some());
+    whole_page(&rt);
+
     rt.pointer_move(700.0, 400.0);
+    moment(&mut rt, 0.2);
+    assert!((left(&rt, "panel").unwrap() - 10.0).abs() < 0.5, "it waits a little");
+    moment(&mut rt, 0.15);
+    let going = left(&rt, "panel").unwrap();
+    assert!(going < 9.0);
+    // Back while it goes: it turns round from where it is.
+    rt.pointer_move(2.0, 400.0);
     rt.frame(FRAME);
-    rest(&mut rt);
-    assert!(rt.find("peek").is_none());
+    assert!((left(&rt, "panel").unwrap() - going).abs() < 70.0, "no jump");
+    moment(&mut rt, 1.0);
+    assert!((left(&rt, "panel").unwrap() - 10.0).abs() < 0.5);
+    rt.pointer_move(700.0, 400.0);
+    moment(&mut rt, 1.0);
+    assert!(rt.find("panel").is_none());
+    assert!(!rt.animating());
+}
+
+#[test]
+fn choosing_a_tab_in_sleek_goes_back_to_reading() {
+    let (mut rt, _, ids) = sleek();
+    rt.pointer_move(2.0, 400.0);
+    moment(&mut rt, 0.6);
+    let key = format!("tab-{}", ids[0].get());
+    let (x, y) = rt.find(&key).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    assert_eq!(rt.state.browser().active(), ids[1], "the pointer alone chooses nothing");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(FRAME);
+    assert_eq!(rt.state.browser().active(), ids[0]);
+    rt.pointer_move(2.0, y);
+    moment(&mut rt, 2.0);
+    assert!(rt.find("panel").is_none(), "a pointer that stays at the edge does not bring it back");
+    rt.pointer_move(600.0, y);
+    rt.frame(FRAME);
+    rt.pointer_move(2.0, y);
+    moment(&mut rt, 0.6);
+    assert!(rt.find("panel").is_some());
+}
+
+#[test]
+fn sleek_stays_out_for_a_menu_and_escape_closes_the_deepest_first() {
+    let (mut rt, _, _) = sleek();
+    rt.pointer_move(2.0, 400.0);
+    moment(&mut rt, 0.6);
+    click(&mut rt, "workspace");
+    assert!(rt.find("menu").is_some());
+    rt.pointer_move(900.0, 600.0);
+    moment(&mut rt, 3.0);
+    assert!(rt.find("panel").is_some() && rt.find("menu").is_some());
+    rt.pointer_move(100.0, 600.0);
+    plain(&mut rt, Key::Escape);
+    assert!(rt.find("menu").is_none() && rt.find("panel").is_some(), "the menu goes first");
+    plain(&mut rt, Key::Escape);
+    moment(&mut rt, 0.5);
+    assert!(rt.find("panel").is_none());
+}
+
+#[test]
+fn sleek_works_from_the_keyboard() {
+    let (mut rt, log, ids) = sleek();
+    ctrl(&mut rt, 'b');
+    moment(&mut rt, 5.0);
+    assert!(rt.find("panel").is_some(), "it waits for as long as it takes");
+    plain(&mut rt, Key::Escape);
+    moment(&mut rt, 0.5);
+    assert!(rt.find("panel").is_none());
+
+    ctrl(&mut rt, 'l');
+    moment(&mut rt, 0.5);
+    assert!(rt.find("finder").is_some() && rt.find("panel").is_some());
+    let (card, panel) = (rt.presented("finder").unwrap().0, rt.presented("panel").unwrap().0);
+    assert!(card[0] >= panel[0] && card[0] < panel[0] + 30.0, "{card:?} opens at {panel:?}");
+    type_text(&mut rt, "c.example");
+    plain(&mut rt, Key::Enter);
+    moment(&mut rt, 0.5);
+    assert_eq!(url(&rt), "https://c.example");
+    assert!(rt.find("panel").is_none(), "and leaves the page to be read");
+
+    // A press on the page sends it away at once.
+    ctrl(&mut rt, 'b');
+    moment(&mut rt, 0.5);
+    log.borrow_mut().events.push((ids[1], EngineEvent::Pressed));
+    moment(&mut rt, 0.3);
+    assert!(rt.find("panel").is_none());
+}
+
+#[test]
+fn pinning_and_folding_keep_the_width_and_the_mode() {
+    let (mut rt, _, _) = sleek();
+    rt.pointer_move(2.0, 400.0);
+    moment(&mut rt, 0.6);
+    // Its edge drags like that of a pinned one, and it stays out meanwhile.
+    rt.pointer_move(266.0, 400.0);
+    rt.pointer_down(266.0, 400.0);
+    rt.pointer_move(326.0, 400.0);
+    moment(&mut rt, 1.0);
+    rt.pointer_up(326.0, 400.0);
+    rt.frame(FRAME);
+    assert_eq!(width(&rt, "panel"), 320.0);
+    click(&mut rt, "pin-sidebar");
+    assert_eq!(rt.state.browser().prefs.sidebar(), SidebarMode::Pinned);
+    assert_eq!(width(&rt, "sidebar"), 320.0);
+    assert!(rt.find("panel").is_none());
+    ctrl(&mut rt, 'b');
+    assert_eq!(rt.state.browser().prefs.sidebar(), SidebarMode::Sleek, "folded as it was before");
+    whole_page(&rt);
+    moment(&mut rt, 1.5);
+    assert!(rt.find("panel").is_none());
+    ctrl_shift(&mut rt, 'e');
+    assert_eq!(rt.state.browser().prefs.sidebar(), SidebarMode::Pinned);
+}
+
+#[test]
+fn the_edge_is_dead_in_focus_mode_and_under_the_palette() {
+    let (mut rt, log, ids) = sleek();
+    ctrl(&mut rt, 'k');
+    rt.pointer_move(2.0, 400.0);
+    moment(&mut rt, 1.0);
+    assert!(rt.find("panel").is_none());
+    plain(&mut rt, Key::Escape);
+    rt.pointer_move(500.0, 400.0);
+    ctrl_shift(&mut rt, 'f');
+    rt.pointer_move(2.0, 400.0);
+    moment(&mut rt, 1.0);
+    assert!(rt.find("panel").is_none() && rt.find("strip").is_none());
+    press(&mut rt, Key::Function(11), Mods::default());
+    rt.pointer_move(500.0, 400.0);
+    tell(&mut rt, &log, ids[1], EngineEvent::FullScreen(true));
+    rt.pointer_move(2.0, 400.0);
+    moment(&mut rt, 1.0);
+    assert!(rt.find("panel").is_none());
+}
+
+#[test]
+fn a_hidden_sidebar_asks_for_no_frames() {
+    let (mut rt, _, _) = sleek();
+    for _ in 0..5 {
+        rt.pointer_move(2.0, 400.0);
+        moment(&mut rt, 0.8);
+        rt.pointer_move(700.0, 400.0);
+        moment(&mut rt, 1.0);
+        assert!(!rt.animating());
+        assert!(rt.find("panel").is_none());
+    }
 }
 
 #[test]

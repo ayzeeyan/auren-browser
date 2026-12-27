@@ -3,12 +3,13 @@
 **A usable development browser.** Everyday browsing works on real sites. Not audited, not signed, no
 updates of its own.
 
-## Now: phases 4A to 9B are done
-Glass, layout, motion, tab restore, downloads and permissions, groups, resources and benchmarks, security and access,
-features, engine study, release and review. **Current task: none.** What is left needs a person or a decision; see Next.
-Last stable code: `55126ae`. The whole story is in DEVELOPMENT-REPORT.md.
+## Now: phases 10 to 15
+Phases 4A to 9B are done; that story is in DEVELOPMENT-REPORT.md. The new brief is AUREN-NEXT.md (kept out of Git).
+- **10 Sleek mode: done.** The page has the window's width; the sidebar floats out over it from the left edge.
+- **Next: 11, the look of the panel**, with a trial of real blur over a page in isolation first. Then 12 to 15.
 
-    .\scripts\verify.ps1            formatting, lints, 123 tests
+
+    .\scripts\verify.ps1            formatting, lints, 137 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
     .\scripts\package.ps1           artifacts\package\Auren-portable.zip
@@ -53,6 +54,11 @@ Last stable code: `55126ae`. The whole story is in DEVELOPMENT-REPORT.md.
   `icons.bin`; one too pale or dark for the theme gives way to a sign. `www.` is ignored when looking one up.
 - The executable has an icon and version, written by `build.rs` without a resource compiler. Without the WebView2 Runtime
   Auren opens and says what to install (seen, by pointing the loader at an empty folder).
+- Sleek mode: `core::reveal` decides when the sidebar is out, from signals read on every poll, and has one timer. The
+  page is told about the pointer only outside `Placed.watched`; presses there are still the page's. Seen in the app
+  with a page that counts: no resize, no blur of a focused field, first click works, Esc gives the page the keyboard.
+- `drive.ps1`: a posted `hover` does not last, since Windows says at once that the pointer has left. `point:X,Y` moves
+  the real one and puts it back. `front` makes Auren the window in use, which the edge asks for.
 - `reference.png` stays out of Git.
 
 ## Works, seen in the real app
@@ -67,7 +73,7 @@ Last stable code: `55126ae`. The whole story is in DEVELOPMENT-REPORT.md.
 
 ## Tested only without a window
 Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. Importing
-and exporting bookmarks, folders, paste and go, closing duplicates. There are 123 tests.
+and exporting bookmarks, folders, paste and go, closing duplicates. There are 137 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.

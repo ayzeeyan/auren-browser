@@ -6,7 +6,7 @@ use rune::{Color, El, TextEdit, Transition, Tx, el, row, text, text_input};
 use crate::Shell;
 use crate::command::Command;
 use crate::glyph::{Glyph, glyph};
-use crate::theme::{LABEL, RADIUS, SMALL, Theme};
+use crate::theme::{LABEL, PANEL_RADIUS, RADIUS, SMALL, Theme};
 
 /// A press handler that runs one command.
 pub fn runs(command: Command) -> impl Fn(&mut Shell, &mut Tx) + 'static {
@@ -158,6 +158,15 @@ pub fn overlay(t: &Theme) -> El {
         .border_gradient(1.0, t.edge.0, t.edge.1)
         .shadow(16.0, 44.0, t.shadow)
         .transition(Transition::opacity())
+}
+
+/// The sidebar's surface when it floats over a page.
+pub fn panel(el: El, t: &Theme) -> El {
+    el.fill(t.panel).radius(PANEL_RADIUS).border_gradient(1.0, t.edge.0, t.edge.1).shadow(12.0, 40.0, t.shadow).shadow(
+        1.0,
+        4.0,
+        t.shadow.alpha(0.24),
+    )
 }
 
 pub fn hairline(t: &Theme) -> El {

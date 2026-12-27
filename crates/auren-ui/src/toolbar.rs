@@ -1,19 +1,23 @@
 //! Navigation and the address, at rest. Editing the address opens the finder over it.
 
-use auren_core::{InternalPage, Layout, Load, Location, Tab, display_url};
-use rune::{ChromeInsets, El, el, row, text};
+use auren_core::{InternalPage, Layout, Load, Location, SidebarMode, Tab, display_url};
+use rune::{ChromeInsets, Color, El, el, row, text};
 
 use crate::Shell;
 use crate::command::{Command, ZoomStep};
 use crate::engine::DownloadState;
 use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph};
-use crate::theme::{LABEL, TOOLBAR_H, Theme};
+use crate::theme::{LABEL, SMALL, STRIP_H, TOOLBAR_H, Theme};
 use crate::widgets::{icon_button, runs, sunken};
 
 /// Whether the sidebar holds navigation and the address, rather than the bar above the page.
 pub fn in_sidebar(s: &Shell) -> bool {
-    s.browser.prefs.layout == Layout::Sidebar && s.browser.prefs.sidebar_open
+    match s.browser.prefs.sidebar() {
+        SidebarMode::Pinned => s.browser.prefs.layout == Layout::Sidebar,
+        SidebarMode::Compact => false,
+        SidebarMode::Sleek => true,
+    }
 }
 
 /// Back, forward and reload.
@@ -32,8 +36,56 @@ pub fn navigation(s: &Shell, t: &Theme) -> [El; 3] {
     ]
 }
 
+/// Keeps a floating sidebar beside the page from now on.
+pub fn pin(t: &Theme) -> El {
+    icon_button("pin-sidebar", "Pin sidebar", Glyph::Pin, Some(Command::SetSidebar(SidebarMode::Pinned)), t)
+}
+
 pub fn sidebar_toggle(t: &Theme) -> El {
     icon_button("toggle-sidebar", "Toggle sidebar", Glyph::Sidebar, Some(Command::ToggleSidebar), t)
+}
+
+/// Above the page in Sleek mode. It is Auren's own, so no page can reach or imitate it: it moves the
+/// window, says whose page this is, and brings the sidebar out for those without a pointer.
+pub fn strip(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
+    let tab = s.browser.active_tab();
+    let (icon, shown, ink) = shown_address(tab, t);
+    let drag = |key| el().key(key).grow(1.0).flex_basis(0.0).h_full().window_drag();
+    let origin = row()
+        .key("origin")
+        .role("button")
+        .label(format!("Address: {}", tab.location().url()))
+        .focusable(true)
+        .press_on_return()
+        .h(24.0)
+        .max_w(420.0)
+        .min_w(0.0)
+        .px(10.0)
+        .gap(7.0)
+        .center_y()
+        .radius(8.0)
+        .hover(t.hover)
+        .press(t.press)
+        .on_press(runs(Command::EditAddress))
+        .child(glyph(icon, t.muted))
+        .child(text(shown).key("origin-text").font(SMALL).color(ink).truncate())
+        .children(tab.private().then(|| text("Private").font(SMALL).color(t.accent).shrink_by(0.0)));
+    let origin = if tab.load == Load::Loading { origin.border(1.0, t.accent) } else { origin };
+    let toggle = icon_button("toggle-sidebar", "Show sidebar", Glyph::Sidebar, Some(Command::ToggleSidebar), t);
+    row()
+        .key("strip")
+        .role("toolbar")
+        .label("Window")
+        .h(STRIP_H)
+        .w_full()
+        .pl(6.0)
+        .center_y()
+        .child(toggle.size(28.0, 26.0))
+        .child(drag("drag-left"))
+        .child(origin)
+        .child(drag("drag-right"))
+        .children(downloads(s, t).map(|button| button.size(28.0, 26.0)))
+        .child(el().w(insets.trailing + 4.0).h(1.0))
 }
 
 pub fn view(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
@@ -83,9 +135,9 @@ fn bookmark(s: &Shell, tab: &Tab, t: &Theme) -> El {
     icon_button("bookmark", label, icon, tab.location().is_web().then_some(Command::ToggleBookmark), t)
 }
 
-pub fn address(tab: &Tab, t: &Theme) -> El {
-    let url = tab.location().url();
-    let (icon, shown, ink) = match tab.location() {
+/// A sign for how the page came, whose it is, and the ink to say so in.
+fn shown_address<'a>(tab: &'a Tab, t: &Theme) -> (Glyph, &'a str, Color) {
+    match tab.location() {
         Location::Internal(InternalPage::NewTab) => (Glyph::Search, "Search or enter address", t.muted),
         Location::Internal(page) => (location_glyph(tab.location()), page.title(), t.text),
         // Nothing is known to be secure about a page that did not arrive.
@@ -93,7 +145,12 @@ pub fn address(tab: &Tab, t: &Theme) -> El {
             (Glyph::Lock, display_url(url), t.text)
         }
         Location::Web(url) => (Glyph::Info, display_url(url), t.text),
-    };
+    }
+}
+
+pub fn address(tab: &Tab, t: &Theme) -> El {
+    let url = tab.location().url();
+    let (icon, shown, ink) = shown_address(tab, t);
     let field = row()
         .key("address")
         .role("button")

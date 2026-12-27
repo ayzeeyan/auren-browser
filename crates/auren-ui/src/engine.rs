@@ -37,6 +37,8 @@ pub enum EngineEvent {
     Shortcut(Command),
     /// The page took the keyboard, by a click or by Tab.
     Focused,
+    /// The page was pressed.
+    Pressed,
     /// The site's icon, or that it has none.
     Icon(Option<Icon>),
     Sound {
@@ -162,6 +164,10 @@ pub struct Placed {
     pub live: bool,
     /// Parts covered by something of Auren's, in the same terms as `rect`.
     pub covered: Vec<[f32; 4]>,
+    /// Parts where Auren watches the pointer go by. Presses and the wheel there are still the page's.
+    pub watched: Vec<[f32; 4]>,
+    /// Whether a sliver at the left belongs to a handle beside the page.
+    pub grip: bool,
 }
 
 pub trait Engine {
@@ -245,6 +251,14 @@ pub trait Engine {
 
     /// Gives the page the keyboard.
     fn focus(&mut self, tab: TabId);
+
+    /// Gives the page the keyboard if Auren has it, and leaves a page that has it alone.
+    fn refocus(&mut self, tab: TabId) {
+        self.focus(tab);
+    }
+
+    /// Whether Esc in a page is Auren's for now, as [`Command::HideSidebar`].
+    fn claim_escape(&mut self, _claim: bool) {}
 
     /// Takes the keyboard back from whichever page has it.
     fn unfocus(&mut self);

@@ -17,9 +17,9 @@ use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, ReleaseCapture, SetCapture, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DM_POINTERHITTEST, GetCursorPos, HCURSOR, HTCLIENT, SetCursor, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    DM_POINTERHITTEST, GetCursorPos, GetForegroundWindow, HCURSOR, HTCLIENT, SetCursor, WM_CAPTURECHANGED,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
+    WM_NCDESTROY, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 use windows::core::Interface;
 
@@ -32,6 +32,10 @@ pub struct Target {
     pub live: bool,
     /// Parts under something of Auren's, such as the find bar.
     pub covered: Vec<[i32; 4]>,
+    /// Parts where a pointer passing by is Auren's, though presses are the page's.
+    pub watched: Vec<[i32; 4]>,
+    /// Whether a sliver at the left is left to a handle beside the page.
+    pub grip: bool,
     pub page: ICoreWebView2CompositionController,
     /// Told when the page is pressed.
     pub pressed: std::rc::Rc<dyn Fn()>,
@@ -44,6 +48,8 @@ struct Mouse {
     over: Option<Target>,
     /// The page holding the mouse from a press until every button is up.
     held: Option<Target>,
+    /// A press landed on a watched part, which then stays the page's until the pointer has left it.
+    pressed_watched: bool,
 }
 
 thread_local! {
@@ -52,7 +58,7 @@ thread_local! {
 
 /// Missing from the bindings next to its siblings.
 const WM_MOUSELEAVE: u32 = 0x02A3;
-/// Room at a page's left edge left to the sidebar's resize handle, in pixels.
+/// Room at a page's left edge left to a resize handle beside it, in pixels.
 const EDGE: i32 = 6;
 const BUTTONS: usize = 0x01 | 0x02 | 0x10 | 0x20 | 0x40;
 
@@ -125,16 +131,31 @@ fn at(l: LPARAM) -> POINT {
     POINT { x: i32::from(l.0 as i16), y: i32::from((l.0 >> 16) as i16) }
 }
 
+fn within(r: &[i32; 4], point: POINT) -> bool {
+    (r[0]..r[0] + r[2]).contains(&point.x) && (r[1]..r[1] + r[3]).contains(&point.y)
+}
+
 fn target_at(point: POINT) -> Option<Target> {
     MOUSE.with_borrow(|mouse| {
         let hit = |t: &&Target| {
             let [x, y, w, h] = t.rect;
-            let within =
-                |r: &[i32; 4]| (r[0]..r[0] + r[2]).contains(&point.x) && (r[1]..r[1] + r[3]).contains(&point.y);
-            t.live && within(&[x + EDGE, y, w - EDGE, h]) && !t.covered.iter().any(within)
+            let grip = if t.grip { EDGE } else { 0 };
+            t.live && within(&[x + grip, y, w - grip, h], point) && !t.covered.iter().any(|r| within(r, point))
         };
         mouse.targets.iter().find(hit).cloned()
     })
+}
+
+/// Whether a pointer passing here is Auren's to notice. Only in the window being used, so the edge
+/// does nothing while another program's pointer crosses it.
+fn watched(window: HWND, target: &Target, point: POINT) -> bool {
+    let inside = target.watched.iter().any(|r| within(r, point));
+    let spent = MOUSE.with_borrow_mut(|mouse| {
+        mouse.pressed_watched &= inside;
+        mouse.pressed_watched
+    });
+    // SAFETY: takes nothing and reads only which window is in front.
+    inside && !spent && unsafe { GetForegroundWindow() } == window
 }
 
 extern "system" fn route(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
@@ -219,6 +240,8 @@ fn button_or_move(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
     // A drag that began on Auren's own controls stays theirs wherever it goes.
     let elsewhere = held.is_none() && (is_up || (message == WM_MOUSEMOVE && w.0 & BUTTONS != 0));
     let target = held.clone().or_else(|| if elsewhere { None } else { target_at(point) });
+    let passing = message == WM_MOUSEMOVE && held.is_none();
+    let target = target.filter(|target| !(passing && watched(window, target, point)));
 
     let left = MOUSE.with_borrow_mut(|mouse| {
         let same = mouse.over.as_ref().map(|t| t.tab) == target.as_ref().map(|t| t.tab);
@@ -246,7 +269,10 @@ fn button_or_move(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
         if held.is_none() {
             // SAFETY: `window` is a live window of this thread.
             unsafe { SetCapture(window) };
-            MOUSE.with_borrow_mut(|mouse| mouse.held = Some(target.clone()));
+            MOUSE.with_borrow_mut(|mouse| {
+                mouse.held = Some(target.clone());
+                mouse.pressed_watched = target.watched.iter().any(|r| within(r, point));
+            });
         }
         (target.pressed)();
         if let Ok(controller) = target.page.cast::<ICoreWebView2Controller>() {
@@ -268,12 +294,18 @@ fn button_or_move(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
 
 /// Gives the keyboard to Auren's window if a page inside it has it.
 pub fn focus_window(window: HWND) {
-    // SAFETY: `window` is a live window of this thread.
-    unsafe {
-        if GetFocus() != window {
+    if !has_focus(window) {
+        // SAFETY: `window` is a live window of this thread.
+        unsafe {
             let _ = SetFocus(Some(window));
         }
     }
+}
+
+/// Whether Auren's window itself has the keyboard, and not a page inside it.
+pub fn has_focus(window: HWND) -> bool {
+    // SAFETY: takes nothing and reads this thread's own state.
+    unsafe { GetFocus() == window }
 }
 
 const _: () = {

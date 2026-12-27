@@ -1,7 +1,9 @@
 //! The floating field behind the address bar and the command palette: what it offers, and for what
 //! typing. Drawing it is `overlay`'s job.
 
-use auren_core::{Browser, InternalPage, Location, SearchProvider, ThemePreference, display_url, resolve, site};
+use auren_core::{
+    Browser, InternalPage, Location, SearchProvider, SidebarMode, ThemePreference, display_url, resolve, site,
+};
 use rune::TextEdit;
 
 use crate::command::Command;
@@ -209,6 +211,8 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
         all.push(offer(page_glyph(page), page.title(), "Page", Command::ShowPage(page)));
     }
     all.push(offer(Glyph::Sidebar, "Toggle sidebar", "Ctrl B", Command::ToggleSidebar));
+    let sleek = if browser.prefs.sidebar() == SidebarMode::Sleek { "Leave Sleek mode" } else { "Sleek mode" };
+    all.push(offer(Glyph::Sidebar, sleek, "Ctrl Shift E", Command::ToggleSleek));
     all.push(offer(Glyph::Sidebar, "Toggle full screen", "F11", Command::ToggleFullScreen));
     all.push(offer(Glyph::Page, "Focus mode", "Ctrl Shift F", Command::ToggleFocusMode));
     for theme in ThemePreference::ALL {

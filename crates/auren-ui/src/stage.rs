@@ -13,7 +13,7 @@ use crate::{find, pages};
 const DIVIDER_W: f32 = 9.0;
 
 pub fn view(s: &Shell, stage_w: f32, sidebar_w: f32, t: &Theme) -> El {
-    let radius = if s.focus { 0.0 } else { STAGE_RADIUS };
+    let radius = if s.focus || s.sleek() { 0.0 } else { STAGE_RADIUS };
     let stage = row()
         .key("stage")
         .role("main")

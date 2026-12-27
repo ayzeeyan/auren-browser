@@ -1,6 +1,6 @@
 //! What floats above the window: the finder, menus and confirmations. One at a time.
 
-use auren_core::{Browser, GroupId, Material, TabId, Workspace, WorkspaceId};
+use auren_core::{Browser, GroupId, Material, SidebarMode, TabId, Workspace, WorkspaceId};
 use rune::{Align, ChromeInsets, El, ScrollSpec, Side, TextEdit, Tx, col, el, row, text};
 
 use crate::command::Command;
@@ -8,7 +8,7 @@ use crate::finder::{Finder, FinderMode};
 use crate::glyph::{Glyph, glyph};
 use crate::theme::{BODY, GUTTER, HEADING, INPUT, LABEL, RADIUS, SMALL, TOOLBAR_H, Theme};
 use crate::widgets::{button, field, hairline, keys, overlay, runs};
-use crate::{Shell, toolbar};
+use crate::{Shell, sidebar, toolbar};
 use auren_core::site;
 
 pub enum Overlay {
@@ -207,6 +207,9 @@ fn workspace_items(b: &Browser) -> Vec<MenuItem> {
         })
         .collect();
     items.push(MenuItem::new("New workspace", Command::NewWorkspace).divided());
+    let mut sleek = MenuItem::new("Sleek mode", Command::ToggleSleek).keys("Ctrl Shift E");
+    sleek.checked = b.prefs.sidebar() == SidebarMode::Sleek;
+    items.push(sleek);
     items.push(MenuItem::new("Rename", Command::RenameWorkspace(id)).divided());
     let (next, shown) = next_material(current.material());
     items.push(MenuItem::new(format!("Material: {shown}"), Command::SetWorkspaceMaterial(id, next)));
@@ -242,16 +245,19 @@ pub fn view(s: &Shell, sidebar_w: f32, height: f32, insets: ChromeInsets, t: &Th
     Some(match s.overlay.as_ref()? {
         Overlay::Finder(finder) => {
             // The address card opens over the address itself, wherever that is.
-            let beside = finder.mode == FinderMode::Address && !s.focus && toolbar::in_sidebar(s);
+            let [x, y] = sidebar::origin(s);
+            let there = !s.sleek() || s.reveal.mounted();
+            let beside = finder.mode == FinderMode::Address && !s.focus && there && toolbar::in_sidebar(s);
             let (scrim, top) = match finder.mode {
-                FinderMode::Address if beside => (None, TOOLBAR_H - 6.0),
+                FinderMode::Address if beside => (None, y + TOOLBAR_H - 6.0),
+                FinderMode::Address if s.sleek() && !s.focus => (None, 96.0),
                 FinderMode::Address => (None, 1.0),
                 FinderMode::Palette => (Some(t.scrim), 96.0),
             };
             let mut layer = layer()
                 .key("finder-layer")
-                .pl(if beside { GUTTER - 6.0 } else { sidebar_w + 24.0 })
-                .pr(if finder.mode == FinderMode::Address { insets.trailing + 12.0 } else { 24.0 })
+                .pl(if beside { x + GUTTER - 6.0 } else { sidebar_w + 24.0 })
+                .pr(if finder.mode == FinderMode::Address && !s.sleek() { insets.trailing + 12.0 } else { 24.0 })
                 .pt(top)
                 .child({
                     let line = row().w_full().items_start();

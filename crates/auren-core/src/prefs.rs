@@ -202,6 +202,58 @@ impl Layout {
     }
 }
 
+/// How the sidebar shares the window with the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarMode {
+    /// Beside the page, with labels.
+    Pinned,
+    /// Beside the page, folded to icons.
+    Compact,
+    /// Out of the window, and over the page when it is wanted.
+    Sleek,
+}
+
+impl SidebarMode {
+    pub const ALL: [Self; 3] = [Self::Pinned, Self::Compact, Self::Sleek];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pinned => "Pinned",
+            Self::Compact => "Compact",
+            Self::Sleek => "Sleek",
+        }
+    }
+}
+
+/// How long the pointer rests at the window's edge before a hidden sidebar comes out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Dwell {
+    Quick,
+    #[default]
+    Balanced,
+    Relaxed,
+}
+
+impl Dwell {
+    pub const ALL: [Self; 3] = [Self::Quick, Self::Balanced, Self::Relaxed];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Quick => "Quick",
+            Self::Balanced => "Balanced",
+            Self::Relaxed => "Relaxed",
+        }
+    }
+
+    pub fn seconds(self) -> f64 {
+        match self {
+            Self::Quick => 0.05,
+            Self::Balanced => 0.1,
+            Self::Relaxed => 0.25,
+        }
+    }
+}
+
 /// Where the window was, in physical pixels: the frame it returns to when it is not maximized.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowFrame {
@@ -232,6 +284,7 @@ pub struct Preferences {
     pub sidebar_open: bool,
     /// Folded, the sidebar leaves the window and comes out when the pointer reaches the edge.
     pub sidebar_hides: bool,
+    pub sidebar_dwell: Dwell,
     /// Width of the open sidebar, in points.
     pub sidebar_width: f32,
 }
@@ -253,6 +306,7 @@ impl Default for Preferences {
             download_folder: None,
             sidebar_open: true,
             sidebar_hides: false,
+            sidebar_dwell: Dwell::default(),
             sidebar_width: Self::SIDEBAR_DEFAULT,
         }
     }
@@ -262,6 +316,22 @@ impl Preferences {
     pub const SIDEBAR_MIN: f32 = 224.0;
     pub const SIDEBAR_DEFAULT: f32 = 260.0;
     pub const SIDEBAR_MAX: f32 = 380.0;
+
+    pub fn sidebar(&self) -> SidebarMode {
+        match (self.sidebar_open, self.sidebar_hides) {
+            (true, _) => SidebarMode::Pinned,
+            (false, false) => SidebarMode::Compact,
+            (false, true) => SidebarMode::Sleek,
+        }
+    }
+
+    /// Pinning remembers how the sidebar was folded, so that folding it goes back to that.
+    pub fn set_sidebar(&mut self, mode: SidebarMode) {
+        self.sidebar_open = mode == SidebarMode::Pinned;
+        if !self.sidebar_open {
+            self.sidebar_hides = mode == SidebarMode::Sleek;
+        }
+    }
 
     pub(crate) fn repaired(mut self) -> Self {
         self.sidebar_width = if self.sidebar_width.is_finite() {

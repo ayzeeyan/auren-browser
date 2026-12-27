@@ -2,8 +2,8 @@
 
 use crate::engine::Permission;
 use auren_core::{
-    GroupId, InternalPage, Layout, Location, Material, Memory, Motion, SearchProvider, Startup, TabId, ThemePreference,
-    Tracking, WorkspaceId,
+    Dwell, GroupId, InternalPage, Layout, Location, Material, Memory, Motion, SearchProvider, SidebarMode, Startup,
+    TabId, ThemePreference, Tracking, WorkspaceId,
 };
 use rune::{Key, KeyEvent};
 
@@ -110,9 +110,14 @@ pub enum Command {
     Quit,
     ClearDownloads,
     // Window.
+    /// Folds the sidebar or pins it. In Sleek mode, brings it out over the page or sends it away.
     ToggleSidebar,
-    /// Whether a folded sidebar leaves the window altogether.
-    SetSidebarHides(bool),
+    SetSidebar(SidebarMode),
+    /// Goes to Sleek mode, or from it to a pinned sidebar.
+    ToggleSleek,
+    /// Sends a sidebar that is out over the page away again.
+    HideSidebar,
+    SetDwell(Dwell),
     ResetSidebarWidth,
     ToggleFullScreen,
     ToggleFocusMode,
@@ -144,7 +149,7 @@ pub enum ZoomStep {
 
 impl Command {
     /// Listed on the About page.
-    pub const SHORTCUTS: [(&'static str, &'static str); 26] = [
+    pub const SHORTCUTS: [(&'static str, &'static str); 27] = [
         ("Ctrl T", "New tab"),
         ("Ctrl Shift N", "New private tab"),
         ("Ctrl W", "Close tab"),
@@ -164,6 +169,7 @@ impl Command {
         ("Ctrl P", "Print"),
         ("Ctrl Shift F", "Focus mode"),
         ("Ctrl B", "Toggle sidebar"),
+        ("Ctrl Shift E", "Sleek mode"),
         ("Ctrl Shift S", "Split view"),
         ("F6", "Other pane"),
         ("Ctrl Shift G", "Group this tab"),
@@ -214,6 +220,7 @@ impl Command {
             (Key::Command('l'), true) => Self::CycleTheme,
             (Key::Command('k'), false) => Self::OpenPalette,
             (Key::Command('b'), false) => Self::ToggleSidebar,
+            (Key::Command('e'), true) => Self::ToggleSleek,
             (Key::Command('b'), true) => Self::ShowPage(InternalPage::Bookmarks),
             (Key::Command('h'), false) => Self::ShowPage(InternalPage::History),
             (Key::Command(','), false) => Self::ShowPage(InternalPage::Settings),
