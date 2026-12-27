@@ -38,7 +38,7 @@ impl Theme {
         match appearance {
             // Warm graphite, champagne accent.
             Appearance::Dark => Self {
-                frame: oklch(0.212, 0.006, 65.0),
+                frame: oklcha(0.17, 0.006, 275.0, 0.55),
                 stage: oklch(0.250, 0.007, 65.0),
                 raised: oklch(0.300, 0.009, 65.0),
                 well: oklch(0.250, 0.007, 65.0),

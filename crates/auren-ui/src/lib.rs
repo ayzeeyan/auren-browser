@@ -1012,6 +1012,10 @@ pub fn app(init: impl FnOnce() -> Shell + 'static, opening: Opening) -> App<Shel
         ..AppSpec::new("Auren", size, Shell::default, view)
     })
     .init(init)
+    // Pages sit under Rune's canvas in the window's own composition target. A transparent window
+    // only gets one in the topmost slot; without it pages load but never appear.
+    .window_options(rune::WindowOptions::default().transparent(true).windows(|w| w.composition_topmost(true)))
+    .window_backdrop(rune::WindowBackdrop::Acrylic)
     .titlebar(Titlebar::new(theme::TOOLBAR_H))
     .on_key_capture(on_key_capture)
     .on_placement(on_placement)
