@@ -17,12 +17,15 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, ReleaseCapture, SetCapture, SetFocus};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DM_POINTERHITTEST, GetCursorPos, GetForegroundWindow, HCURSOR, HTCLIENT, SetCursor, WM_CAPTURECHANGED,
+    DM_POINTERHITTEST, GetCursorPos, GetForegroundWindow, HCURSOR, HTCLIENT, HTTOP, SetCursor, WM_CAPTURECHANGED,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
-    WM_NCDESTROY, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    WM_NCDESTROY, WM_NCMOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
+    WM_XBUTTONUP,
 };
 use windows::core::Interface;
 
@@ -43,7 +46,7 @@ pub struct Target {
     /// Told when the page is pressed.
     pub pressed: std::rc::Rc<dyn Fn()>,
     /// Told how a drag with the right button goes.
-    pub dragged: std::rc::Rc<dyn Fn(EngineEvent)>,
+    pub tell: std::rc::Rc<dyn Fn(EngineEvent)>,
 }
 
 /// The right button is down over a page, which is not told until it is known to be a plain click.
@@ -67,6 +70,8 @@ struct Mouse {
     held: Option<Target>,
     /// A press landed on a watched part, which then stays the page's until the pointer has left it.
     pressed_watched: bool,
+    /// The page told that the pointer lies on the window's upper rim.
+    rim: Option<Target>,
     gestures: bool,
     drag: Option<Drag>,
     /// When a page was last pressed with Shift down and Ctrl up.
@@ -79,6 +84,7 @@ thread_local! {
 
 /// Missing from the bindings next to its siblings.
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_NCMOUSELEAVE: u32 = 0x02A2;
 /// Room at a page's left edge left to a resize handle beside it, in pixels.
 const EDGE: i32 = 6;
 const BUTTONS: usize = 0x01 | 0x02 | 0x10 | 0x20 | 0x40;
@@ -135,7 +141,7 @@ fn drag(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
                 let drag = mouse.drag.as_mut()?;
                 let (dx, dy) = far(drag.from);
                 drag.moved |= dx.hypot(dy) > STRAY * scale;
-                drag.moved.then(|| (drag.target.dragged.clone(), drag.from))
+                drag.moved.then(|| (drag.target.tell.clone(), drag.from))
             });
             if let Some((tell, from)) = told {
                 tell(EngineEvent::Dragging(Some((place(from), place(point)))));
@@ -148,10 +154,10 @@ fn drag(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
                 let _ = ReleaseCapture();
             }
             if drag.moved {
-                (drag.target.dragged)(EngineEvent::Dragging(None));
+                (drag.target.tell)(EngineEvent::Dragging(None));
                 let (dx, dy) = far(drag.from);
                 if let Some(direction) = Direction::of(dx, dy, MEANT * scale) {
-                    (drag.target.dragged)(EngineEvent::Gesture(direction));
+                    (drag.target.tell)(EngineEvent::Gesture(direction));
                 }
             } else {
                 // A plain click after all, so the page gets it whole.
@@ -169,7 +175,7 @@ fn drag(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
 
 fn cancel_drag() {
     if let Some(drag) = MOUSE.with_borrow_mut(|mouse| mouse.drag.take()) {
-        (drag.target.dragged)(EngineEvent::Dragging(None));
+        (drag.target.tell)(EngineEvent::Dragging(None));
     }
 }
 
@@ -252,6 +258,43 @@ fn watched(window: HWND, target: &Target, point: POINT) -> bool {
     inside && !spent && unsafe { GetForegroundWindow() } == window
 }
 
+fn screen_point(window: HWND, l: LPARAM) -> POINT {
+    let mut point = at(l);
+    // SAFETY: `window` is live, and `point` is a local.
+    unsafe {
+        let _ = ScreenToClient(window, &mut point);
+    }
+    point
+}
+
+/// Notes that the pointer has come to a watched part of the window's rim, or is no longer there.
+fn brush(window: HWND, point: Option<POINT>) {
+    let there = point.and_then(|point| {
+        let inside = |t: &&Target| t.live && t.watched.iter().any(|r| within(r, point));
+        MOUSE.with_borrow(|mouse| mouse.targets.iter().find(inside).cloned())
+    });
+    // SAFETY: takes nothing and reads only which window is in front.
+    let there = there.filter(|_| unsafe { GetForegroundWindow() } == window);
+    let on = there.is_some();
+    let before = MOUSE.with_borrow_mut(|mouse| std::mem::replace(&mut mouse.rim, there.clone()));
+    if before.is_some() == on {
+        return;
+    }
+    if let Some(target) = there.or(before) {
+        (target.tell)(EngineEvent::Rim(on));
+    }
+    if on {
+        let mut track = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE | TME_NONCLIENT,
+            hwndTrack: window,
+            dwHoverTime: 0,
+        };
+        // SAFETY: a live window of this thread and a local that outlives the call.
+        unsafe { TrackMouseEvent(&mut track).ok() };
+    }
+}
+
 extern "system" fn route(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
     if handle(window, message, w, l) {
         return LRESULT(if message == WM_SETCURSOR { 1 } else { 0 });
@@ -264,6 +307,7 @@ extern "system" fn route(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: us
 fn handle(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> bool {
     match message {
         WM_MOUSEMOVE | WM_LBUTTONDOWN..=WM_MBUTTONDOWN_LAST | WM_XBUTTONDOWN..=WM_XBUTTONDBLCLK => {
+            brush(window, None);
             drag(window, message, w, at(l)) || button_or_move(window, message, w, at(l))
         }
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
@@ -276,6 +320,16 @@ fn handle(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> bool {
             let delta = i32::from((w.0 >> 16) as i16);
             send(&target, message, w.0, delta as u32, point);
             true
+        }
+        // The window's upper rim is Windows', for changing its size. What is called out from there has to
+        // hear of the pointer all the same.
+        WM_NCMOUSEMOVE => {
+            brush(window, (w.0 as u32 == HTTOP).then(|| screen_point(window, l)));
+            false
+        }
+        WM_NCMOUSELEAVE => {
+            brush(window, None);
+            false
         }
         // Rune would claim a touchpad scroll for itself. Declined, it arrives as wheel messages.
         DM_POINTERHITTEST => pointer_target(window).is_some(),

@@ -1445,12 +1445,14 @@ fn keyboard(s: &Shell, t: &Theme) -> El {
                         .gap(6.0)
                         .center_y()
                         .child(text(name).font(BODY).color(t.text).w(72.0))
-                        .children(GESTURES.iter().map(|&(id, label)| {
-                            let item = chip(format!("does-{id}"), label, Command::SetGesture(direction.id(), id), t)
-                                .role("radio")
-                                .checked(id == now);
-                            if id == now { item.border(1.0, t.accent) } else { item }
-                        })),
+                        .child(row().grow(1.0).min_w(0.0).flex_wrap().gap(6.0).children(GESTURES.iter().map(
+                            |&(id, label)| {
+                                let command = Command::SetGesture(direction.id(), id);
+                                let item =
+                                    chip(format!("does-{id}"), label, command, t).role("radio").checked(id == now);
+                                if id == now { item.border(1.0, t.accent) } else { item }
+                            },
+                        ))),
                 );
             }
         }

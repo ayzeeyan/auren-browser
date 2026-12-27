@@ -7,8 +7,10 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $out = Join-Path $root 'artifacts\package'
 $folder = Join-Path $out 'Auren'
 if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
-New-Item -ItemType Directory -Force $folder | Out-Null
+New-Item -ItemType Directory -Force $folder, "$folder\brand" | Out-Null
 Copy-Item 'target\release\auren.exe' $folder
+Copy-Item 'brand\*.svg', 'brand\png' "$folder\brand" -Recurse
+Copy-Item 'docs\SHIELD.md' "$folder\SHIELD.txt"
 
 $text = [Text.StringBuilder]::new()
 $metadata = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
@@ -18,6 +20,8 @@ $bare = @()
 foreach ($package in $metadata.packages | Where-Object { $used[$_.id] -and $_.source } | Sort-Object name) {
     [void]$text.AppendLine(('=' * 80)).AppendLine("$($package.name) $($package.version)  $($package.license)")
     if ($package.repository) { [void]$text.AppendLine($package.repository) }
+    # The Mozilla Public License asks that people are told where the source is.
+    if ($package.license -like '*MPL*') { [void]$text.AppendLine("Unchanged source: https://crates.io/crates/$($package.name)/$($package.version)") }
     $here = Split-Path $package.manifest_path
     $files = @(Get-ChildItem $here -File | Where-Object { $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|UNLICENSE)' })
     # A crate inside a larger repository often keeps its licence at the top.
@@ -54,6 +58,11 @@ YOUR DATA
   Kept in %LOCALAPPDATA%\Auren Dev, apart from other browsers. Delete that folder to remove it.
   To keep it elsewhere, set the environment variable AUREN_DATA to a folder before starting.
 
+AUREN SHIELD
+  Blocks advertisements and trackers. No list comes with it: Auren asks once whether to fetch
+  EasyList and EasyPrivacy from easylist.to, and fetches nothing unless you turn one on.
+  SHIELD.txt says what it can and cannot block.
+
 KNOWN LIMITS
   No extensions, no password manager and no updates of its own: get a new copy by hand.
   Touch, pen, screen readers, several displays and calls with a camera have not been tested.
@@ -62,7 +71,7 @@ KNOWN LIMITS
 LICENCES
   See THIRD-PARTY-LICENSES.txt. The WebView2 Runtime is Microsoft's and is not included.
 "@)
-$zip = Join-Path $out 'Auren-portable.zip'
+$zip = Join-Path $out "Auren-$(($version -split '\.')[0..1] -join '.')-Fluid-portable.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive $folder $zip
 Get-ChildItem $folder, $zip | ForEach-Object { '{0}  {1:N1} MB' -f $_.FullName, ($_.Length / 1MB) }

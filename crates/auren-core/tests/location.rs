@@ -14,6 +14,7 @@ fn addresses() {
         ("example.com:8443/x", "https://example.com:8443/x"),
         ("münchen.de", "https://münchen.de"),
         ("localhost:3000/x", "http://localhost:3000/x"),
+        ("app.localhost:3000/x", "http://app.localhost:3000/x"),
         ("127.0.0.1:80", "http://127.0.0.1:80"),
         ("192.168.1.1", "http://192.168.1.1"),
         ("1.1.1.1", "https://1.1.1.1"),

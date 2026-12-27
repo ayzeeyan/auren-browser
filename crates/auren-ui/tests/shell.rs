@@ -2006,6 +2006,21 @@ fn immersive_leaves_only_the_page_and_brings_the_address_on_demand() {
     rt.pointer_move(640.0, 500.0);
     moment(&mut rt, 1.5);
     assert!(rt.find("crown").is_none());
+    // On the window's rim Windows has the pointer, and the engine tells of it.
+    tell(&mut rt, &log, id, EngineEvent::Rim(true));
+    moment(&mut rt, 0.8);
+    assert!(rt.find("crown").is_some());
+    tell(&mut rt, &log, id, EngineEvent::Rim(false));
+    moment(&mut rt, 1.5);
+    assert!(rt.find("crown").is_none());
+    // Announced while the pointer is there, it still goes once the pointer does.
+    tell(&mut rt, &log, id, EngineEvent::Asking);
+    tell(&mut rt, &log, id, EngineEvent::Rim(true));
+    moment(&mut rt, 4.0);
+    assert!(rt.find("crown").is_some());
+    tell(&mut rt, &log, id, EngineEvent::Rim(false));
+    moment(&mut rt, 1.5);
+    assert!(rt.find("crown").is_none());
     assert_eq!(rt.state.browser().prefs.sidebar(), SidebarMode::Immersive);
     drive(&mut rt, Command::ToggleImmersive);
     assert_eq!(rt.state.browser().prefs.sidebar(), SidebarMode::Sleek);

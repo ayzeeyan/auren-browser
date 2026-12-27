@@ -7,6 +7,7 @@
 //   /hang        never answers              /cut     breaks off at once           /half    breaks off midway
 //   /file        a download                 /gone    404 with a page              /hide    refuses with 403 and nothing
 //   /many/N      a page of N pictures, whose title says how many milliseconds they took
+//   /sound       a page that hums softly once it is clicked
 //   /frag        a page with a fragment link         /log   what was asked for
 import { createServer } from 'node:http';
 
@@ -31,6 +32,17 @@ createServer((request, response) => {
         case 'many': return send(`<!doctype html><title>...</title><body><script>const t = performance.now();
 for (let i = 0; i < ${Number(value)}; i++) { const p = new Image(16, 16); p.src = '/icon/' + i + '.svg'; document.body.append(p); }
 onload = () => { document.title = 'took ' + Math.round(performance.now() - t); };</script>`);
+        case 'sound': return send(`<!doctype html><title>Evening hum</title><style>body{margin:0;height:100vh;display:grid;place-content:center;font:600 34px system-ui;background:#1d2733;color:#dfe8f2}</style>Click to play<audio loop src="/hum"></audio><script>onclick = () => document.querySelector('audio').play();</script>`);
+        case 'hum': {
+            const rate = 8000, sound = Buffer.alloc(44 + rate * 2);
+            sound.write('RIFF', 0); sound.writeUInt32LE(36 + rate * 2, 4); sound.write('WAVEfmt ', 8);
+            sound.writeUInt32LE(16, 16); sound.writeUInt16LE(1, 20); sound.writeUInt16LE(1, 22);
+            sound.writeUInt32LE(rate, 24); sound.writeUInt32LE(rate * 2, 28); sound.writeUInt16LE(2, 32); sound.writeUInt16LE(16, 34);
+            sound.write('data', 36); sound.writeUInt32LE(rate * 2, 40);
+            for (let i = 0; i < rate; i++) sound.writeInt16LE(Math.round(Math.sin((i * 2 * Math.PI * 220) / rate) * 300), 44 + i * 2);
+            response.writeHead(200, { 'content-type': 'audio/wav', 'content-length': sound.length });
+            return response.end(sound);
+        }
         case 'frag': return send(page('frag'));
         case 'slow': return setTimeout(() => send(page(`slow${value}`)), Number(value));
         case 'hop':

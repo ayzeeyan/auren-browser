@@ -5,7 +5,8 @@
 # Steps, separated by spaces, with _ for a space inside text:
 #   size:W,H   click:X,Y   middle:X,Y   right:X,Y   hover:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
 #   drag:X1,Y1,X2,Y2   rdrag:X1,Y1,X2,Y2 (with the right button)
-#   crash (ends the engine's main process, as a crash would)
+#   crash (ends the engine's main process, as a crash would)   crashpage (ends the processes of pages)
+#   film (records the window from here on, without pictures of the steps)   cut (ends it: artifacts\drive\NAME.mp4)
 #   close (asks the window to close, as its button does)
 #   press:NAME (a button in one of the engine's own prompts)
 #   ctrl:K     shift:K (Ctrl and Shift)   key:VIRTUAL_KEY   wait:SECONDS   minimize   maximize   restore
@@ -228,6 +229,7 @@ Start-Sleep 1
 [Drive]::Shot($window, "$out\$Name-0.png")
 $index = 0
 $soon = 0
+$film = $null
 $pointer = New-Object Drive+Pt
 [void][Drive]::GetCursorPos([ref]$pointer)
 try {
@@ -257,6 +259,26 @@ try {
                     Where-Object { $_.CommandLine -like "*auren-drive-$PID*" -and $_.CommandLine -notlike '*--type=*' } |
                     ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
             }
+            'crashpage' {
+                Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+                    Where-Object { $_.CommandLine -like "*auren-drive-$PID*" -and $_.CommandLine -like '*--type=renderer*' } |
+                    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            }
+            'film' {
+                # The window stays above the others, so that nothing else can come into the picture.
+                [void][Drive]::SetWindowPos($window, [IntPtr](-1), 0, 0, 0, 0, 0x13)
+                Start-Sleep -Milliseconds 400
+                $area = New-Object Drive+Rect; [void][Drive]::GetClientRect($window, [ref]$area)
+                $corner = New-Object Drive+Pt; [void][Drive]::ClientToScreen($window, [ref]$corner)
+                $w = $area.Right - $area.Right % 2; $h = $area.Bottom - $area.Bottom % 2
+                $info = [Diagnostics.ProcessStartInfo]::new('ffmpeg', "-y -loglevel error -f gdigrab -framerate 30 -offset_x $($corner.X) -offset_y $($corner.Y) -video_size ${w}x$h -i desktop -c:v libx264 -preset veryfast -crf 24 -pix_fmt yuv420p `"$out\$Name.mp4`"")
+                $info.RedirectStandardInput = $true; $info.UseShellExecute = $false
+                $film = [Diagnostics.Process]::Start($info)
+                Start-Sleep 1
+            }
+            'cut' {
+                if ($film) { $film.StandardInput.Write('q'); [void]$film.WaitForExit(20000); $film = $null }
+            }
             'close' { [void][Drive]::PostMessage($window, 0x10, [IntPtr]0, [IntPtr]0) }
             'maximize' { [void][Drive]::ShowWindow($window, 3) }
             'minimize' { [void][Drive]::ShowWindow($window, 6) }
@@ -280,6 +302,7 @@ try {
             $soon = 0
         }
         if ($verb -eq 'soon') { $soon = [int]$rest; continue }
+        if ($film) { continue }
         Start-Sleep $Pause
         [Drive]::Shot($window, "$out\$Name-$index.png")
     }
@@ -288,6 +311,7 @@ try {
     Copy-Item "$data\icons.bin" "$out\$Name-icons.bin" -ErrorAction SilentlyContinue
 }
 finally {
+    if ($film) { $film.StandardInput.Write('q'); [void]$film.WaitForExit(20000) }
     [void][Drive]::SetCursorPos($pointer.X, $pointer.Y)
     [void][Drive]::PostMessage($window, 0x10, [IntPtr]0, [IntPtr]0)
     if ($app.WaitForExit(10000)) { "Exit code $($app.ExitCode)" }

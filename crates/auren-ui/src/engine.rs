@@ -66,6 +66,9 @@ pub enum EngineEvent {
     /// The right button is being dragged from one place in the window to another, in physical pixels, or
     /// no longer.
     Dragging(Option<([f32; 2], [f32; 2])>),
+    /// The pointer lies on the window's upper rim, which is Windows', where something is to be called out; or no
+    /// longer.
+    Rim(bool),
     /// The right button was dragged this way over the page.
     Gesture(Direction),
     /// Every remembered answer about permissions.

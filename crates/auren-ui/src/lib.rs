@@ -301,6 +301,8 @@ pub struct Shell {
     /// How the sidebar was when Immersive mode began.
     before_immersive: Option<SidebarMode>,
     over_top: bool,
+    /// It is on the window's rim above that.
+    over_rim: bool,
     over_crown: bool,
     /// Until when the strip stays out by itself, to say whose page has come or is asking for something.
     announce: Option<f64>,
@@ -1759,13 +1761,14 @@ impl Shell {
         let changed = if self.immersive() && !self.focus && self.immersed.is_none() {
             if self.announce.is_some_and(|until| now >= until) {
                 self.announce = None;
-                if !self.over_crown && !self.over_top {
+                if !self.over_crown && !self.over_top && !self.over_rim {
                     self.crown.dismiss(now);
                 }
             }
             let signals = Signals {
-                edge: self.over_top,
-                panel: self.over_crown,
+                edge: self.over_top || self.over_rim,
+                // Whoever is at the top once it has been announced has found it, and leaving sends it away.
+                panel: self.over_crown || (self.announce.is_none() && (self.over_top || self.over_rim)),
                 held: before && self.overlay.is_some(),
                 blocked: self.overlay.is_some() || self.peeking().is_some(),
             };
@@ -2335,6 +2338,10 @@ impl Shell {
                     self.picked = Some((id, pick));
                     self.with_engine(|engine| engine.try_hiding(id, Some(&selector)));
                 }
+                return;
+            }
+            EngineEvent::Rim(on) => {
+                self.over_rim = on;
                 return;
             }
             EngineEvent::Dragging(drag) => {

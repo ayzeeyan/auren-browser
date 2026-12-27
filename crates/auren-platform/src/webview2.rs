@@ -960,7 +960,7 @@ impl Engine for WebView2 {
             let from = self.origin(tab);
             let drags = shared.clone();
             targets.push(Target {
-                dragged: Rc::new(move |event| note(&drags, |s| s.tell(from, event))),
+                tell: Rc::new(move |event| note(&drags, |s| s.tell(from, event))),
                 tab,
                 rect,
                 live: placed.live,
@@ -1029,9 +1029,15 @@ impl Engine for WebView2 {
         events
             .into_iter()
             .filter(|(from, event)| {
-                // A download outlives the page it began in.
+                // A download outlives the page it began in, and the pointer is wherever it is.
                 self.tabs.get(&from.tab).is_some_and(|page| page.life == from.life)
-                    || matches!(event, EngineEvent::Download(_) | EngineEvent::Grants(_) | EngineEvent::Picture(_))
+                    || matches!(
+                        event,
+                        EngineEvent::Download(_)
+                            | EngineEvent::Grants(_)
+                            | EngineEvent::Picture(_)
+                            | EngineEvent::Rim(_)
+                    )
             })
             .map(|(from, event)| (from.tab, event))
             .collect()

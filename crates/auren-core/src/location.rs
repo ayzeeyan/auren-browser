@@ -230,7 +230,8 @@ fn bare_host_scheme(input: &str) -> Option<&'static str> {
     if port.is_some_and(|port| port.parse::<u16>().is_err()) {
         return None;
     }
-    if host.eq_ignore_ascii_case("localhost") {
+    // Names under localhost are this PC as well.
+    if host.eq_ignore_ascii_case("localhost") || host.to_ascii_lowercase().ends_with(".localhost") {
         return Some("http");
     }
     if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
