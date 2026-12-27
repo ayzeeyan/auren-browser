@@ -1,12 +1,13 @@
 //! Drives the real view headlessly: layout, input and state together.
 
 use auren_core::{
-    Appearance, Browser, InternalPage, Layout, Load, Location, Memory, SidebarMode, TabId, ThemePreference, Tracking,
+    Appearance, Browser, InternalPage, Layout, Load, Location, Memory, SessionFile, SidebarMode, TabId,
+    ThemePreference, Tracking,
 };
 use auren_shield::Shield;
 use auren_ui::{
-    Command, Download, DownloadState, Engine, EngineEvent, Grant, Opening, Permission, Pick, Placed, Process, Shell,
-    Tally, app,
+    Command, Download, DownloadState, Engine, EngineEvent, Grant, Opening, Permission, Pick, Placed, Process, Profile,
+    Profiles, Shell, Store, Tally, app,
 };
 use rune::{Env, Key, KeyEvent, Mods, NativeView, Runtime, Waker};
 use std::cell::RefCell;
@@ -2105,4 +2106,126 @@ fn shields_page_sets_levels_and_rules() {
     assert_eq!(shield.look().settings.rules.len(), 1, "a script is not a rule Auren takes");
     drive(&mut rt, Command::RemoveShieldRule("||ads.example^".into()));
     assert!(shield.look().settings.rules.is_empty());
+}
+
+/// Profiles kept in memory, with what was asked of them.
+#[derive(Clone, Default)]
+struct People(Rc<RefCell<(Vec<Profile>, Vec<String>)>>);
+
+impl Profiles for People {
+    fn list(&self) -> Vec<Profile> {
+        self.0.borrow().0.clone()
+    }
+    fn create(&mut self, name: &str) -> Result<String, String> {
+        if name.trim().is_empty() {
+            return Err("A profile needs a name.".into());
+        }
+        let id = format!("p{}", self.0.borrow().0.len());
+        let made = Profile { id: id.clone(), name: name.into(), accent: 1, here: false, first: false };
+        self.0.borrow_mut().0.push(made);
+        Ok(id)
+    }
+    fn rename(&mut self, id: &str, name: &str) -> Result<(), String> {
+        self.0.borrow_mut().0.iter_mut().filter(|p| p.id == id).for_each(|p| p.name = name.into());
+        Ok(())
+    }
+    fn set_accent(&mut self, id: &str, accent: u8) -> Result<(), String> {
+        self.0.borrow_mut().0.iter_mut().filter(|p| p.id == id).for_each(|p| p.accent = accent);
+        Ok(())
+    }
+    fn remove(&mut self, id: &str) -> Result<(), String> {
+        self.0.borrow_mut().0.retain(|p| p.id != id);
+        Ok(())
+    }
+    fn open(&mut self, id: &str) -> Result<(), String> {
+        self.0.borrow_mut().1.push(id.into());
+        Ok(())
+    }
+}
+
+#[test]
+fn profiles_are_made_opened_renamed_and_removed_only_after_asking() {
+    let people = People::default();
+    people.0.borrow_mut().0.push(Profile {
+        id: "first".into(),
+        name: "Personal".into(),
+        accent: 0,
+        here: true,
+        first: true,
+    });
+    let mut shell = Shell::default();
+    shell.set_profiles(Box::new(people.clone()));
+    let mut rt = open_with(shell, SIZE);
+    assert!(rt.find("profile").is_none(), "one profile needs no sign");
+    drive(&mut rt, Command::ShowPage(InternalPage::Profiles));
+    assert!(rt.find("open-profile").is_none(), "this window is open already");
+    click(&mut rt, "create-profile");
+    assert!(rt.find("profile-says").is_some(), "and says why nothing came of it");
+    click(&mut rt, "new-profile");
+    type_text(&mut rt, "Work");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(people.0.borrow().1, ["p1"], "made and opened");
+    assert!(rt.find("profile").is_some());
+    click(&mut rt, "rename-profile");
+    drive(&mut rt, Command::Dismiss);
+    drive(&mut rt, Command::RemoveProfile("p1".into(), "Work".into()));
+    assert_eq!(people.0.borrow().0.len(), 2, "asks first");
+    plain(&mut rt, Key::Escape);
+    assert_eq!(people.0.borrow().0.len(), 2);
+    drive(&mut rt, Command::RemoveProfile("p1".into(), "Work".into()));
+    click(&mut rt, "confirm/proceed");
+    assert_eq!(people.0.borrow().0.len(), 1);
+}
+
+/// A store that remembers whether it was told to finish, and has one earlier day.
+struct Shelf {
+    log: Rc<RefCell<Vec<&'static str>>>,
+    day: Option<SessionFile>,
+    trouble: Option<String>,
+}
+
+impl Store for Shelf {
+    fn save(&mut self, _: &Browser) {
+        self.log.borrow_mut().push("save");
+    }
+    fn finish(&mut self) {
+        self.log.borrow_mut().push("finish");
+    }
+    fn trouble(&mut self) -> Option<String> {
+        self.trouble.take()
+    }
+    fn snapshots(&self) -> Vec<(u64, SessionFile)> {
+        self.day.iter().map(|day| (1_782_000_000, day.clone())).collect()
+    }
+    fn forget_snapshots(&mut self) {
+        self.day = None;
+        self.log.borrow_mut().push("forget");
+    }
+}
+
+#[test]
+fn an_earlier_day_can_be_opened_and_goes_with_the_history() {
+    let mut old = Browser::default();
+    old.navigate(old.active(), web("https://old.example")).unwrap();
+    old.open_tab(web("https://older.example"));
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let shelf = Shelf { log: log.clone(), day: Some(old.session()), trouble: Some("The disk is full.".into()) };
+    let mut b = Browser::default();
+    b.library.record_visit("https://a.example", "A", 1);
+    let mut rt = open_with(Shell::new(b, Some(Box::new(shelf)), None), SIZE);
+    assert!(rt.find("alarm").is_some(), "trouble with files is not kept from anybody");
+    click(&mut rt, "dismiss-alarm");
+    assert!(rt.find("alarm").is_none());
+    drive(&mut rt, Command::ShowPage(InternalPage::Worksets));
+    click(&mut rt, "snapshot-0/open-snapshot");
+    assert_eq!(rt.state.browser().workspaces().len(), 2);
+    assert_eq!(rt.state.browser().workspace().tabs().len(), 2);
+    drive(&mut rt, Command::ShowPage(InternalPage::Worksets));
+    assert!(rt.find("snapshot-0").is_some());
+    drive(&mut rt, Command::ClearHistory);
+    click(&mut rt, "confirm/proceed");
+    assert!(log.borrow().contains(&"forget"));
+    drive(&mut rt, Command::Quit);
+    let log = log.borrow();
+    assert_eq!(log[log.len() - 2..], ["save", "finish"], "what is unsaved is on the disk before the process ends");
 }

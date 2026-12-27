@@ -131,6 +131,14 @@ impl Direction {
     }
 }
 
+/// How the computer is powered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PowerNow {
+    pub battery: bool,
+    /// Windows is saving power.
+    pub saver: bool,
+}
+
 /// What Shield blocked on one page. It is gone with the page.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tally {
@@ -273,6 +281,10 @@ pub trait Engine {
 
     /// Gives the engine the means to have [`Engine::poll`] called when something has happened.
     fn attach(&mut self, waker: Waker);
+    /// How the computer is powered. Changes wake the interface.
+    fn power(&self) -> PowerNow {
+        PowerNow::default()
+    }
 
     /// Loads `url` in a tab, creating the page inside `slot` if the tab has none. A
     /// `private` page is made with cookies and storage of its own that are never written to disk, or

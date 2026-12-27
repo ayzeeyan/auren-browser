@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use auren_core::{Location, TabId, Tracking, clean_link};
 use auren_shield::Shield;
 use auren_ui::{
-    Command, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed, Process,
+    Command, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed, PowerNow, Process,
 };
 use rune::{NativeView, Waker};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -27,7 +27,7 @@ use crate::guard::Guard;
 use crate::icon;
 use crate::input::{self, Target};
 use crate::keys;
-use crate::usage;
+use crate::{power, usage};
 
 pub struct WebView2 {
     dark: Option<bool>,
@@ -48,6 +48,7 @@ pub struct WebView2 {
     shield: Shield,
     /// Which of Shield's rules the pages go by.
     edition: u64,
+    power: Option<power::Watch>,
 }
 
 enum Runtime {
@@ -152,6 +153,7 @@ impl WebView2 {
             picture: None,
             edition: shield.edition(),
             shield,
+            power: None,
         })
     }
 
@@ -469,7 +471,12 @@ impl Engine for WebView2 {
     }
 
     fn attach(&mut self, waker: Waker) {
+        self.power = Some(power::Watch::new(waker.clone()));
         self.shared.borrow_mut().waker = Some(waker);
+    }
+
+    fn power(&self) -> PowerNow {
+        self.power.as_ref().map(power::Watch::now).unwrap_or_default()
     }
 
     fn navigate(&mut self, tab: TabId, slot: &NativeView, url: &str, private: bool) {

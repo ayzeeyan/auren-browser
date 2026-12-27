@@ -245,6 +245,7 @@ fn utilities(s: &Shell, t: &Theme) -> El {
         .child(icon_button("Settings", "Settings", Glyph::Gear, Some(SETTINGS), t))
         .child(toolbar::downloads(s, "downloads", t))
         .child(icon_button("history", "History", Glyph::History, history, t))
+        .children(crate::profiles::sign(s, t))
         .child(spacer())
         .child(toolbar::split(s, t))
 }

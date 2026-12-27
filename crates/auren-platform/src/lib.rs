@@ -17,16 +17,22 @@ mod input;
 #[cfg(windows)]
 mod keys;
 #[cfg(windows)]
+mod power;
+#[cfg(windows)]
 mod screen;
 #[cfg(windows)]
 mod usage;
 #[cfg(windows)]
 mod webview2;
+#[cfg(windows)]
+mod window;
 
 use std::path::Path;
 
 #[cfg(windows)]
 pub use screen::work_area;
+#[cfg(windows)]
+pub use window::bring_up;
 
 /// How filter lists are fetched, where that is possible.
 pub fn fetcher() -> Option<auren_shield::Fetch> {
@@ -34,6 +40,11 @@ pub fn fetcher() -> Option<auren_shield::Fetch> {
     return Some(fetch::fetch);
     #[cfg(not(windows))]
     None
+}
+
+#[cfg(not(windows))]
+pub fn bring_up(_: u32) -> bool {
+    false
 }
 
 #[cfg(not(windows))]

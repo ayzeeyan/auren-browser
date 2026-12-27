@@ -10,6 +10,7 @@ mod browser;
 mod group;
 mod library;
 mod location;
+mod portable;
 mod prefs;
 mod rest;
 mod reveal;
@@ -23,6 +24,7 @@ pub use browser::{Browser, NotFound};
 pub use group::{Arrangement, Group, GroupId, Row};
 pub use library::{Bookmark, Library, Visit};
 pub use location::{InternalPage, Location, SearchProvider, clean_link, display_url, resolve, site};
+pub use portable::{Portable, Taken};
 pub use prefs::{
     Appearance, Dwell, Home, Layout, Linger, Material, Memory, Motion, Power, Preferences, Quality, Sense, SidebarMode,
     Startup, ThemePreference, Tracking, WindowFrame,

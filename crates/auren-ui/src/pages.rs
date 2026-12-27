@@ -456,6 +456,25 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
             ],
         ),
         (
+            "Profiles and files",
+            vec![
+                (
+                    "Profiles",
+                    "Separate tabs, history, settings and sign-ins, each in a window of its own.",
+                    button("profiles", "Open", t.text, Command::ShowPage(InternalPage::Profiles), t),
+                ),
+                (
+                    "Take along",
+                    "Settings and worksets, or the open tabs, as a file for another profile or PC. Taking one in replaces the settings and adds the rest.",
+                    row()
+                        .gap(8.0)
+                        .child(button("export-settings", "Save settings", t.text, Command::ExportSettings, t))
+                        .child(button("export-tabs", "Save tabs", t.text, Command::ExportTabs, t))
+                        .child(button("import-portable", "Take in", t.text, Command::ImportPortable, t)),
+                ),
+            ],
+        ),
+        (
             "Keyboard and mouse",
             vec![
                 (

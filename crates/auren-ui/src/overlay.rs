@@ -586,6 +586,11 @@ fn confirm_card(command: &Command, b: &Browser, t: &Theme) -> El {
                 "Clear data",
             )
         }
+        Command::RemoveProfile(_, name) => (
+            format!("Remove {name}?"),
+            "Its tabs, history, bookmarks, settings and sign-ins are deleted from this PC. This cannot be undone.".to_owned(),
+            "Remove profile",
+        ),
         Command::Quit => (
             "Close and cancel downloads?".to_owned(),
             "Files are still arriving. Closing Auren cancels them and removes the unfinished parts.".to_owned(),

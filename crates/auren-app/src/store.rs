@@ -2,15 +2,19 @@
 //!
 //! Writing goes to a temporary file that is flushed and then renamed over the old one, on a thread
 //! of its own, so a crash leaves the old file or the new one and the interface never waits. A file
-//! that cannot be read is set aside, not overwritten.
+//! that cannot be read is set aside, not overwritten, and the person is told.
+//!
+//! The first start of a day also keeps a copy of the session as the day before left it.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use auren_core::{Browser, LibraryFile, SessionFile};
+use auren_core::{Browser, LibraryFile, Portable, SessionFile, Taken};
 use auren_ui::Icon;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -23,19 +27,35 @@ pub struct Store {
     session: Written,
     library: Written,
     icons: PathBuf,
+    snapshots: PathBuf,
     writer: Option<(Sender<Job>, JoinHandle<()>)>,
+    /// What went wrong and has not been told yet.
+    trouble: Arc<Mutex<Option<String>>>,
 }
 
-/// A file and what it should hold.
-type Job = (PathBuf, Vec<u8>);
+enum Job {
+    /// A file and what it should hold.
+    Write(PathBuf, Vec<u8>),
+    /// Answers once everything before it is written.
+    Done(Sender<()>),
+}
 
 struct Written {
     path: PathBuf,
     last: Vec<u8>,
 }
 
-/// This build's data directory: `AUREN_DATA`, or `Auren Dev` under the user's local app data.
-pub fn data_dir() -> Option<PathBuf> {
+const SNAPSHOTS: &str = "snapshots";
+/// How many days are kept.
+const MOST_SNAPSHOTS: usize = 7;
+const DAY: u64 = 24 * 3600;
+/// The longest Auren waits at the end for a slow disk.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// The largest file that is taken in.
+const MOST_TAKEN: u64 = 16 * 1024 * 1024;
+
+/// Where this build keeps everything: `AUREN_DATA`, or `Auren Dev` under the user's local app data.
+pub fn root() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("AUREN_DATA") {
         return Some(dir.into());
     }
@@ -45,15 +65,26 @@ pub fn data_dir() -> Option<PathBuf> {
 impl Store {
     pub fn open(dir: &Path) -> io::Result<(Self, Browser)> {
         fs::create_dir_all(dir)?;
+        let trouble = Arc::new(Mutex::new(None));
+        let snapshots = dir.join(SNAPSHOTS);
+        if let Err(error) = snapshot(&dir.join(SESSION), &snapshots) {
+            eprintln!("auren: cannot keep a copy of the session: {error}");
+        }
         let session_path = dir.join(SESSION);
         let library_path = dir.join(LIBRARY);
-        let session = read(&session_path, SessionFile::VERSION, |f: &SessionFile| f.version);
-        let library = read(&library_path, LibraryFile::VERSION, |f: &LibraryFile| f.version);
+        let session = read(&session_path, SessionFile::VERSION, |f: &SessionFile| f.version, &trouble);
+        let library = read(&library_path, LibraryFile::VERSION, |f: &LibraryFile| f.version, &trouble);
         let (sender, jobs) = channel::<Job>();
+        let told = trouble.clone();
         let writer = std::thread::Builder::new().name("auren-store".into()).spawn(move || {
-            for (path, bytes) in jobs {
-                if let Err(error) = replace(&path, &bytes) {
-                    eprintln!("auren: cannot save {}: {error}", path.display());
+            for job in jobs {
+                match job {
+                    Job::Write(path, bytes) => {
+                        if let Err(error) = replace(&path, &bytes) {
+                            tell(&told, format!("Auren cannot save to {}. {error}", path.display()));
+                        }
+                    }
+                    Job::Done(answer) => drop(answer.send(())),
                 }
             }
         })?;
@@ -61,7 +92,9 @@ impl Store {
             session: Written { path: session_path, last: Vec::new() },
             library: Written { path: library_path, last: Vec::new() },
             icons: dir.join(ICONS),
+            snapshots,
             writer: Some((sender, writer)),
+            trouble,
         };
         Ok((store, Browser::restore(session, library)))
     }
@@ -80,9 +113,93 @@ impl auren_ui::Store for Store {
 
     fn save_icons(&mut self, icons: &[(&str, &Icon)]) {
         if let Some((sender, _)) = &self.writer {
-            sender.send((self.icons.clone(), encode_icons(icons))).ok();
+            sender.send(Job::Write(self.icons.clone(), encode_icons(icons))).ok();
         }
     }
+
+    fn finish(&mut self) {
+        let Some((sender, _)) = &self.writer else { return };
+        let (done, wait) = channel();
+        if sender.send(Job::Done(done)).is_ok() {
+            wait.recv_timeout(PATIENCE).ok();
+        }
+    }
+
+    fn trouble(&mut self) -> Option<String> {
+        self.trouble.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    fn snapshots(&self) -> Vec<(u64, SessionFile)> {
+        let mut found: Vec<_> = kept(&self.snapshots)
+            .into_iter()
+            .filter_map(|(day, path)| {
+                let session: SessionFile = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+                (session.version <= SessionFile::VERSION && session.size().0 > 0).then_some((day * DAY, session))
+            })
+            .collect();
+        found.reverse();
+        found
+    }
+
+    fn forget_snapshots(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.snapshots)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            tell(&self.trouble, format!("Earlier sessions could not be removed. {error}"));
+        }
+    }
+
+    fn write_portable(&mut self, file: &Portable, path: &Path) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(file).map_err(|error| error.to_string())?;
+        fs::write(path, bytes).map_err(|error| error.to_string())
+    }
+
+    fn take_in(&mut self, browser: &mut Browser, path: &Path) -> Result<Taken, String> {
+        if fs::metadata(path).map_err(|error| error.to_string())?.len() > MOST_TAKEN {
+            return Err("The file is too large.".to_owned());
+        }
+        let bytes = fs::read(path).map_err(|error| error.to_string())?;
+        let file: Portable =
+            serde_json::from_slice(&bytes).map_err(|_| "This is not a file Auren can read.".to_owned())?;
+        browser.take_in(file).map_err(str::to_owned)
+    }
+}
+
+fn tell(trouble: &Mutex<Option<String>>, what: String) {
+    eprintln!("auren: {what}");
+    trouble.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert(what);
+}
+
+/// The copies there are, oldest first, by the day since 1970 that is their name.
+fn kept(snapshots: &Path) -> Vec<(u64, PathBuf)> {
+    let Ok(files) = fs::read_dir(snapshots) else { return Vec::new() };
+    let mut found: Vec<_> = files
+        .filter_map(|file| {
+            let path = file.ok()?.path();
+            (path.extension()? == "json").then_some(())?;
+            Some((path.file_stem()?.to_str()?.parse().ok()?, path))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Copies the session as it was last written, unless that day has a copy or it is still that day.
+fn snapshot(session: &Path, snapshots: &Path) -> io::Result<()> {
+    let Ok(about) = fs::metadata(session) else { return Ok(()) };
+    let days = |at: SystemTime| at.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() / DAY);
+    let day = days(about.modified()?);
+    let copy = snapshots.join(format!("{day}.json"));
+    if day == days(SystemTime::now()) || copy.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(snapshots)?;
+    replace(&copy, &fs::read(session)?)?;
+    let kept = kept(snapshots);
+    for (_, old) in &kept[..kept.len().saturating_sub(MOST_SNAPSHOTS)] {
+        fs::remove_file(old)?;
+    }
+    Ok(())
 }
 
 /// Icons are only a convenience, so a file that makes no sense counts as empty.
@@ -150,14 +267,14 @@ fn send(sender: &Sender<Job>, file: &mut Written, value: &impl Serialize) {
     match serde_json::to_vec(value) {
         Ok(bytes) if bytes != file.last => {
             file.last.clone_from(&bytes);
-            sender.send((file.path.clone(), bytes)).ok();
+            sender.send(Job::Write(file.path.clone(), bytes)).ok();
         }
         Ok(_) => {}
         Err(error) => eprintln!("auren: cannot encode {}: {error}", file.path.display()),
     }
 }
 
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension("tmp");
     let mut file = File::create(&temporary)?;
     file.write_all(bytes)?;
@@ -168,12 +285,17 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Reads a file, or starts afresh. Files that are damaged, or written by a newer Auren, are kept
 /// beside the new one as `.unreadable`.
-fn read<T: DeserializeOwned + Default>(path: &Path, version: u32, version_of: fn(&T) -> u32) -> T {
+fn read<T: DeserializeOwned + Default>(
+    path: &Path,
+    version: u32,
+    version_of: fn(&T) -> u32,
+    trouble: &Mutex<Option<String>>,
+) -> T {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) => {
             if error.kind() != io::ErrorKind::NotFound {
-                eprintln!("auren: cannot read {}: {error}", path.display());
+                tell(trouble, format!("Auren cannot read {}. {error}", path.display()));
             }
             return T::default();
         }
@@ -183,8 +305,12 @@ fn read<T: DeserializeOwned + Default>(path: &Path, version: u32, version_of: fn
         Ok(value) => eprintln!("auren: {} has newer version {}", path.display(), version_of(&value)),
         Err(error) => eprintln!("auren: {} is damaged: {error}", path.display()),
     }
-    if let Err(error) = fs::rename(path, path.with_extension("unreadable")) {
-        eprintln!("auren: cannot set {} aside: {error}", path.display());
+    let aside = path.with_extension("unreadable");
+    match fs::rename(path, &aside) {
+        Ok(()) => {
+            tell(trouble, format!("A file of your profile could not be read, and is kept as {}.", aside.display()))
+        }
+        Err(error) => tell(trouble, format!("Auren cannot set {} aside. {error}", path.display())),
     }
     T::default()
 }
@@ -230,7 +356,8 @@ mod tests {
             let dir = Dir::new("damaged");
             fs::create_dir_all(&dir.0).unwrap();
             fs::write(dir.0.join(SESSION), content).unwrap();
-            let (_store, browser) = Store::open(&dir.0).unwrap();
+            let (mut store, browser) = Store::open(&dir.0).unwrap();
+            assert!(auren_ui::Store::trouble(&mut store).is_some(), "the person is told");
             assert_eq!(browser.check(), Ok(()));
             assert_eq!(fs::read_to_string(dir.0.join("session.unreadable")).unwrap(), content);
         }
@@ -246,6 +373,64 @@ mod tests {
             assert!(all.starts_with(&decode_icons(&bytes[..len])));
         }
         assert!(decode_icons(b"auren icons 1\n\x01a\xff\xff").is_empty());
+    }
+
+    #[test]
+    fn what_is_saved_is_on_the_disk_once_finished() {
+        use auren_ui::Store as _;
+        let dir = Dir::new("finish");
+        let (mut store, mut browser) = Store::open(&dir.0).unwrap();
+        for i in 0..20 {
+            browser.open_tab(Location::from_url(&format!("https://{i}.example")).unwrap());
+            store.save(&browser);
+        }
+        store.finish();
+        // The store is still there, as it is when the process ends.
+        assert!(fs::read_to_string(dir.0.join(SESSION)).unwrap().contains("https://19.example"));
+        assert_eq!(store.trouble(), None);
+    }
+
+    #[test]
+    fn a_day_leaves_a_copy_and_a_week_is_kept() {
+        use auren_ui::Store as _;
+        let dir = Dir::new("snapshots");
+        let (mut store, mut browser) = Store::open(&dir.0).unwrap();
+        browser.open_tab(Location::from_url("https://old.example").unwrap());
+        store.save(&browser);
+        store.finish();
+        let session = dir.0.join(SESSION);
+        let now = SystemTime::now();
+        for ago in (1..=9).rev() {
+            let then = now - Duration::from_secs(ago * DAY);
+            File::options().write(true).open(&session).unwrap().set_modified(then).unwrap();
+            snapshot(&session, &store.snapshots).unwrap();
+            snapshot(&session, &store.snapshots).unwrap();
+        }
+        let found = store.snapshots();
+        assert_eq!(found.len(), MOST_SNAPSHOTS);
+        assert!(found[0].0 > found[1].0, "the newest first");
+        assert_eq!(found[0].1.size(), (1, 1));
+        store.forget_snapshots();
+        assert!(store.snapshots().is_empty());
+        store.forget_snapshots();
+        assert_eq!(store.trouble(), None);
+    }
+
+    #[test]
+    fn a_file_taken_along_is_checked() {
+        use auren_ui::Store as _;
+        let dir = Dir::new("portable");
+        let (mut store, mut browser) = Store::open(&dir.0).unwrap();
+        let path = dir.0.join("take.json");
+        browser.prefs.clock = false;
+        store.write_portable(&browser.portable_settings(), &path).unwrap();
+        let mut other = Browser::default();
+        assert!(store.take_in(&mut other, &path).unwrap().settings && !other.prefs.clock);
+        fs::write(&path, "[1, 2").unwrap();
+        let before = other.clone();
+        assert!(store.take_in(&mut other, &path).is_err());
+        assert!(store.take_in(&mut other, &dir.0.join("missing")).is_err());
+        assert_eq!(other.session(), before.session());
     }
 
     #[test]

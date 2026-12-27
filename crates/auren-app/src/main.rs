@@ -1,9 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod bench;
+mod profiles;
 mod store;
 
-use std::time::Instant;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use auren_core::Browser;
 use auren_shield::Shield;
@@ -13,19 +15,35 @@ fn main() {
     // The one build.rs puts in the executable.
     #[cfg(windows)]
     rune::set_app_icon_resource(1);
+    let place = store::root().map(profiles::Profiles::open);
+    let dir = place.as_ref().map(profiles::Profiles::dir);
+    // Held until the process ends.
+    let (_claim, blocked) = match dir.as_deref().map(claimed) {
+        Some(Entry::Ours(claim)) => (Some(claim), None),
+        Some(Entry::Shown) => return,
+        Some(Entry::Blocked(why)) => (None, Some(why)),
+        None => (None, Some("Windows names no folder for Auren’s data.".to_owned())),
+    };
+    let dir = dir.filter(|_| blocked.is_none());
     // Opened first, because the profile says where the window goes.
-    let (mut browser, store) = profile();
+    let (mut browser, store, failed) = profile(dir.as_deref());
     if std::env::var_os("AUREN_BENCH_SOLID").is_some() {
         browser.prefs.solid = true;
     }
     let glass = !browser.prefs.solid && browser.prefs.quality != auren_core::Quality::Performance;
     let opening = browser.window.map_or_else(|| Opening::Centered(auren_platform::work_area()), Opening::At);
-    let shield = Shield::open(store::data_dir().map(|dir| dir.join("Shield")), auren_platform::fetcher());
+    let shield = Shield::open(dir.as_ref().map(|dir| dir.join("Shield")), auren_platform::fetcher());
     let init = move || {
-        let engine = store::data_dir().and_then(|dir| auren_platform::engine(&dir.join("WebView2"), shield.clone()));
+        let engine = dir.as_ref().and_then(|dir| auren_platform::engine(&dir.join("WebView2"), shield.clone()));
         let mut shell = Shell::new(browser, store, engine);
         shell.set_shield(shield);
-        shell.set_icons(store::data_dir().map(|dir| store::icons(&dir)).unwrap_or_default());
+        shell.set_icons(dir.map(|dir| store::icons(&dir)).unwrap_or_default());
+        if let Some(place) = place {
+            shell.set_profiles(Box::new(place));
+        }
+        if let Some(why) = blocked.or(failed) {
+            shell.set_alarm(format!("Nothing you do in this window is saved. {why}"));
+        }
         shell
     };
     let app = auren_ui::app(init, opening, glass);
@@ -40,14 +58,39 @@ fn main() {
     app.run();
 }
 
-/// The saved profile, or a fresh browser that saves nothing if the profile cannot be opened.
-fn profile() -> (Browser, Option<Box<dyn auren_ui::Store>>) {
-    let Some(dir) = store::data_dir() else { return (Browser::default(), None) };
-    match store::Store::open(&dir) {
-        Ok((store, browser)) => (browser, Some(Box::new(store))),
-        Err(error) => {
-            eprintln!("auren: cannot open {}: {error}", dir.display());
-            (Browser::default(), None)
+enum Entry {
+    Ours(profiles::Claim),
+    /// Another process has the profile, and its window is up now.
+    Shown,
+    Blocked(String),
+}
+
+/// Makes this process the one that has the profile. Two that write the same files would undo each other's work.
+fn claimed(dir: &Path) -> Entry {
+    let started = Instant::now();
+    loop {
+        match profiles::claim(dir) {
+            Ok(claim) => return Entry::Ours(claim),
+            Err(Some(process)) if auren_platform::bring_up(process) => return Entry::Shown,
+            Err(_) if profiles::unwritable(dir) => {
+                return Entry::Blocked(format!("Auren cannot write to {}.", dir.display()));
+            }
+            // One that is closing still has it for a moment.
+            Err(_) if started.elapsed() < PATIENCE => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => return Entry::Blocked("Another Auren has this profile open.".to_owned()),
         }
+    }
+}
+
+const PATIENCE: Duration = Duration::from_secs(8);
+
+type Opened = (Browser, Option<Box<dyn auren_ui::Store>>, Option<String>);
+
+/// The saved profile, or a fresh browser that saves nothing, and why.
+fn profile(dir: Option<&Path>) -> Opened {
+    let Some(dir) = dir else { return (Browser::default(), None, None) };
+    match store::Store::open(dir) {
+        Ok((store, browser)) => (browser, Some(Box::new(store)), None),
+        Err(error) => (Browser::default(), None, Some(format!("Auren cannot open {}. {error}", dir.display()))),
     }
 }

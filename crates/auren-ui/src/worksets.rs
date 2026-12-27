@@ -78,17 +78,43 @@ pub fn page(s: &Shell, t: &Theme) -> El {
             column = column.child(making(s, draft, t));
         }
         if sets.is_empty() && s.draft.is_none() {
-            return column.child(empty(
+            let column = column.child(empty(
                 "Keep tabs together under a name, with their groups and split view, and open them again later. Private \
                  tabs are never saved.",
                 t,
             ));
+            return earlier(s, column, t);
         }
         if s.draft.is_some() && !sets.is_empty() {
             column = column.child(section("Saved", t));
         }
-        column.children(sets.iter().enumerate().map(|(i, set)| saved(s, i, set, t)))
+        earlier(s, column.children(sets.iter().enumerate().map(|(i, set)| saved(s, i, set, t))), t)
     })
+}
+
+/// What was open at the end of earlier days.
+fn earlier(s: &Shell, column: El, t: &Theme) -> El {
+    if s.snapshots.is_empty() {
+        return column;
+    }
+    let about = text("What was open at the end of earlier days. Clearing the history clears these too.");
+    let column = column.child(section("Earlier days", t)).child(about.font(LABEL).color(t.muted).wrap());
+    column.children(s.snapshots.iter().enumerate().map(|(i, (day, session))| {
+        let (count, homes) = session.size();
+        let day = chrono::DateTime::from_timestamp(*day as i64, 0).unwrap_or_default().format("%A, %-d %B").to_string();
+        let what = if homes > 1 { format!("{} in {homes} workspaces", tabs(count)) } else { tabs(count) };
+        row()
+            .key(format!("snapshot-{i}"))
+            .w_full()
+            .h(48.0)
+            .px(12.0)
+            .gap(12.0)
+            .center_y()
+            .child(text(day).font(LABEL).color(t.text))
+            .child(text(what).font(SMALL).color(t.muted))
+            .child(spacer())
+            .child(button("open-snapshot", "Open", t.text, Command::OpenSnapshot(i), t).h(28.0))
+    }))
 }
 
 fn making(s: &Shell, draft: &Draft, t: &Theme) -> El {
@@ -170,6 +196,28 @@ fn saved(s: &Shell, i: usize, set: &Workset, t: &Theme) -> El {
         .child(button("open-own", "In a workspace", t.text, Command::OpenWorkset(i, true), t).h(28.0))
         .child(does("rename-workset", "Rename", Glyph::Edit, Command::RenameWorkset(i)))
         .child(does("remove-workset", "Remove", Glyph::Close, Command::RemoveWorkset(i)))
+}
+
+/// Says that something is wrong with the profile's files.
+pub fn alarm(s: &Shell, window: (f32, f32), t: &Theme) -> Option<El> {
+    let what = s.alarm.clone()?;
+    let width = 520.0_f32.min(window.0 - 32.0);
+    Some(
+        overlay(t).key("alarm").absolute((window.0 - width) / 2.0, 56.0).w(width).border(1.0, t.danger).child(
+            row()
+                .role("alert")
+                .label(what.clone())
+                .w_full()
+                .py(10.0)
+                .pl(16.0)
+                .pr(10.0)
+                .gap(12.0)
+                .center_y()
+                .child(glyph(Glyph::Warning, t.danger))
+                .child(text(what).font(LABEL).color(t.text).grow(1.0).min_w(0.0).wrap())
+                .child(button("dismiss-alarm", "Close", t.text, Command::DismissAlarm, t)),
+        ),
+    )
 }
 
 /// Says over the page what was just done, for a while.

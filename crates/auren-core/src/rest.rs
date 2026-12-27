@@ -13,6 +13,8 @@ pub struct Idle {
     pub elsewhere: bool,
     /// How often it was unloaded lately only to be wanted again soon.
     pub comebacks: u32,
+    /// Power is being saved, so work out of sight stops sooner.
+    pub saving: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,7 +32,13 @@ const SETTLED: f64 = 60.0;
 impl Memory {
     /// What is due for a hidden page while there is memory enough.
     pub fn rest(self, idle: Idle) -> Rest {
-        let after = if idle.paused { self.unload_after() } else { self.pause_after() };
+        let after = if idle.paused {
+            self.unload_after()
+        } else if idle.saving {
+            Some(self.pause_after().unwrap_or(SETTLED).min(SETTLED))
+        } else {
+            self.pause_after()
+        };
         let Some(mut after) = after else { return Rest::Never };
         if idle.paused {
             if idle.elsewhere {
@@ -68,7 +76,7 @@ impl Memory {
 mod tests {
     use super::*;
 
-    const HIDDEN: Idle = Idle { hidden: 0.0, paused: false, elsewhere: false, comebacks: 0 };
+    const HIDDEN: Idle = Idle { hidden: 0.0, paused: false, elsewhere: false, comebacks: 0, saving: false };
 
     #[test]
     fn pages_pause_then_unload() {
@@ -86,6 +94,16 @@ mod tests {
         assert_eq!(Memory::Saver.rest(Idle { elsewhere: true, ..paused }), Rest::Unload);
         assert_eq!(Memory::Saver.rest(Idle { comebacks: 1, ..paused }), Rest::Wait(1300.0));
         assert_eq!(Memory::Saver.rest(Idle { comebacks: 40, ..paused }), Rest::Wait(6700.0));
+    }
+
+    #[test]
+    fn saving_power_pauses_within_a_minute_and_unloads_no_sooner() {
+        let saving = Idle { hidden: 60.0, saving: true, ..HIDDEN };
+        for memory in Memory::ALL {
+            assert_eq!(memory.rest(saving), Rest::Pause, "{memory:?}");
+            let paused = Idle { hidden: 800.0, paused: true, ..HIDDEN };
+            assert_eq!(memory.rest(Idle { saving: true, ..paused }), memory.rest(paused));
+        }
     }
 
     #[test]

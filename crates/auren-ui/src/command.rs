@@ -120,6 +120,21 @@ pub enum Command {
     OpenWorkset(usize, bool),
     RenameWorkset(usize),
     RemoveWorkset(usize),
+    /// Opens the tabs of an earlier day.
+    OpenSnapshot(usize),
+    /// Settings and worksets, or the open tabs, as a file to take along.
+    ExportSettings,
+    ExportTabs,
+    ImportPortable,
+    // Profiles, by their ids.
+    CreateProfile,
+    OpenProfile(String),
+    RenameProfile(String),
+    SetProfileAccent(String, u8),
+    /// Removes a profile and everything in it. The name is for asking.
+    RemoveProfile(String, String),
+    /// Puts away what went wrong with the profile's files.
+    DismissAlarm,
     /// Takes back what was last done with a workset.
     Undo,
     ExportBookmarks,

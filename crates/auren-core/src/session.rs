@@ -109,6 +109,43 @@ impl SessionFile {
     pub const VERSION: u32 = 1;
 }
 
+impl SessionFile {
+    /// The web pages in it, and the workspaces with any.
+    pub fn size(&self) -> (usize, usize) {
+        let count = |w: &WorkspaceEntry| w.tabs.iter().filter(|tab| tab.url.is_web()).count();
+        (self.workspaces.iter().map(count).sum(), self.workspaces.iter().filter(|w| count(w) > 0).count())
+    }
+
+    pub(crate) fn only_tabs(mut self) -> Self {
+        self.preferences = Preferences::default();
+        self.closed.clear();
+        self.window = None;
+        self
+    }
+}
+
+impl Browser {
+    /// Opens the tabs of an earlier session, each workspace as a new one. They load once looked at. Returns how
+    /// many came.
+    pub fn open_session(&mut self, session: SessionFile) -> usize {
+        let (tabs, _) = session.size();
+        let first = self.workspaces.len();
+        for mut entry in session.workspaces {
+            if entry.tabs.iter().any(|tab| tab.url.is_web()) {
+                entry.tabs.truncate(Self::MOST_TAKEN);
+                self.restore_workspace(entry, false);
+            }
+        }
+        if let Some(workspace) = self.workspaces.get(first) {
+            self.current = workspace.id;
+        }
+        tabs
+    }
+
+    /// The most tabs one workspace takes from a file.
+    const MOST_TAKEN: usize = 2000;
+}
+
 impl LibraryFile {
     pub const VERSION: u32 = 1;
 }

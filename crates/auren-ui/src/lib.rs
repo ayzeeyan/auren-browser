@@ -23,9 +23,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
-    Arrangement, Browser, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Preferences, Quality,
-    Rest as Due, Reveal, SidebarMode, Signals, Step, Tab, TabId, ThemePreference, WindowFrame, Workset, WorkspaceId,
-    clean_link, read_html, resolve, site, write_html,
+    Arrangement, Browser, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Portable, Power,
+    Preferences, Quality, Rest as Due, Reveal, SessionFile, SidebarMode, Signals, Step, Tab, TabId, Taken,
+    ThemePreference, WindowFrame, Workset, WorkspaceId, clean_link, read_html, resolve, site, write_html,
 };
 use rune::tok::motion;
 use rune::{
@@ -36,13 +36,14 @@ use rune::{
 use auren_shield::Shield;
 pub use command::{Command, ZoomStep};
 pub use engine::{
-    Direction, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Pick, Placed, Process,
-    Tally,
+    Direction, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Pick, Placed, PowerNow,
+    Process, Tally,
 };
 use find::Find;
 use finder::{Finder, FinderMode};
 pub use keymap::command as key_command;
 use overlay::{Menu, MenuKind, Overlay};
+pub use profiles::{Profile, Profiles};
 use theme::Theme;
 use worksets::{Draft, Undo};
 
@@ -59,6 +60,23 @@ pub trait Store {
     fn save(&mut self, browser: &Browser);
     /// Keeps the icons of sites, in place of those kept before.
     fn save_icons(&mut self, _icons: &[(&str, &Icon)]) {}
+    /// Waits until everything handed over is on the disk.
+    fn finish(&mut self) {}
+    /// What went wrong since last asked, in words for the person.
+    fn trouble(&mut self) -> Option<String> {
+        None
+    }
+    /// The sessions of earlier days, the latest first, with when each ended.
+    fn snapshots(&self) -> Vec<(u64, SessionFile)> {
+        Vec::new()
+    }
+    fn forget_snapshots(&mut self) {}
+    fn write_portable(&mut self, _file: &Portable, _path: &Path) -> Result<(), String> {
+        Err("Nothing can be saved here.".to_owned())
+    }
+    fn take_in(&mut self, _browser: &mut Browser, _path: &Path) -> Result<Taken, String> {
+        Err("Nothing can be read here.".to_owned())
+    }
 }
 
 /// How fast something arrives, smoothed so the figure can be read.
@@ -205,6 +223,8 @@ enum Retitled {
     Folder(String),
     /// By its place among them.
     Workset(usize),
+    /// By its id.
+    Profile(String),
 }
 
 struct TabDrag {
@@ -285,6 +305,16 @@ pub struct Shell {
     /// Until when the strip stays out by itself, to say whose page has come or is asking for something.
     announce: Option<f64>,
     flyout: sidebar::Flyout,
+    profiles: Option<Box<dyn Profiles>>,
+    /// The profiles as last read.
+    people: Vec<Profile>,
+    new_profile: TextEdit,
+    /// What came of the last thing done with profiles.
+    profile_says: String,
+    /// Sessions of earlier days, read when the page that lists them opens.
+    snapshots: Vec<(u64, SessionFile)>,
+    /// Something wrong with the profile's files, until it is put away.
+    alarm: Option<String>,
     shield: Shield,
     /// The rule being typed, and what came of the last thing done with rules.
     rule: TextEdit,
@@ -404,6 +434,10 @@ fn pixels(icon: Icon) -> Pixels {
     Pixels::from_rgba(icon.width, icon.height, icon.rgba)
 }
 
+fn count(n: usize, what: &str) -> String {
+    if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
+}
+
 fn bookmarks_count(n: usize) -> String {
     if n == 1 { "1 bookmark".to_owned() } else { format!("{n} bookmarks") }
 }
@@ -422,6 +456,24 @@ impl Shell {
         shell.engine = engine;
         shell.sync_pages();
         shell
+    }
+
+    pub fn set_profiles(&mut self, profiles: Box<dyn Profiles>) {
+        self.people = profiles.list();
+        self.profiles = Some(profiles);
+    }
+
+    /// Says something is wrong until the person puts it away.
+    pub fn set_alarm(&mut self, what: String) {
+        self.alarm = Some(what);
+    }
+
+    /// Does something with the profiles, and says so if it fails.
+    fn with_profiles(&mut self, order: impl FnOnce(&mut dyn Profiles) -> Result<(), String>) {
+        if let Some(profiles) = &mut self.profiles {
+            self.profile_says = order(profiles.as_mut()).err().unwrap_or_default();
+            self.people = profiles.list();
+        }
     }
 
     /// Gives the interface the Shield the engine goes by.
@@ -483,6 +535,7 @@ impl Shell {
             Command::ClearSiteData => self.has_engine(),
             Command::ClearThisSite => self.pages.contains_key(&self.browser.active()),
             Command::Quit => self.downloading(),
+            Command::RemoveProfile(..) => true,
             Command::DeleteWorkspace(id) => self
                 .browser
                 .workspaces()
@@ -877,6 +930,50 @@ impl Shell {
                     self.start_retitle(Retitled::Workset(index), &name);
                 }
             }
+            Command::OpenSnapshot(index) => {
+                if index < self.snapshots.len() {
+                    b.open_session(self.snapshots.remove(index).1);
+                }
+            }
+            Command::ExportSettings | Command::ExportTabs => {
+                let tabs = command == Command::ExportTabs;
+                let mut options = FileDialogOptions::new().filter("Auren", &["json"]).add_to_recent(false);
+                options.file_name = Some(if tabs { "Auren tabs.json" } else { "Auren settings.json" }.to_owned());
+                tx.save_file(options, move |s: &mut Shell, answer, _| {
+                    if let Ok(Some(path)) = answer {
+                        let file = if tabs { s.browser.portable_tabs() } else { s.browser.portable_settings() };
+                        let saved = s.store.as_mut().map(|store| store.write_portable(&file, &path));
+                        s.outcome = match saved {
+                            Some(Err(error)) => format!("The file could not be saved. {error}"),
+                            _ => "Saved.".to_owned(),
+                        };
+                    }
+                });
+            }
+            Command::ImportPortable => {
+                let options = FileDialogOptions::new().filter("Auren", &["json"]).add_to_recent(false);
+                tx.open_file(options, |s: &mut Shell, answer, tx| {
+                    if let Ok(Some(path)) = answer {
+                        s.take_in(&path, tx);
+                    }
+                });
+            }
+            Command::CreateProfile => {
+                let name = std::mem::take(&mut self.new_profile).text.clone();
+                self.with_profiles(|profiles| {
+                    let id = profiles.create(&name)?;
+                    profiles.open(&id)
+                });
+            }
+            Command::OpenProfile(id) => self.with_profiles(|profiles| profiles.open(&id)),
+            Command::RenameProfile(id) => {
+                if let Some(name) = self.people.iter().find(|p| p.id == id).map(|p| p.name.clone()) {
+                    self.start_retitle(Retitled::Profile(id), &name);
+                }
+            }
+            Command::SetProfileAccent(id, accent) => self.with_profiles(|profiles| profiles.set_accent(&id, accent)),
+            Command::RemoveProfile(id, _) => self.with_profiles(|profiles| profiles.remove(&id)),
+            Command::DismissAlarm => self.alarm = None,
             Command::RemoveWorkset(index) => {
                 if let Some(set) = b.library.remove_workset(index) {
                     self.can_undo(Undo::Removed(index, set), tx);
@@ -954,6 +1051,11 @@ impl Shell {
                 let now = unix_now();
                 let from = if command == Command::ClearHistory { 0 } else { now.saturating_sub(3600) };
                 self.icons_unsaved = true;
+                // A session of an earlier day is a list of addresses too.
+                self.snapshots.clear();
+                if let Some(store) = &mut self.store {
+                    store.forget_snapshots();
+                }
                 b.library.forget_since(from);
                 if from == 0 {
                     b.library.clear_zooms();
@@ -1326,6 +1428,34 @@ impl Shell {
         self.stale_shield = Some(tab.id());
     }
 
+    /// Takes in settings, worksets or tabs from a file.
+    fn take_in(&mut self, path: &Path, tx: &mut Tx) {
+        let Some(store) = &mut self.store else { return };
+        self.outcome = match store.take_in(&mut self.browser, path) {
+            Ok(taken) => {
+                let mut parts = Vec::new();
+                if taken.settings {
+                    parts.push("your settings".to_owned());
+                }
+                if taken.worksets > 0 {
+                    parts.push(count(taken.worksets, "workset"));
+                }
+                if taken.tabs > 0 {
+                    parts.push(count(taken.tabs, "tab"));
+                }
+                if parts.is_empty() {
+                    "There was nothing new in the file.".to_owned()
+                } else {
+                    format!("Took in {}.", parts.join(" and "))
+                }
+            }
+            Err(error) => error,
+        };
+        // The engine and the keys go by the settings too, as at the start.
+        self.started = false;
+        self.changed(tx);
+    }
+
     fn import_rules(&self, path: &Path) -> String {
         const MOST: u64 = 2 * 1024 * 1024;
         if std::fs::metadata(path).is_ok_and(|file| file.len() > MOST) {
@@ -1385,6 +1515,11 @@ impl Shell {
 
     /// Shows an internal page: the tab already on it, else this tab if blank, else a new one.
     fn show_page(&mut self, page: InternalPage) {
+        match (page, &self.store, &self.profiles) {
+            (InternalPage::Worksets, Some(store), _) => self.snapshots = store.snapshots(),
+            (InternalPage::Profiles, _, Some(profiles)) => self.people = profiles.list(),
+            _ => {}
+        }
         let location = Location::Internal(page);
         let open = self.browser.workspace().tabs().iter().find(|t| *t.location() == location).map(|t| t.id());
         match open {
@@ -1597,6 +1732,7 @@ impl Shell {
                 Retitled::Bookmark(url) => self.browser.library.rename_bookmark(&url, &edit.text),
                 Retitled::Folder(name) => self.browser.library.rename_folder(&name, &edit.text),
                 Retitled::Workset(index) => self.browser.library.rename_workset(index, &edit.text),
+                Retitled::Profile(id) => self.with_profiles(|profiles| profiles.rename(&id, &edit.text)),
             }
             self.changed(tx);
         }
@@ -1642,6 +1778,9 @@ impl Shell {
     /// called on the way out.
     fn keep(&mut self) {
         self.save();
+        if let Some(store) = &mut self.store {
+            store.finish();
+        }
         // With what was blocked since they were last written.
         if let Err(error) = self.shield.save_now() {
             eprintln!("auren: Shield's settings could not be saved: {error}");
@@ -1714,6 +1853,7 @@ impl Shell {
     fn rest_pages(&mut self, now: f64, tx: &mut Tx) {
         let shown = self.shown();
         let memory = self.browser.prefs.memory;
+        let saving = self.saving;
         let busy = self.downloading();
         let here = self.browser.workspace().id();
         let mut next = f64::INFINITY;
@@ -1745,6 +1885,7 @@ impl Shell {
             let elsewhere =
                 self.browser.workspaces().iter().any(|w| w.id() != here && w.tabs().iter().any(|t| t.id() == id));
             let idle = Idle {
+                saving,
                 hidden: now - since,
                 paused,
                 elsewhere,
@@ -2451,6 +2592,19 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
+    let now_powered = s.engine.as_ref().map(|engine| engine.power()).unwrap_or_default();
+    let saving = match s.browser.prefs.power {
+        Power::Off => false,
+        Power::Auto => now_powered.saver,
+        Power::Battery => now_powered.saver || now_powered.battery,
+    };
+    changed |= std::mem::replace(&mut s.saving, saving) != saving;
+    if s.alarm.is_none()
+        && let Some(trouble) = s.store.as_mut().and_then(|store| store.trouble())
+    {
+        s.alarm = Some(trouble);
+        changed = true;
+    }
     let grants_shown = s.shows(InternalPage::Permissions);
     if grants_shown && !s.grants_shown {
         s.with_engine(|engine| engine.list_grants());
@@ -2592,6 +2746,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     root = root.children(peek::view(s, cx.window_size(), &t));
     root = root.children(worksets::note(s, cx.window_size(), &t));
     root = root.children(shield::picking(s, cx.window_size(), &t));
+    root = root.children(worksets::alarm(s, cx.window_size(), &t));
     match overlay::view(s, sidebar_w, cx.window_size().1, cx.chrome_insets(), &t) {
         Some(overlay) => root.child(overlay),
         None => root,
