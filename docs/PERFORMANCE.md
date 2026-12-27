@@ -1,8 +1,8 @@
 # Performance
 
-Measured on 27 December 2026 on the working tree that became the commit adding this text, release
-build, on an ASUS Vivobook S 14 (Core Ultra 7 255H, 16 GB, Intel graphics, 1920×1200 at 150%, 60 Hz),
-Windows 11, WebView2 159.0.4402.78. Other programs were open but nothing heavy was running.
+Measured on 27 December 2026, release build, on an ASUS Vivobook S 14 (Core Ultra 7 255H, 16 GB, Intel graphics, 1920×1200 at 150%, 60 Hz),
+Windows 11, WebView2 159.0.4402.78. Other programs were open but nothing heavy was running. Tables are from
+commit `5bd56cd`; the final build is compared below.
 
 "Private" is private committed memory, summed over every process of the browser and its engine. Working
 sets are given only for Auren's own process, because adding them up counts shared memory many times.
@@ -119,10 +119,50 @@ Read this with care. **It does not show that Auren is lighter.**
   of a core). Their settled figures would probably be lower, so do not rank them by this.
 - One small page and one run each say nothing about heavy sites or a used profile.
 
+## The final build beside the first
+
+Same PC and script. "First" is `f217177`, before the redesign; "final" is `55126ae`, three runs of the interface
+alone, and one run each without glass and with 5 and 15 tabs.
+
+| | First | Final |
+|---|---|---|
+| First frame, ms after process start | 51, 56 (no glass) | 172, 172 with glass; 63 without |
+| The first run after a build, ms | 466 | 590 |
+| Private memory at rest, no page, MB | not noted (working set 109) | 110 (working set 112) |
+| Processor at rest, % of one core | 0.00–0.05 | 0.00–0.10 |
+| 5 tabs: loaded / one loaded, rest unloaded, MB | 414 / 332 | 410 / 331 |
+| 15 tabs: loaded / one loaded, rest unloaded, MB | 725 / 439 | 721 / 438 |
+| Sidebar, processor time per frame: median / 95%, ms | 2.1 / 3.2 | 2.2–2.4 / 3.9–4.3 |
+| Sidebar, between frames shown: median / 99% / worst, ms | not measured | 16.7 / 16.9–33.2 / 34 |
+| Switch tab, to the display: median / 95%, ms | not measured | 57–58 / 64–65 |
+| `auren.exe` / portable zip, MB | 30.1 / 13.2 | 31.6 / 13.8 |
+
+Glass costs time at start and a little processor time per frame. Everything added since cost no memory that
+shows here. **The memory of loaded pages did not improve**; what improved is that fewer pages are loaded: a
+restored session loads one, and hidden tabs unload sooner when the PC runs short.
+
+## How long movements take
+
+From a test without a window, stepping at 60 Hz until nothing moves at all. Springs have a long tail that cannot
+be seen, so the end comes well after a movement looks finished.
+
+| Movement | Fully at rest |
+|---|---|
+| Selection travelling between tabs | 430–450 ms |
+| New tab / closed tab | 420 / 400 ms |
+| Press on a button, letting go not included | 180 ms |
+| Sidebar folding | 95% there after 250 ms; at rest after 720 ms (real window) |
+
+Menus, the palette, the address card and changing workspace could not be timed this way: the test saw
+no movement after the first frame.
+
 ## Size
 
 Before the redesign `auren.exe` was 30.1 MB and the portable zip 13.2 MB. The WebView2 runtime is part of
 Windows and not included. An incremental release build takes about 75 s; a full one took 170 s.
+
+The release profile optimises for size, with thin link-time optimisation and one unit per crate. Optimising for speed
+instead was not tried: Auren's own work is 2 ms of a 16.7 ms frame, so there is little to win.
 
 ## Not measured
 

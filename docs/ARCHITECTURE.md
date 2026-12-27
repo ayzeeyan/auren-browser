@@ -5,7 +5,7 @@
 | `auren-core` | Tabs, workspaces, split view, history, bookmarks, preferences, the saved session. No drawing, no engine. |
 | `auren-ui` | The interface, drawn with Rune, and the `Engine` trait. `Shell` is the whole state. |
 | `auren-platform` | WebView2 behind `Engine`, mouse routing, site icons, process figures. The only unsafe code. |
-| `auren-app` | The executable: opens the profile, saves it, starts the window, runs the benchmark. |
+| `auren-app` | The executable: opens the profile, saves it, starts the window, runs the benchmark. `build.rs` adds the icon and version. |
 
 ## How a change happens
 
@@ -59,7 +59,7 @@ frames from other sites or into editors that draw their own text.
   isolation and SmartScreen are untouched.
 - Camera, microphone, location and similar are asked for by the runtime's own prompt. Auren never answers it.
 - Password saving and autofill are off. Downloads are saved and shown, never opened.
-- `session.json` is read as untrusted: unknown addresses are dropped and sizes are bounded.
+- `session.json`, `library.json` and `icons.bin` are read as untrusted: unknown addresses are dropped and sizes are bounded.
 
 Not done: an independent audit, fuzzing, signing, updates for Auren itself. The runtime updates
 through Windows.

@@ -51,6 +51,8 @@ the page fails; it never falls back to an ordinary page. Tabs opened from a priv
 
 ## Privacy
 
+- The icons of sites are kept in `icons.bin`, only of sites that a saved tab or a bookmark names already, and never from
+  private tabs: PASS, by test. The file is read as untrusted: PASS, unit test.
 - Auren has no telemetry, account, sync or updater. It makes no requests of its own.
 - **The runtime makes some.** SmartScreen, which is on, checks addresses and downloads with Microsoft.
   It was left on because it protects people from known bad sites. The runtime's other traffic is

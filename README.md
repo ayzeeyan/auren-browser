@@ -17,11 +17,14 @@ which is part of Windows 11.
 .\scripts\build.ps1          # release build: target\release\auren.exe
 .\scripts\verify.ps1         # formatting, lints and tests
 .\scripts\package.ps1        # a portable folder and zip in artifacts\package
+.\scripts\benchmark.ps1      # measures the release build; see docs/PERFORMANCE.md
 ```
 
 ## What it does
 
-- Tabs in a sidebar, pinned tabs, workspaces and split view, all restored at the next start.
+- Tabs in a sidebar, pinned tabs, tab groups, workspaces and split view, all restored at the next start.
+- Windows' own glass around the page, in five tints, light or dark, or none.
+- Private tabs, tracking prevention, site permissions, bookmark folders with import and export.
 - One field for addresses, search, open tabs, bookmarks and history (`Ctrl L`), and a command
   palette (`Ctrl K`).
 - Find in page, zoom, print, downloads, full-screen video, tab sound and mute, focus mode.
@@ -31,12 +34,14 @@ The About page (in the palette) lists every shortcut.
 
 ## Your data
 
-Settings, history, bookmarks and open tabs are in `%LOCALAPPDATA%\Auren Dev\session.json`, cookies
-and caches in the `WebView2` folder beside it. Auren sends nothing anywhere itself. The WebView2
+Everything is in `%LOCALAPPDATA%\Auren Dev`: settings and open tabs in `session.json`, history and bookmarks in
+`library.json`, the icons of sites in `icons.bin`, cookies and caches in the `WebView2` folder. `AUREN_DATA` names
+another folder. Auren sends nothing anywhere itself. The WebView2
 runtime is Microsoft's: it checks addresses and downloads with SmartScreen, and follows Windows'
 diagnostic data setting.
 
 Auren saves no passwords and never opens a downloaded file.
 
-More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ENGINE-OPTIONS.md](docs/ENGINE-OPTIONS.md)
+More in [docs/DEVELOPMENT-REPORT.md](docs/DEVELOPMENT-REPORT.md), [docs/SECURITY.md](docs/SECURITY.md),
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ENGINE-OPTIONS.md](docs/ENGINE-OPTIONS.md)
 and [docs/PERFORMANCE.md](docs/PERFORMANCE.md).

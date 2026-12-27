@@ -19,6 +19,11 @@ steps. Coordinates are client pixels, so at 150% scale they are 1.5 times the po
 
 Look at the screenshots. A step that did nothing does not fail.
 
+`-Release` or `-Exe` picks another build, `-Session`, `-Library` and `-Icons` give it a prepared profile, `-Pause` sets the
+seconds between steps. A page still blank may only be slow: wait longer before calling it a bug. The window can be made
+smaller than a person could make it; 1102,731 is the real minimum at 150%. With a download running, Auren asks before closing
+and the driver then ends it.
+
 # Without a window
 
 `cargo run -p auren-app --features tooling -- --snap out.png --scene settings` draws a scene from

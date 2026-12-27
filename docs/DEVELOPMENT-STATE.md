@@ -3,11 +3,17 @@
 **A usable development browser.** Everyday browsing works on real sites. Not audited, not signed, no
 updates of its own.
 
-## Now: phases 4A to 9B
-Order: 4A glass, 4B type and layout, 4C motion, 5A tab restore, 5B downloads and permissions, 5C groups,
-6A–C resources and benchmarks, 7A–B security and access, 8A features, 8B engine study, 9A–B release and review.
-**Current: 9A.** Done: 4A to 8B. The window is real Windows Acrylic with live pages in it;
-five materials, Reduce transparency, Inter, address and pinned tiles in the sidebar, or a top bar.
+## Now: phases 4A to 9B are done
+Glass, layout, motion, tab restore, downloads and permissions, groups, resources and benchmarks, security and access,
+features, engine study, release and review. **Current task: none.** What is left needs a person or a decision; see Next.
+Last stable code: `55126ae`. The whole story is in DEVELOPMENT-REPORT.md.
+
+    .\scripts\verify.ps1            formatting, lints, 123 tests
+    .\scripts\run.ps1 -Scratch      debug build, throwaway profile
+    .\scripts\build.ps1             release build; then .\target\release\auren.exe
+    .\scripts\package.ps1           artifacts\package\Auren-portable.zip
+
+## Things to know
 - A transparent window needs `composition_topmost(true)`, or pages load without appearing.
 - Debug builds need the 8 MB stack set in `crates/auren-app/build.rs`.
 - Windows draws Acrylic only while the window has the focus, and not in Battery Saver, high contrast or
@@ -19,7 +25,7 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
   noted when a page pauses, so the page open at exit starts at its top. Going back past an unload loads the address
   again; forms are never re-sent. Clearing history clears these too. Seen in the app: unload, back, forward, restart.
 - Closing with downloads running asks first; Windows shutting down is never held up. Pause, resume, speed and time left
-  were seen in the app; the folder setting only in tests. File links leave the page as it was.
+  were seen in the app, and so was the folder setting. File links leave the page as it was.
 - `auren://permissions` lists what the engine remembers; Block, then Ask again, were seen in the app. The runtime does
   not remember answers given to `file:` pages. One site's data can be cleared from the palette.
 - `drive.ps1` has `press:NAME` for the engine's own prompts, which posted clicks do not reach.
@@ -43,6 +49,10 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
 - Left out of 8A on purpose: shortcuts you can change, a workspace overview, tab previews and extensions. The palette
   reaches every command, previews would mean keeping pictures of pages, and ENGINE-OPTIONS.md covers extensions.
 - 8B: ENGINE-OPTIONS.md is the decision. Servo has no sandbox on Windows yet.
+- Groups lie on a tinted pane and a folded one shows its pages' icons. Icons of saved tabs and bookmarks are kept in
+  `icons.bin`; one too pale or dark for the theme gives way to a sign. `www.` is ignored when looking one up.
+- The executable has an icon and version, written by `build.rs` without a resource compiler. Without the WebView2 Runtime
+  Auren opens and says what to install (seen, by pointing the loader at an empty folder).
 - `reference.png` stays out of Git.
 
 ## Works, seen in the real app
@@ -57,7 +67,7 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
 
 ## Tested only without a window
 Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. Importing
-and exporting bookmarks, folders, paste and go, closing duplicates. There are 120 tests.
+and exporting bookmarks, folders, paste and go, closing duplicates. There are 123 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.
@@ -72,7 +82,8 @@ and exporting bookmarks, folders, paste and go, closing duplicates. There are 12
 - A focus ring can stay on a toolbar button after the page has taken the keyboard.
 - The driver's Esc does not reach the print dialog; Cancel does. Try Esc by hand.
 - Printing uses the engine's own dialog, as do permission prompts and page context menus.
-- A page's white icon can be hard to see in the light theme until the page is shown again.
+- The padlock in the address field shows for any `https` address, even before the page has loaded.
+- The runtime's permission prompt keeps its own square look.
 - Windows only.
 
 ## Next
