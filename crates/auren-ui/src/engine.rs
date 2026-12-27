@@ -39,6 +39,8 @@ pub enum EngineEvent {
     Focused,
     /// The page was pressed.
     Pressed,
+    /// The page at this address is the one now being shown.
+    Committed(String),
     /// The site's icon, or that it has none.
     Icon(Option<Icon>),
     Sound {

@@ -1308,6 +1308,13 @@ impl Shell {
                 }
                 self.fit_zoom(id);
             }
+            EngineEvent::Committed(url) => {
+                b.commit(id, &url).ok();
+                if let Some(page) = self.pages.get_mut(&id) {
+                    page.url = url;
+                }
+                self.fit_zoom(id);
+            }
             EngineEvent::Title(title) => {
                 b.set_title(id, &title).ok();
                 if let Some(tab) = b.tab(id).filter(|t| t.location().is_web() && !t.private()) {

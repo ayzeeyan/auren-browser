@@ -29,5 +29,5 @@ pub use prefs::{
 pub use rest::{Idle, Rest};
 pub use reveal::{Phase, Reveal, Signals};
 pub use session::{LibraryFile, SessionFile};
-pub use tab::{Load, PageView, Step, Tab, TabId};
+pub use tab::{Load, PageView, Step, Tab, TabId, Trust};
 pub use workspace::{Split, Workspace, WorkspaceId};

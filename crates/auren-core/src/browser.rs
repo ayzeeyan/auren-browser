@@ -308,7 +308,13 @@ impl Browser {
     }
 
     pub fn set_load(&mut self, id: TabId, load: Load) -> Result<(), NotFound> {
-        self.tab_mut(id)?.load = load;
+        self.tab_mut(id)?.set_load(load);
+        Ok(())
+    }
+
+    /// The engine began to show the page at this address in the tab.
+    pub fn commit(&mut self, id: TabId, url: &str) -> Result<(), NotFound> {
+        self.tab_mut(id)?.commit(url);
         Ok(())
     }
 

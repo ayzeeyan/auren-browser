@@ -24,6 +24,18 @@ pub enum Load {
     Failed(String),
 }
 
+/// What is known of the page a tab shows, as against the address it was sent to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Trust {
+    /// On its way, stopped or failed: the address says where the tab is going, not whose page it is.
+    #[default]
+    Unknown,
+    /// The page came, over a connection nobody can read or change.
+    Encrypted,
+    /// The page came in some other way.
+    Open,
+}
+
 /// What going back or forward amounts to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -52,6 +64,13 @@ impl Default for PageView {
     }
 }
 
+/// Scheme, host and port, as written.
+fn origin(url: &str) -> &str {
+    let start = url.find("://").map_or(0, |at| at + 3);
+    let end = url[start..].find(['/', '?', '#']).map_or(url.len(), |at| start + at);
+    &url[..end]
+}
+
 /// Pages kept on each side of the current one, and the longest address worth keeping.
 const KEPT: usize = 25;
 const KEPT_URL: usize = 4096;
@@ -77,6 +96,7 @@ pub struct Tab {
     at: usize,
     title: Option<String>,
     pub load: Load,
+    trust: Trust,
     engine_back: bool,
     engine_forward: bool,
     /// Addresses the engine holds behind and ahead of the current one, nearest last and first.
@@ -101,6 +121,7 @@ impl Tab {
             at: 0,
             title: None,
             load: Load::Idle,
+            trust: Trust::Unknown,
             engine_back: false,
             engine_forward: false,
             engine_trail: Default::default(),
@@ -150,8 +171,30 @@ impl Tab {
         self.title = (!title.is_empty()).then(|| title.chars().take(200).collect());
     }
 
+    pub fn trust(&self) -> Trust {
+        self.trust
+    }
+
+    /// The engine began to show the page at this address.
+    pub(crate) fn commit(&mut self, url: &str) {
+        self.set_web_url(url);
+        self.trust = match self.location() {
+            Location::Web(url) if url.starts_with("https:") => Trust::Encrypted,
+            Location::Web(_) => Trust::Open,
+            Location::Internal(_) => Trust::Unknown,
+        };
+    }
+
+    pub(crate) fn set_load(&mut self, load: Load) {
+        if matches!(load, Load::Failed(_)) {
+            self.trust = Trust::Unknown;
+        }
+        self.load = load;
+    }
+
     pub(crate) fn navigate(&mut self, location: Location) {
         self.load = Load::Idle;
+        self.trust = Trust::Unknown;
         self.title = None;
         if location != *self.location() {
             self.view.scroll = [0, 0];
@@ -181,6 +224,10 @@ impl Tab {
     pub(crate) fn set_web_url(&mut self, url: &str) {
         if let (Location::Web(current), Some(Location::Web(new))) = (&mut self.trail[self.at], Location::from_url(url))
         {
+            // Within a site a page may change its own address. Elsewhere is another page.
+            if origin(current) != origin(&new) {
+                self.trust = Trust::Unknown;
+            }
             *current = new;
         }
     }
@@ -210,6 +257,7 @@ impl Tab {
         self.after = after;
         self.trim();
         (self.engine_back, self.engine_forward, self.resting) = (false, false, true);
+        self.trust = Trust::Unknown;
     }
 
     fn trim(&mut self) {
@@ -282,6 +330,7 @@ impl Tab {
         self.at = self.at.checked_sub(1)?;
         self.forget_kept();
         self.load = Load::Idle;
+        self.trust = Trust::Unknown;
         Some(Step::Moved)
     }
 
@@ -298,6 +347,7 @@ impl Tab {
         self.at += 1;
         self.forget_kept();
         self.load = Load::Idle;
+        self.trust = Trust::Unknown;
         Some(Step::Moved)
     }
 

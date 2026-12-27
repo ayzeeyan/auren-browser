@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -95,6 +95,8 @@ struct Shared {
     typing: bool,
     /// Esc sends Auren's sidebar away instead of going to the page.
     escape: bool,
+    /// Pages told to stop, whose visit then ends as if the connection had failed.
+    stopped: HashSet<TabId>,
     events: VecDeque<(TabId, EngineEvent)>,
     environment: Option<Result<ICoreWebView2Environment>>,
     controllers: Vec<(TabId, Result<ICoreWebView2CompositionController>)>,
@@ -476,6 +478,7 @@ impl Engine for WebView2 {
 
     fn stop(&mut self, tab: TabId) {
         if let Some((_, core)) = self.page(tab) {
+            self.shared.borrow_mut().stopped.insert(tab);
             // SAFETY: a live view on its own thread.
             unsafe { core.Stop().ok() };
         }
@@ -954,6 +957,21 @@ fn list_grants(profile: &ICoreWebView2Profile, shared: &Rc<RefCell<Shared>>) -> 
     unsafe { profile.cast::<ICoreWebView2Profile4>()?.GetNonDefaultPermissionSettings(&done) }
 }
 
+/// The address of the page being shown.
+fn source(core: &ICoreWebView2) -> Result<String> {
+    let mut url = PWSTR::null();
+    // SAFETY: a live page on its own thread, writing to a local this then owns.
+    unsafe { core.Source(&mut url)? };
+    Ok(take_pwstr(url))
+}
+
+fn title(core: &ICoreWebView2) -> Result<String> {
+    let mut title = PWSTR::null();
+    // SAFETY: as above.
+    unsafe { core.DocumentTitle(&mut title)? };
+    Ok(take_pwstr(title))
+}
+
 fn profile(core: &ICoreWebView2) -> Result<ICoreWebView2Profile> {
     // SAFETY: a live page on its own thread.
     unsafe { core.cast::<ICoreWebView2_13>()?.Profile() }
@@ -1271,7 +1289,13 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
             move || note(&shared, |s| s.events.push_back((tab, event())))
         };
 
+        // The visit under way, so that news of one it replaced is not taken for its own.
+        let visit = Rc::new(Cell::new(0));
+        // Whether the runtime shows a page, rather than the blank left by one that failed.
+        let arrived = Rc::new(Cell::new(false));
+
         let started = send(|| EngineEvent::Started);
+        let (begun, asked) = (visit.clone(), shared.clone());
         core.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
@@ -1280,6 +1304,10 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                 let url = take_pwstr(url);
                 // Pages go only where Auren itself would. Other schemes could start programs.
                 if url == "about:blank" || Location::from_url(&url).is_some_and(|l| l.is_web()) {
+                    let mut id = 0;
+                    args.NavigationId(&mut id)?;
+                    begun.set(id);
+                    asked.borrow_mut().stopped.remove(&tab);
                     started();
                 } else {
                     args.SetCancel(true)?;
@@ -1289,10 +1317,31 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
             &mut token,
         )?;
 
+        let (events, here) = (shared.clone(), arrived.clone());
+        core.add_ContentLoading(
+            &ContentLoadingEventHandler::create(Box::new(move |core, args| {
+                let (Some(core), Some(args)) = (core, args) else { return Ok(()) };
+                let mut error = BOOL::default();
+                args.IsErrorPage(&mut error)?;
+                here.set(!error.as_bool());
+                if here.get() {
+                    let event = EngineEvent::Committed(source(&core)?);
+                    note(&events, |s| s.events.push_back((tab, event)));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
         let events = shared.clone();
         core.add_NavigationCompleted(
-            &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
-                let Some(args) = args else { return Ok(()) };
+            &NavigationCompletedEventHandler::create(Box::new(move |core, args| {
+                let (Some(core), Some(args)) = (core, args) else { return Ok(()) };
+                let mut id = 0;
+                args.NavigationId(&mut id)?;
+                if id != visit.get() {
+                    return Ok(());
+                }
                 let mut success = BOOL::default();
                 args.IsSuccess(&mut success)?;
                 let mut status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
@@ -1302,14 +1351,25 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                     args.HttpStatusCode(&mut http)?;
                 }
                 // A server's own error page is a page.
+                let stopped = events.borrow_mut().stopped.remove(&tab);
                 let event = if success.as_bool() || http >= 400 {
                     EngineEvent::Finished
-                } else if status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+                } else if stopped || status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
                     EngineEvent::Stopped
                 } else {
                     EngineEvent::Failed(explain(status).to_owned())
                 };
-                note(&events, |s| s.events.push_back((tab, event)));
+                // After a visit that came to nothing the page from before is still there, and its
+                // address with it.
+                let shown = matches!(event, EngineEvent::Finished | EngineEvent::Stopped) && arrived.get();
+                let shown = if shown { Some((source(&core)?, title(&core)?)) } else { None };
+                note(&events, |s| {
+                    if let Some((url, title)) = shown {
+                        s.events.push_back((tab, EngineEvent::Committed(url)));
+                        s.events.push_back((tab, EngineEvent::Title(title)));
+                    }
+                    s.events.push_back((tab, event));
+                });
                 Ok(())
             })),
             &mut token,
@@ -1319,9 +1379,7 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
         core.add_SourceChanged(
             &SourceChangedEventHandler::create(Box::new(move |core, _| {
                 let Some(core) = core else { return Ok(()) };
-                let mut url = PWSTR::null();
-                core.Source(&mut url)?;
-                let url = take_pwstr(url);
+                let url = source(&core)?;
                 note(&events, |s| s.events.push_back((tab, EngineEvent::Url(url))));
                 Ok(())
             })),
@@ -1332,9 +1390,7 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
         core.add_DocumentTitleChanged(
             &DocumentTitleChangedEventHandler::create(Box::new(move |core, _| {
                 let Some(core) = core else { return Ok(()) };
-                let mut title = PWSTR::null();
-                core.DocumentTitle(&mut title)?;
-                let title = take_pwstr(title);
+                let title = title(&core)?;
                 note(&events, |s| s.events.push_back((tab, EngineEvent::Title(title))));
                 Ok(())
             })),

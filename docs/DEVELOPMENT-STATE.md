@@ -9,7 +9,7 @@ Phases 4A to 9B are done; that story is in DEVELOPMENT-REPORT.md. The new brief 
 - **Next: 11, the look of the panel**, with a trial of real blur over a page in isolation first. Then 12 to 15.
 
 
-    .\scripts\verify.ps1            formatting, lints, 137 tests
+    .\scripts\verify.ps1            formatting, lints, 138 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
     .\scripts\package.ps1           artifacts\package\Auren-portable.zip
@@ -54,6 +54,9 @@ Phases 4A to 9B are done; that story is in DEVELOPMENT-REPORT.md. The new brief 
   `icons.bin`; one too pale or dark for the theme gives way to a sign. `www.` is ignored when looking one up.
 - The executable has an icon and version, written by `build.rs` without a resource compiler. Without the WebView2 Runtime
   Auren opens and says what to install (seen, by pointing the loader at an empty folder).
+- The address: a globe and grey text until the engine says the page has come (`Tab::trust`), then a padlock for `https` and
+  a plain sign for the rest. Stopping brings back the address and title of the page still shown. Seen in the app with a
+  slow local server, a redirect and a refused connection.
 - Sleek mode: `core::reveal` decides when the sidebar is out, from signals read on every poll, and has one timer. The
   page is told about the pointer only outside `Placed.watched`; presses there are still the page's. Seen in the app
   with a page that counts: no resize, no blur of a focused field, first click works, Esc gives the page the keyboard.
@@ -73,7 +76,7 @@ Phases 4A to 9B are done; that story is in DEVELOPMENT-REPORT.md. The new brief 
 
 ## Tested only without a window
 Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. Importing
-and exporting bookmarks, folders, paste and go, closing duplicates. There are 137 tests.
+and exporting bookmarks, folders, paste and go, closing duplicates. There are 138 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.
@@ -88,7 +91,6 @@ and exporting bookmarks, folders, paste and go, closing duplicates. There are 13
 - A focus ring can stay on a toolbar button after the page has taken the keyboard.
 - The driver's Esc does not reach the print dialog; Cancel does. Try Esc by hand.
 - Printing uses the engine's own dialog, as do permission prompts and page context menus.
-- The padlock in the address field shows for any `https` address, even before the page has loaded.
 - The runtime's permission prompt keeps its own square look.
 - Windows only.
 

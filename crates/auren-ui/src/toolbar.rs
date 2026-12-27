@@ -1,6 +1,6 @@
 //! Navigation and the address, at rest. Editing the address opens the finder over it.
 
-use auren_core::{InternalPage, Layout, Load, Location, SidebarMode, Tab, display_url};
+use auren_core::{InternalPage, Layout, Load, Location, SidebarMode, Tab, Trust, display_url};
 use rune::{ChromeInsets, Color, El, el, row, text};
 
 use crate::Shell;
@@ -140,11 +140,12 @@ fn shown_address<'a>(tab: &'a Tab, t: &Theme) -> (Glyph, &'a str, Color) {
     match tab.location() {
         Location::Internal(InternalPage::NewTab) => (Glyph::Search, "Search or enter address", t.muted),
         Location::Internal(page) => (location_glyph(tab.location()), page.title(), t.text),
-        // Nothing is known to be secure about a page that did not arrive.
-        Location::Web(url) if url.starts_with("https:") && !matches!(tab.load, Load::Failed(_)) => {
-            (Glyph::Lock, display_url(url), t.text)
-        }
-        Location::Web(url) => (Glyph::Info, display_url(url), t.text),
+        // Until a page has arrived, the address is only where the tab is going.
+        Location::Web(url) => match tab.trust() {
+            Trust::Encrypted => (Glyph::Lock, display_url(url), t.text),
+            Trust::Open => (Glyph::Info, display_url(url), t.text),
+            Trust::Unknown => (Glyph::Globe, display_url(url), t.muted),
+        },
     }
 }
 
