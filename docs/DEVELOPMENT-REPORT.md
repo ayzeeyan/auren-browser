@@ -1,14 +1,14 @@
 # Development report, 27 December 2026
 
 Auren is a working development browser: a native Rust window drawn with Rune, with live web pages from the WebView2
-Runtime that Windows already has. Phases 4A to 9B are done. It is not audited, not signed, cannot update itself, and should
+Runtime that Windows already has. Phases 4A to 9B are done; what came after is in NEXT-REPORT.md. It is not audited, not signed, cannot update itself, and should
 not be anyone's only browser yet.
 
 ## Design
 
 The window is Windows' own Acrylic. Windows blurs what lies behind the window, Auren lays a tint over it, and pages sit in it as
-live composed pictures with rounded corners. There is no refraction, and Auren blurs nothing itself. Panels over
-pages are opaque, because Rune can blur only its own drawing. Windows shows the glass only while the window has the focus.
+live composed pictures with rounded corners. There is no refraction. The floating sidebar added in phase 11 blurs the live page
+behind it, through Windows' compositor; menus and cards over pages are opaque, because Rune can blur only its own drawing. Windows shows the glass only while the window has the focus.
 
 - **Sidebar**, after the reference image: address on top, pinned tabs as tiles, the workspace, then tabs. Groups lie on panes
   tinted with their colour; a folded one shows whose pages are in it. The selected tab is a slab of lighter glass that
@@ -69,7 +69,6 @@ and what would change the decision.
 - The engine is Microsoft's, with its SmartScreen traffic and its own look for prompts, print and page menus.
 - No extensions, password manager, sync, updates or signature. Windows only.
 - Going back past an unload loads the page again; what was typed there is gone. Forms are never sent again.
-- The padlock shows for any `https` address, even before the page has loaded.
 - One 167 ms pause was seen in an earlier sidebar run and never explained. The final runs had none.
 
 ## What to do next

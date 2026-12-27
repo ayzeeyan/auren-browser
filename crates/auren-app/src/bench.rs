@@ -3,7 +3,8 @@
 //!
 //! Script: launch, switch tabs and workspaces, open the address card, toggle the sidebar, rest, write
 //! JSON, quit. With `AUREN_BENCH_SOLID` the window opens without glass. With `AUREN_BENCH_TABS`
-//! set to a count, a space and one or more addresses, it measures that many web tabs instead.
+//! set to a count, a space and one or more addresses, it measures that many web tabs instead, and with
+//! `AUREN_BENCH_SLEEK` set to an address, Sleek mode over two tabs of that page.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -12,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use auren_core::{Location, Memory, TabId};
+use auren_core::{Location, Memory, SidebarMode, TabId};
 use auren_ui::{Command, Shell};
 use rune::{App, AppHandle, FrameOutcome, Key, KeyEvent, Mods};
 
@@ -62,9 +63,12 @@ pub fn attach(app: App<Shell>, output: PathBuf, process_start: Instant) -> App<S
     .on_ready(move |_| {
         let (handle, frames, output) = (handle.clone(), frames.clone(), output.clone());
         std::thread::spawn(move || {
-            let report = match std::env::var("AUREN_BENCH_TABS") {
-                Ok(plan) => measure_tabs(&handle, &plan),
-                Err(_) => measure(&handle, &frames, process_start),
+            let report = if let Ok(plan) = std::env::var("AUREN_BENCH_TABS") {
+                measure_tabs(&handle, &plan)
+            } else if let Ok(page) = std::env::var("AUREN_BENCH_SLEEK") {
+                measure_sleek(&handle, &frames, &page)
+            } else {
+                measure(&handle, &frames, process_start)
             };
             if let Err(error) = std::fs::write(&output, report) {
                 eprintln!("auren: cannot write {}: {error}", output.display());
@@ -189,6 +193,93 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
     }
     out.push_str("\n}\n");
     out
+}
+
+/// Frames drawn and processor time used while nothing happens, over [`IDLE`]; the engine's processes apart.
+fn rest(handle: &AppHandle<Shell>, frames: &Frames) -> String {
+    sleep(REST);
+    let (drawn, all, own) = (lock(frames).len(), sample(handle), procwatch::usage().cpu_time);
+    let from = Instant::now();
+    sleep(IDLE);
+    let seconds = from.elapsed().as_secs_f64();
+    let own = match (own, procwatch::usage().cpu_time) {
+        (Some(a), Some(b)) => (b - a).as_secs_f64(),
+        _ => 0.0,
+    };
+    let drawn = lock(frames).len() - drawn;
+    let total = sample(handle).cpu - all.cpu;
+    let percent = |spent: f64| spent / seconds * 100.0;
+    format!(
+        "{{\"seconds\": {seconds:.1}, \"frames_drawn\": {drawn}, \"auren_cpu_percent_of_one_core\": {:.3}, \"all_cpu_percent_of_one_core\": {:.3}}}",
+        percent(own),
+        percent(total),
+    )
+}
+
+/// Brings the sidebar out and sends it back with the keyboard, and looks at every frame of it.
+fn reveal(handle: &AppHandle<Shell>, frames: &Frames) -> String {
+    let press = || KeyEvent { key: Key::Command('b'), mods: Mods { cmd: true, ..Mods::default() } };
+    let (mut first, mut gaps, mut cpu, mut settle) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..TOGGLES * 2 {
+        let from = Instant::now();
+        handle.update(move |_, tx| tx.send_key(press()));
+        sleep(TOGGLE_GAP);
+        let frames = lock(frames);
+        let run: Vec<&Frame> = frames.iter().filter(|f| f.started >= from).collect();
+        let shown: Vec<Instant> = run.iter().filter_map(|f| f.shown).collect();
+        first.extend(shown.first().map(|at| ms(at.saturating_duration_since(from))));
+        settle.extend(shown.last().map(|at| ms(at.saturating_duration_since(from))));
+        gaps.extend(shown.windows(2).map(|w| ms(w[1].saturating_duration_since(w[0]))));
+        cpu.extend(run.iter().map(|f| f.cpu_ms));
+    }
+    format!(
+        "{{\"moves\": {}, \"frames\": {}, \"first_shown_ms\": {}, \"last_shown_ms\": {}, \"shown_gap_ms\": {}, \"frame_cpu_ms\": {}}}",
+        TOGGLES * 2,
+        cpu.len(),
+        summary(&mut first),
+        summary(&mut settle),
+        summary(&mut gaps),
+        summary(&mut cpu),
+    )
+}
+
+fn measure_sleek(handle: &AppHandle<Shell>, frames: &Frames, page: &str) -> String {
+    sleep(WARM_UP);
+    let Some(page) = Location::from_url(page) else { return "null".into() };
+    for _ in 0..2 {
+        let page = page.clone();
+        run(handle, move |_| Some(Command::OpenInNewTab(page)));
+        run(handle, |_| Some(Command::SelectLast));
+        sleep(Duration::from_secs(3));
+    }
+    run(handle, |_| Some(Command::SetSidebar(SidebarMode::Sleek)));
+    let hidden = rest(handle, frames);
+    let reveals = reveal(handle, frames);
+    let ctrl = |key| KeyEvent { key, mods: Mods { cmd: true, ..Mods::default() } };
+    let escape = KeyEvent { key: Key::Escape, mods: Mods::default() };
+    let palette = respond(handle, frames, 2, |i| if i % 2 == 0 { ctrl(Key::Command('k')) } else { escape.clone() });
+    let tabs = respond(handle, frames, 1, |i| ctrl(Key::Command(if i % 2 == 0 { '2' } else { '3' })));
+    run(handle, |shell| {
+        let b = shell.browser();
+        b.workspace().tabs().iter().rev().map(|tab| tab.id()).find(|id| *id != b.active()).map(Command::SplitWith)
+    });
+    sleep(Duration::from_secs(2));
+    let split = reveal(handle, frames);
+    let after = rest(handle, frames);
+    let answer = |[submitted, shown]: &mut [Vec<f64>; 2]| {
+        format!(
+            "{{\"samples\": {}, \"submitted\": {}, \"shown\": {}}}",
+            submitted.len(),
+            summary(submitted),
+            summary(shown)
+        )
+    };
+    let (mut palette, mut tabs) = (palette, tabs);
+    format!(
+        "{{\n  \"hidden_idle\": {hidden},\n  \"reveal\": {reveals},\n  \"palette_open_ms\": {},\n  \"tab_switch_ms\": {},\n  \"reveal_in_split\": {split},\n  \"hidden_idle_after\": {after}\n}}\n",
+        answer(&mut palette),
+        answer(&mut tabs),
+    )
 }
 
 /// Presses keys and times each `every`th to the first frame the display showed after it.

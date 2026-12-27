@@ -8,7 +8,7 @@
 #   crash (ends the engine's main process, as a crash would)
 #   close (asks the window to close, as its button does)
 #   press:NAME (a button in one of the engine's own prompts)
-#   ctrl:K     shift:K (Ctrl and Shift)   key:VIRTUAL_KEY   wait:SECONDS   minimize   restore
+#   ctrl:K     shift:K (Ctrl and Shift)   key:VIRTUAL_KEY   wait:SECONDS   minimize   maximize   restore
 #   point:X,Y[,MS] (moves the real pointer, puts it back at the end, and takes one more picture after MS)
 #   soon:MS (the next step gets one more picture, so long after it)
 #   hit:X,Y (prints what Windows is told lies there)
@@ -245,6 +245,7 @@ try {
                     ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
             }
             'close' { [void][Drive]::PostMessage($window, 0x10, [IntPtr]0, [IntPtr]0) }
+            'maximize' { [void][Drive]::ShowWindow($window, 3) }
             'minimize' { [void][Drive]::ShowWindow($window, 6) }
             'restore' { [void][Drive]::ShowWindow($window, 9) }
             'front' { if (-not [Drive]::Front($window)) { Write-Warning 'Auren is not the window in use.' } }

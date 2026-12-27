@@ -23,6 +23,12 @@ which is part of Windows 11.
 ## What it does
 
 - Tabs in a sidebar, pinned tabs, tab groups, workspaces and split view, all restored at the next start.
+- Sleek mode (`Ctrl Shift E`): the page has the whole window, and the sidebar floats out over it when the pointer
+  rests at the left edge, or with `Ctrl B`. The live page is blurred behind it.
+- Peek: `Shift` and a click shows a link over the page it is on. `Esc` goes back, `Ctrl Shift O` keeps it as a tab.
+- Quick switch (`Ctrl Shift A`) between tabs, the last used first; worksets (`Ctrl Shift W`), which keep tabs,
+  groups and a split together under a name to open again later.
+- Copying a link without its trackers, and keeping a site awake.
 - Windows' own glass around the page, in five tints, light or dark, or none.
 - Private tabs, tracking prevention, site permissions, bookmark folders with import and export.
 - One field for addresses, search, open tabs, bookmarks and history (`Ctrl L`), and a command
@@ -34,7 +40,7 @@ The About page (in the palette) lists every shortcut.
 
 ## Your data
 
-Everything is in `%LOCALAPPDATA%\Auren Dev`: settings and open tabs in `session.json`, history and bookmarks in
+Everything is in `%LOCALAPPDATA%\Auren Dev`: settings and open tabs in `session.json`, history, bookmarks and worksets in
 `library.json`, the icons of sites in `icons.bin`, cookies and caches in the `WebView2` folder. `AUREN_DATA` names
 another folder. Auren sends nothing anywhere itself. The WebView2
 runtime is Microsoft's: it checks addresses and downloads with SmartScreen, and follows Windows'

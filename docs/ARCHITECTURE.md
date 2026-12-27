@@ -2,7 +2,7 @@
 
 | Crate | Holds |
 |---|---|
-| `auren-core` | Tabs, workspaces, split view, history, bookmarks, preferences, the saved session. No drawing, no engine. |
+| `auren-core` | Tabs, workspaces, split view, peeks, worksets, history, bookmarks, preferences, the saved session, and when a hidden sidebar shows (`reveal.rs`). No drawing, no engine. |
 | `auren-ui` | The interface, drawn with Rune, and the `Engine` trait. `Shell` is the whole state. |
 | `auren-platform` | WebView2 behind `Engine`, mouse routing, site icons, process figures. The only unsafe code. |
 | `auren-app` | The executable: opens the profile, saves it, starts the window, runs the benchmark. `build.rs` adds the icon and version. |
@@ -18,9 +18,16 @@ wake-up for the next tab due to rest.
 ## Pages under the interface
 
 A WebView2 page normally is a child window, which covers anything drawn by the app. Auren uses
-composition hosting instead: each page is a DirectComposition visual placed beneath Rune's canvas,
-which has a hole where the page shows through. Menus, the address card and the find bar therefore
-draw over a live page, with shadows, and no screenshots are involved.
+composition hosting instead: each page is a visual in a Windows.UI.Composition tree of Auren's own
+(`glass.rs`), beneath Rune's canvas, which has a hole where the page shows through. Menus, the address
+card and the find bar therefore draw over a live page, with shadows, and no screenshots are involved.
+If that tree cannot be made, pages go into Rune's own slots as before, without the blur below.
+
+The same tree holds one pane above the pages: Windows' own backdrop, blurred and toned, cut to the
+rounded shape of the floating sidebar. That is real blur of the live page, done by Windows' compositor.
+Auren never sees the pixels. Rune draws the tint, the edge and the controls above it. The tree is
+committed once after each frame Rune draws, so nothing runs while nothing moves. Rune can blur only
+its own drawing, so over Auren's own pages the panel is opaque, as are menus and cards everywhere.
 
 This has three consequences:
 
@@ -34,6 +41,21 @@ when Auren hands it over (`typing` in `webview2.rs`); otherwise a script, or the
 could pull it away in the middle of a word. Browser shortcuts pressed inside a page come back as
 `EngineEvent::Shortcut`.
 
+## The floating sidebar
+
+In Sleek mode the page has the whole window and the sidebar is laid over it. `Reveal` in `auren-core`
+decides whether it is out, from four facts read on each poll: the pointer is at the edge, over the panel,
+something holds it open, something forbids it. It keeps one timer and is tested with a made-up clock.
+Pages hear about the pointer first, so `Placed::watched` names the strip at the edge and the panel:
+there the interface hears about it too. Presses in the strip still belong to the page.
+
+## A peek
+
+A peek is a tab that belongs to no workspace: `Browser::peek` holds it beside the tab it came from. The
+sidebar, the session, history and the closed tabs go through workspaces, so none of them can see it, and
+`Browser::tab` finds it, so everything an engine says about it works. Opening it as a tab moves it into
+the workspace under the same id, so its page goes on as it was.
+
 ## The life of a page
 
 | State | When | What it keeps |
@@ -44,9 +66,10 @@ could pull it away in the middle of a word. Browser shortcuts pressed inside a p
 | Paused | Out of sight for 10 min (Balanced) or 30 s (Save memory) | The page, but its scripts stop |
 | Unloaded | Paused, and out of sight for 2 h or 15 min | Address, title; loads again when selected |
 
+`why_kept` in `lib.rs` is the one list of reasons to leave a page running; the Resources page words them.
 A page that plays sound is left running, and so is every page while a download runs. The runtime can
 refuse to pause a page; Auren then waits as long again. Pinned tabs and pages where something was
-typed are never unloaded. That last check is a script that only reads form fields. It cannot see into
+typed are never unloaded, and a tab or a whole site can be kept awake by choice. That last check is a script that only reads form fields. It cannot see into
 frames from other sites or into editors that draw their own text.
 
 ## Security

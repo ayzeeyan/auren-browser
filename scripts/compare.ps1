@@ -3,15 +3,21 @@
 #   .\scripts\compare.ps1 -Browser auren,edge,chrome,firefox,zen -Tabs 1,15
 #   .\scripts\compare.ps1 -Browser auren -Session some-session.json
 #
+#   .\scripts\compare.ps1 -Browser auren,edge,zen -Tabs 1,15 -Warm -Visit -Runs 3
+#
+# -Warm starts each browser once on its empty profile first, so that setting it up is not weighed.
+# -Visit goes to every tab, with the same delay, so that every browser has loaded and shown them all.
 # Only browsers already installed are used, each with an empty temporary profile that is deleted
 # afterwards. Personal profiles are never opened. A browser that is already running is skipped.
-# Auren opens its tabs as a restored session, which loads only the one in front. For Auren with
-# every tab loaded, use benchmark.ps1 -Tabs, which counts memory the same way.
+# Auren opens its tabs as a restored session, which loads only the one in front unless -Visit is given.
 param(
     [string[]]$Browser = @('auren'),
     [int[]]$Tabs = @(1),
     [string]$Session,
-    [int]$Settle = 30   # seconds before weighing
+    [int]$Settle = 30,  # seconds before weighing
+    [int]$Runs = 1,
+    [switch]$Warm,
+    [switch]$Visit
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -25,7 +31,28 @@ $paths = @{
 }
 Add-Type @'
 using System; using System.Runtime.InteropServices;
-public static class Win { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how); }
+public static class Win {
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool on);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+
+    /// Ctrl and Page Down, the next tab in every browser here, and only if the window is the one in use.
+    public static bool NextTab(IntPtr window) {
+        if (GetForegroundWindow() != window) {
+            uint process, mine = GetCurrentThreadId(), theirs = GetWindowThreadProcessId(GetForegroundWindow(), out process);
+            AttachThreadInput(mine, theirs, true); SetForegroundWindow(window); AttachThreadInput(mine, theirs, false);
+            System.Threading.Thread.Sleep(300);
+            if (GetForegroundWindow() != window) { return false; }
+        }
+        keybd_event(0x11, 0, 0, IntPtr.Zero); keybd_event(0x22, 0, 1, IntPtr.Zero);
+        keybd_event(0x22, 0, 3, IntPtr.Zero); keybd_event(0x11, 0, 2, IntPtr.Zero);
+        return true;
+    }
+}
 '@
 # Everything the browser started: by parent, and by the temporary profile named on the command line.
 function Tree([int]$first, [string]$data) {
@@ -55,7 +82,7 @@ function Weigh([int]$first, [string]$data) {
         CpuPercent = [math]::Round(100 * $used / $clock.Elapsed.TotalSeconds, 2)
     }
 }
-foreach ($name in $Browser) {
+foreach ($run in 1..$Runs) { foreach ($name in $Browser) {
     $exe = $paths[$name]
     if (-not $exe -or -not (Test-Path $exe)) { "${name}: not installed"; continue }
     $process = [IO.Path]::GetFileNameWithoutExtension($exe)
@@ -89,9 +116,27 @@ user_pref("zen.welcome-screen.seen", true);
             }
         }
         $env:AUREN_DATA = $data
+        if ($Warm) {
+            $first = if ($arguments) { Start-Process $exe $arguments -PassThru } else { Start-Process $exe -PassThru }
+            Start-Sleep 30
+            Tree $first.Id $data | Where-Object MainWindowHandle -ne 0 | ForEach-Object { [void]$_.CloseMainWindow() }
+            Start-Sleep 8
+            Tree $first.Id $data | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep 2
+        }
         $app = if ($arguments) { Start-Process $exe $arguments -PassThru } else { Start-Process $exe -PassThru }
         $env:AUREN_DATA = $null
         try {
+            if ($Visit) {
+                Start-Sleep 12
+                $window = (Tree $app.Id $data | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle
+                $visited = 0
+                foreach ($step in 1..$count) {
+                    if ($window -and [Win]::NextTab($window)) { $visited++ }
+                    Start-Sleep -Milliseconds 1000
+                }
+                if ($visited -lt $count) { Write-Warning "${name}: only $visited of $count tabs were visited" }
+            }
             Start-Sleep $Settle
             foreach ($state in 'open', 'minimized') {
                 if ($state -eq 'minimized') {
@@ -112,4 +157,4 @@ user_pref("zen.welcome-screen.seen", true);
             Remove-Item -Recurse -Force $data -ErrorAction SilentlyContinue
         }
     }
-}
+} }

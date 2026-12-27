@@ -31,16 +31,32 @@ PASS means tested or seen; how is given. UNVERIFIED means the code says so and n
 | Auren's data is in its own folder and other browsers' profiles are never touched | PASS | Code: two paths, both under `AUREN_DATA` or `Auren Dev` |
 | Session and library files are replaced whole; damaged ones are set aside | PASS | Unit tests |
 | Nothing but file errors is logged, and never an address or title | PASS | Every `eprintln!` was read |
-| The clipboard is written only by "Copy address"; sites must ask to read it | PASS / UNVERIFIED | Code / not tried live |
+| The clipboard is written only by the two ways of copying an address; sites must ask to read it | PASS / UNVERIFIED | Code / not tried live |
 | Passwords and form contents are never saved | PASS | Both runtime settings are off |
 | Opening files through a page's own file chooser | UNVERIFIED | The runtime's dialog |
+
+## The features of phases 10 to 12
+
+| | Result | How |
+|---|---|---|
+| The padlock shows only once the page has come over an encrypted connection; until then a plain sign | PASS | Unit and interface tests; live with a slow server, a redirect and a refused connection |
+| A peek leaves nothing in the session, history or closed tabs, and one from a private tab is private | PASS | Tests; opened and closed live |
+| A peek shows whose page it is, asks for permissions like any page, and opens only when asked | PASS / UNVERIFIED | Tests and live / a permission prompt inside a peek was not tried |
+| Worksets hold addresses and names only: no private tabs, peeks, trails, or names and passwords in addresses | PASS | Unit tests that read what is saved |
+| A damaged workset costs only itself, and cannot smuggle in a scheme | PASS | Unit tests |
+| Quick switch lists private tabs only from a private one | PASS | Interface test |
+| "Copy clean link" removes only a fixed list of trackers, says which, and leaves signed addresses alone | PASS | Unit tests |
+| A form is sent once: back, unloading and loading again only ask for the page | PASS | Live, reading a local server's log |
+| Sites kept awake are written down only when chosen, never from a private tab | PASS | Code and test |
+| The blur behind the sidebar is Windows' own; Auren never reads a page's pixels | PASS | Code |
 
 ## Private tabs
 
 Ctrl Shift N opens one. Its page uses the runtime's InPrivate profile. On a runtime too old to have one,
 the page fails; it never falls back to an ordinary page. Tabs opened from a private tab are private.
 
-- Not in history, the saved session or the closed tabs: PASS, by tests and by reading the saved file.
+- Not in history, the saved session or the closed tabs: PASS, by tests and by reading the saved files.
+- Cookies apart: checked again on the final build with a local server that logs them. The private tab sent none.
 - Cookies and storage apart from ordinary tabs, shared between private ones, and gone once the last
   private page closes: PASS, live, with a page that shows its own cookie and storage.
 - Nothing of it found in the profile folder while it was open or after, while an ordinary tab's marker
