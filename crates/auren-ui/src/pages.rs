@@ -2,7 +2,8 @@
 
 use auren_core::{
     Bookmark, Dwell, Home, InternalPage, Layout, Linger, Location, Material, Memory, Motion, Power, Preferences,
-    Quality, SearchProvider, Sense, SidebarMode, Startup, Tab, ThemePreference, Tracking, Visit, display_url, site,
+    Quality, SearchEngine, SearchProvider, Sense, SidebarMode, Startup, Tab, ThemePreference, Tracking, Visit,
+    display_url, site,
 };
 use chrono::{DateTime, Local, NaiveDate};
 use rune::{Align, El, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row, spacer, text, text_input};
@@ -81,7 +82,7 @@ fn private_tab(s: &Shell, t: &Theme) -> El {
 }
 
 fn search_field(s: &Shell, t: &Theme) -> El {
-    let hint = format!("Search {} or enter an address", s.browser.prefs.search.name());
+    let hint = format!("Search {} or enter an address", s.browser.prefs.search_name());
     row()
         .key("search")
         .role("button")
@@ -453,6 +454,11 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
                         t,
                     ),
                 ),
+                (
+                    "Your own search engines",
+                    "Typed as a keyword and an address with %s in it. The keyword before a search uses that engine once.",
+                    engines(s, t),
+                ),
             ],
         ),
         (
@@ -603,6 +609,51 @@ fn settings(s: &Shell, t: &Theme) -> El {
         }
         if any { column } else { column.child(empty("No settings match.", t)) }
     })
+}
+
+fn engines(s: &Shell, t: &Theme) -> El {
+    let p = &s.browser.prefs;
+    let one = |engine: &SearchEngine| {
+        let used = p.engine.as_ref() == Some(&engine.keyword);
+        let remove = Command::RemoveEngine(engine.keyword.clone());
+        let label = format!("Remove {}", engine.name());
+        row()
+            .key(format!("engine-{}", engine.keyword))
+            .w_full()
+            .h(30.0)
+            .gap(8.0)
+            .center_y()
+            .child(text(engine.keyword.clone()).font(STRONG).color(t.text))
+            .child(text(engine.name()).font(LABEL).color(t.muted).grow(1.0).min_w(0.0).truncate())
+            .child(if used {
+                text("Used always").font(SMALL).color(t.accent)
+            } else {
+                chip("use-engine".to_owned(), "Use always", Command::UseEngine(engine.keyword.clone()), t)
+            })
+            .child(row_button("remove-engine", label, Glyph::Close, t.muted, remove, t))
+    };
+    let typing = field(&s.engine_edit, "engine", "Keyword and address", LABEL, t)
+        .grow(1.0)
+        .min_h(24.0)
+        .placeholder("w https://en.wikipedia.org/w/index.php?search=%s", t.muted)
+        .on_submit(|s: &mut Shell, tx: &mut Tx| s.run(Command::AddEngine, tx))
+        .on_edit(|s: &mut Shell| &mut s.engine_edit);
+    let field =
+        row().h(34.0).px(10.0).grow(1.0).min_w(0.0).center_y().radius(9.0).fill(t.field).border(1.0, t.hairline);
+    col()
+        .w(360.0)
+        .gap(4.0)
+        .children(p.engines.iter().map(one))
+        .child(row().w_full().gap(8.0).center_y().child(field.child(typing)).child(button(
+            "add-engine",
+            "Add",
+            t.text,
+            Command::AddEngine,
+            t,
+        )))
+        .children(
+            (!s.engine_says.is_empty()).then(|| text(s.engine_says).role("status").font(SMALL).color(t.danger).wrap()),
+        )
 }
 
 pub fn section(title: &str, t: &Theme) -> El {

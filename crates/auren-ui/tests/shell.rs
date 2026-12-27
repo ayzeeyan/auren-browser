@@ -79,6 +79,17 @@ fn ctrl_shift(rt: &mut Runtime<Shell>, c: char) {
     press(rt, Key::Command(c), Mods { cmd: true, shift: true, ..Mods::default() });
 }
 
+/// A press with keys held.
+fn click_with(rt: &mut Runtime<Shell>, key: &str, mods: Mods) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+    rt.physical_key_input_with_modifier(rune::PhysicalInput::Modifiers(mods), None, None, None);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.physical_key_input_with_modifier(rune::PhysicalInput::Modifiers(Mods::default()), None, None, None);
+    rt.frame(FRAME);
+    rest(rt);
+}
+
 fn plain(rt: &mut Runtime<Shell>, key: Key) {
     press(rt, key, Mods::default());
 }
@@ -853,22 +864,26 @@ fn site_permissions_are_listed_and_changed() {
 
 #[test]
 fn a_link_to_a_file_leaves_the_page_as_it_was() {
-    for download_first in [true, false] {
-        let (mut rt, log, id) = one_page();
-        let mut events = vec![EngineEvent::Failed("aborted".into()), arriving(1, DownloadState::Running)];
-        if download_first {
-            events.reverse();
-        }
-        tell(&mut rt, &log, id, EngineEvent::Started);
-        for event in events {
-            tell(&mut rt, &log, id, event);
-        }
-        assert_eq!(rt.state.browser().tab(id).unwrap().load, Load::Idle);
-        // A later failure is still a failure.
-        tell(&mut rt, &log, id, EngineEvent::Started);
-        tell(&mut rt, &log, id, EngineEvent::Failed("no such site".into()));
-        assert_eq!(rt.state.browser().tab(id).unwrap().load, Load::Failed("no such site".into()));
+    let (mut rt, log, id) = one_page();
+    let before = url(&rt);
+    tell(&mut rt, &log, id, EngineEvent::Committed(before.clone()));
+    drive(&mut rt, Command::Open(web("https://files.example/a.zip")));
+    // The engine calls the visit a failure, then says what it was and what is still on show.
+    for event in [
+        EngineEvent::Started,
+        EngineEvent::Failed("aborted".into()),
+        arriving(1, DownloadState::Running),
+        EngineEvent::Committed(before.clone()),
+        EngineEvent::Stopped,
+    ] {
+        tell(&mut rt, &log, id, event);
     }
+    assert_eq!(url(&rt), before, "the address is that of the page on show");
+    assert_eq!(rt.state.browser().tab(id).unwrap().load, Load::Idle);
+    // A later failure is still a failure.
+    tell(&mut rt, &log, id, EngineEvent::Started);
+    tell(&mut rt, &log, id, EngineEvent::Failed("no such site".into()));
+    assert_eq!(rt.state.browser().tab(id).unwrap().load, Load::Failed("no such site".into()));
 }
 
 #[test]
@@ -2228,4 +2243,63 @@ fn an_earlier_day_can_be_opened_and_goes_with_the_history() {
     drive(&mut rt, Command::Quit);
     let log = log.borrow();
     assert_eq!(log[log.len() - 2..], ["save", "finish"], "what is unsaved is on the disk before the process ends");
+}
+
+#[test]
+fn several_tabs_are_chosen_and_handled_together() {
+    let (mut rt, t) = with_tabs(6);
+    let key = |id: TabId| format!("tab-{}", id.get());
+    let ctrl = Mods { cmd: true, ..Mods::default() };
+    click_with(&mut rt, &key(t[1]), ctrl);
+    click_with(&mut rt, &key(t[3]), ctrl);
+    assert_eq!(rt.state.browser().active(), t[5], "choosing does not go there");
+    click_with(&mut rt, &key(t[3]), ctrl);
+    drive(&mut rt, Command::CloseChosen);
+    let left = |rt: &Runtime<Shell>| rt.state.browser().workspace().tabs().iter().map(|t| t.id()).collect::<Vec<_>>();
+    assert_eq!(left(&rt), [t[0], t[2], t[3], t[4]], "the active one and the chosen one went, the other stayed");
+    click(&mut rt, "note-undo");
+    assert_eq!(left(&rt).len(), 6);
+    // From the active one to another.
+    drive(&mut rt, Command::SelectTab(t[2]));
+    click_with(&mut rt, &key(t[4]), Mods { shift: true, ..Mods::default() });
+    drive(&mut rt, Command::GroupChosen);
+    plain(&mut rt, Key::Escape);
+    let grouped = rt.state.browser().workspace().tabs().iter().filter(|t| t.group().is_some()).count();
+    assert!(grouped >= 3, "{grouped}");
+    // Going somewhere, or Escape, lets go of the choice.
+    click_with(&mut rt, &key(t[0]), ctrl);
+    plain(&mut rt, Key::Escape);
+    let before = left(&rt).len();
+    drive(&mut rt, Command::CloseChosen);
+    assert_eq!(left(&rt).len(), before);
+    click_with(&mut rt, &key(t[0]), ctrl);
+    drive(&mut rt, Command::NewWorkspace);
+    drive(&mut rt, Command::CloseChosen);
+    assert_eq!(rt.state.browser().workspaces()[0].tabs().len(), before, "nothing out of sight is closed");
+}
+
+#[test]
+fn the_address_field_does_sums_and_searches_with_own_engines() {
+    let mut b = Browser::default();
+    b.navigate(b.active(), web("https://a.example")).unwrap();
+    b.prefs.add_engine(auren_core::SearchEngine::read("w https://wiki.example/?q=%s").unwrap()).unwrap();
+    let (mut rt, log) = with_engine(b);
+    log.borrow_mut().orders.clear();
+    ctrl(&mut rt, 'l');
+    type_text(&mut rt, "12 * 4");
+    assert!(rt.find("offer-1").is_some());
+    plain(&mut rt, Key::Down);
+    plain(&mut rt, Key::Enter);
+    assert!(log.borrow().orders.is_empty(), "the answer is copied and goes nowhere");
+    ctrl(&mut rt, 'l');
+    type_text(&mut rt, "w rust");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(url(&rt), "https://wiki.example/?q=rust");
+    drive(&mut rt, Command::UseEngine("w".into()));
+    ctrl(&mut rt, 'l');
+    type_text(&mut rt, "just words");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(url(&rt), "https://wiki.example/?q=just+words");
+    drive(&mut rt, Command::RemoveEngine("w".into()));
+    assert_eq!(rt.state.browser().prefs.search_name(), "DuckDuckGo");
 }

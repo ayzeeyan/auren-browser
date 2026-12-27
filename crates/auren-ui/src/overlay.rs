@@ -32,6 +32,8 @@ pub struct Menu {
     pub idle: bool,
     /// Opens beside the tab itself, for the keyboard.
     pub beside: bool,
+    /// How many tabs are chosen, if the tab is one of several.
+    pub chosen: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,11 +87,12 @@ impl MenuItem {
 
 impl Menu {
     pub fn new(kind: MenuKind, at: [f32; 2]) -> Self {
-        Self { kind, at, selected: None, muted: None, idle: false, beside: false }
+        Self { kind, at, selected: None, muted: None, idle: false, beside: false, chosen: 0 }
     }
 
     pub fn items(&self, b: &Browser) -> Vec<MenuItem> {
         match self.kind {
+            MenuKind::Tab(_) if self.chosen > 1 => chosen_items(self.chosen, b),
             MenuKind::Tab(id) => tab_items(id, self.muted, self.idle, b),
             MenuKind::Group(id) => group_items(id, b),
             MenuKind::Workspaces => workspace_items(b),
@@ -104,6 +107,22 @@ impl Menu {
             self.selected = Some((from + by).rem_euclid(len) as usize);
         }
     }
+}
+
+/// What can be done to several tabs at once.
+fn chosen_items(count: usize, b: &Browser) -> Vec<MenuItem> {
+    let mut items = vec![
+        MenuItem::new(format!("Group {count} tabs"), Command::GroupChosen),
+        MenuItem::new("Save as a workset", Command::KeepChosen),
+    ];
+    for (i, w) in b.workspaces().iter().filter(|w| w.id() != b.workspace().id()).enumerate() {
+        let mut item = MenuItem::new(format!("Move to {}", w.name()), Command::MoveChosen(w.id()));
+        item.divided = i == 0;
+        items.push(item);
+    }
+    items.push(MenuItem::new("Choose none", Command::ChooseNone).divided());
+    items.push(MenuItem::new(format!("Close {count} tabs"), Command::CloseChosen));
+    items
 }
 
 fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<MenuItem> {
@@ -352,7 +371,7 @@ fn finder_edit(s: &mut Shell) -> Option<&mut TextEdit> {
 fn finder_card(finder: &Finder, s: &Shell, t: &Theme) -> El {
     let b = &s.browser;
     let (label, hint) = match finder.mode {
-        FinderMode::Address => ("Address", format!("Search {} or enter an address", b.prefs.search.name())),
+        FinderMode::Address => ("Address", format!("Search {} or enter an address", b.prefs.search_name())),
         FinderMode::Palette => ("Command palette", "Search commands and tabs".to_owned()),
         FinderMode::Switch => ("Quick switch", "Go to a tab".to_owned()),
     };

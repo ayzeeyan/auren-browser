@@ -1,9 +1,7 @@
 //! The floating field behind the address bar and the command palette: what it offers, and for what
 //! typing. Drawing it is `overlay`'s job.
 
-use auren_core::{
-    Browser, InternalPage, Location, SearchProvider, SidebarMode, TabId, ThemePreference, display_url, resolve, site,
-};
+use auren_core::{Browser, InternalPage, Location, SidebarMode, TabId, ThemePreference, display_url, reckon, site};
 use rune::TextEdit;
 
 use crate::command::Command;
@@ -100,7 +98,7 @@ impl Finder {
     pub fn submit(&self, browser: &Browser) -> Option<Command> {
         match self.selected {
             Some(index) => self.offers(browser).into_iter().nth(index).map(|offer| offer.command),
-            None => resolve(&self.edit.text, browser.prefs.search).map(Command::Open),
+            None => browser.prefs.find(&self.edit.text).map(|(location, _)| Command::Open(location)),
         }
     }
 
@@ -121,8 +119,17 @@ impl Finder {
 
 fn address_offers(typed: &str, query: &str, untouched: bool, browser: &Browser) -> Vec<Offer> {
     let mut offers = Vec::with_capacity(MOST);
-    if !untouched && let Some(location) = resolve(typed, browser.prefs.search) {
-        offers.push(typed_offer(typed.trim(), location, browser.prefs.search));
+    if !untouched && let Some((location, searched)) = browser.prefs.find(typed) {
+        offers.push(typed_offer(typed.trim(), location, searched));
+    }
+    if let Some(answer) = reckon(typed).filter(|_| !untouched) {
+        offers.push(Offer {
+            rank: 0,
+            icon: Glyph::Check,
+            title: format!("= {answer}"),
+            detail: "Copy the answer".to_owned(),
+            command: Command::Copy(answer),
+        });
     }
     offers.extend(tab_offers(query, browser).take(3));
     // A page already open is offered as its tab, not again from the library.
@@ -160,13 +167,12 @@ fn address_offers(typed: &str, query: &str, untouched: bool, browser: &Browser) 
     offers
 }
 
-fn typed_offer(typed: &str, location: Location, search: SearchProvider) -> Offer {
-    let searching = location.url() == search.search_url(typed);
+fn typed_offer(typed: &str, location: Location, searched: Option<String>) -> Offer {
     Offer {
         rank: 0,
-        icon: if searching { Glyph::Search } else { Glyph::Globe },
-        title: if searching { typed.to_owned() } else { display_url(location.url()).to_owned() },
-        detail: if searching { format!("Search {}", search.name()) } else { "Open address".to_owned() },
+        icon: if searched.is_some() { Glyph::Search } else { Glyph::Globe },
+        title: if searched.is_some() { typed.to_owned() } else { display_url(location.url()).to_owned() },
+        detail: searched.map_or_else(|| "Open address".to_owned(), |name| format!("Search {name}")),
         command: Command::Open(location),
     }
 }

@@ -78,6 +78,17 @@ pub enum Command {
     Find,
     FindNext(bool),
     CloseFind,
+    Copy(String),
+    // Several tabs at once.
+    /// Adds a tab to the chosen ones, or takes it out.
+    ChooseTab(TabId),
+    /// Chooses every tab from the active one to this.
+    ChooseTo(TabId),
+    ChooseNone,
+    CloseChosen,
+    GroupChosen,
+    MoveChosen(WorkspaceId),
+    KeepChosen,
     // Workspaces.
     NewWorkspace,
     SelectWorkspace(WorkspaceId),
@@ -212,6 +223,11 @@ pub enum Command {
     SetMotion(Motion),
     SetStartup(Startup),
     SetSearch(SearchProvider),
+    /// Adds the search engine being typed.
+    AddEngine,
+    /// Searches with one of the person's own, by its keyword.
+    UseEngine(String),
+    RemoveEngine(String),
     SetClock(bool),
     SetShortcuts(bool),
     SetHome(Home),

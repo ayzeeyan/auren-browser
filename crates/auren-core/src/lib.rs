@@ -12,6 +12,7 @@ mod library;
 mod location;
 mod portable;
 mod prefs;
+mod reckon;
 mod rest;
 mod reveal;
 mod session;
@@ -26,9 +27,10 @@ pub use library::{Bookmark, Library, Visit};
 pub use location::{InternalPage, Location, SearchProvider, clean_link, display_url, resolve, site};
 pub use portable::{Portable, Taken};
 pub use prefs::{
-    Appearance, Dwell, Home, Layout, Linger, Material, Memory, Motion, Power, Preferences, Quality, Sense, SidebarMode,
-    Startup, ThemePreference, Tracking, WindowFrame,
+    Appearance, Dwell, Home, Layout, Linger, Material, Memory, Motion, Power, Preferences, Quality, SearchEngine,
+    Sense, SidebarMode, Startup, ThemePreference, Tracking, WindowFrame,
 };
+pub use reckon::reckon;
 pub use rest::{Idle, Rest};
 pub use reveal::{Phase, Reveal, Signals};
 pub use session::{LibraryFile, SessionFile};

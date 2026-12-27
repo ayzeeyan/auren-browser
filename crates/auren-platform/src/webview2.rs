@@ -42,6 +42,8 @@ pub struct WebView2 {
     version: String,
     runtime: Runtime,
     tabs: HashMap<TabId, Page>,
+    /// How many pages there have been.
+    lives: u64,
     /// Where pages are drawn when Windows can blur them. Without it they draw into Rune's own slots.
     scene: Option<Scene>,
     shared: Rc<RefCell<Shared>>,
@@ -60,6 +62,7 @@ enum Runtime {
 }
 
 struct Page {
+    life: u64,
     slot: NativeView,
     view: View,
     /// Where to go once there is a view.
@@ -84,6 +87,8 @@ struct Ready {
     bounds: Cell<[i32; 4]>,
     sheet: Option<Sheet>,
     guard: Option<Rc<Guard>>,
+    /// Whether the runtime shows a page, rather than the blank left by one that failed.
+    arrived: Rc<Cell<bool>>,
 }
 
 type ProfileOrder = Box<dyn FnOnce(&ICoreWebView2Profile)>;
@@ -111,12 +116,58 @@ struct Shared {
     /// Esc sends Auren's sidebar away instead of going to the page.
     escape: bool,
     /// Pages told to stop, whose visit then ends as if the connection had failed.
-    stopped: HashSet<TabId>,
-    events: VecDeque<(TabId, EngineEvent)>,
+    stopped: HashSet<Origin>,
+    /// Pages sent somewhere whose visit has not begun. What they still say is about the one before.
+    awaited: HashSet<Origin>,
+    /// Pages whose visit turned out to be a file to save.
+    files: HashSet<Origin>,
+    /// Pages whose visit failed, for news of the file that explains it.
+    failed: HashSet<Origin>,
+    events: VecDeque<(Origin, EngineEvent)>,
     environment: Option<Result<ICoreWebView2Environment>>,
-    controllers: Vec<(TabId, Result<ICoreWebView2CompositionController>)>,
+    controllers: Vec<(Origin, Result<ICoreWebView2CompositionController>)>,
     waker: Option<Waker>,
     window: Option<HWND>,
+}
+
+/// Which page something came from. A tab can have several one after the other, and late news of one that is
+/// gone must not be taken for the next one's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Origin {
+    tab: TabId,
+    life: u64,
+}
+
+impl Origin {
+    /// Not from a page.
+    const NONE: Self = Self { tab: TabId::NONE, life: 0 };
+}
+
+impl Shared {
+    fn tell(&mut self, from: Origin, event: EngineEvent) {
+        if !(self.awaited.contains(&from) && of_a_visit(&event)) {
+            self.events.push_back((from, event));
+        }
+    }
+
+    /// The page is being sent elsewhere, and nothing more about its last visit matters.
+    fn leave(&mut self, page: Origin) {
+        self.events.retain(|(from, event)| *from != page || !of_a_visit(event));
+        self.awaited.insert(page);
+    }
+
+    fn forget(&mut self, page: Origin) {
+        self.awaited.remove(&page);
+        self.stopped.remove(&page);
+        self.files.remove(&page);
+        self.failed.remove(&page);
+    }
+}
+
+/// Whether it tells how one visit is going, rather than something about the page as a whole.
+fn of_a_visit(event: &EngineEvent) -> bool {
+    use EngineEvent::{Committed, Failed, Finished, Icon, Started, Stopped, Title, Url};
+    matches!(event, Url(_) | Committed(_) | Title(_) | Icon(_) | Started | Finished | Stopped | Failed(_))
 }
 
 fn note(shared: &Rc<RefCell<Shared>>, change: impl FnOnce(&mut Shared)) {
@@ -143,6 +194,7 @@ impl WebView2 {
             version,
             runtime: Runtime::Idle,
             tabs: HashMap::new(),
+            lives: 0,
             scene: None,
             shared: Rc::default(),
             dark: None,
@@ -155,6 +207,10 @@ impl WebView2 {
             shield,
             power: None,
         })
+    }
+
+    fn origin(&self, tab: TabId) -> Origin {
+        Origin { tab, life: self.tabs.get(&tab).map_or(0, |page| page.life) }
     }
 
     fn page(&self, tab: TabId) -> Option<(&ICoreWebView2Controller, &ICoreWebView2)> {
@@ -228,8 +284,8 @@ impl WebView2 {
             Some(Err(error)) => self.runtime = Runtime::Failed(error.message()),
             None => {}
         }
-        for (tab, controller) in controllers {
-            self.adopt(tab, controller);
+        for (from, controller) in controllers {
+            self.adopt(from, controller);
         }
         self.run_errand();
         if matches!(self.runtime, Runtime::Idle) && (!self.tabs.is_empty() || self.shared.borrow().urgent) {
@@ -256,7 +312,9 @@ impl WebView2 {
                         self.scene = Scene::new(parent, scale).ok();
                     }
                     page.view = View::Creating;
-                    if let Err(error) = create(environment, parent, tab, page.private, &self.shared) {
+                    if let Err(error) =
+                        create(environment, parent, Origin { tab, life: page.life }, page.private, &self.shared)
+                    {
                         failures.push((tab, error.message()));
                     }
                 }
@@ -277,10 +335,15 @@ impl WebView2 {
         shared.profile = None;
         shared.clearing = 0;
         shared.downloads.clear();
+        shared.awaited.clear();
+        shared.stopped.clear();
+        shared.files.clear();
+        shared.failed.clear();
         for (&tab, page) in &mut self.tabs {
             page.view = View::None;
             page.pending = None;
-            shared.events.push_back((tab, EngineEvent::Failed("The page stopped working.".to_owned())));
+            let from = Origin { tab, life: page.life };
+            shared.tell(from, EngineEvent::Failed("The page stopped working.".to_owned()));
         }
     }
 
@@ -300,7 +363,7 @@ impl WebView2 {
             && !self.errand_asked
             && let Some(parent) = main_window()
         {
-            self.errand_asked = create(environment, parent, TabId::NONE, false, &self.shared).is_ok();
+            self.errand_asked = create(environment, parent, Origin::NONE, false, &self.shared).is_ok();
         }
     }
 
@@ -318,7 +381,16 @@ impl WebView2 {
             page.pending = None;
         }
         let text = format!("The web engine couldn’t start. {reason}");
-        self.shared.borrow_mut().events.push_back((tab, EngineEvent::Failed(text)));
+        self.say(tab, EngineEvent::Failed(text));
+    }
+
+    /// Something about a page that Auren found out itself.
+    fn say(&self, tab: TabId, event: EngineEvent) {
+        let from = self.origin(tab);
+        note(&self.shared, |s| {
+            s.awaited.remove(&from);
+            s.tell(from, event);
+        });
     }
 
     fn start(&self) -> Result<()> {
@@ -344,8 +416,19 @@ impl WebView2 {
     }
 
     /// Takes in a controller the runtime has finished making.
-    fn adopt(&mut self, tab: TabId, made: Result<ICoreWebView2CompositionController>) {
-        let ready = made.and_then(|composition| prepare(composition, tab, &self.shared));
+    fn adopt(&mut self, from: Origin, made: Result<ICoreWebView2CompositionController>) {
+        let tab = from.tab;
+        if from != Origin::NONE && self.origin(tab) != from {
+            // Its page closed while it was being made, whether or not the tab has another by now.
+            if let Ok(composition) = made
+                && let Ok(controller) = composition.cast::<ICoreWebView2Controller>()
+            {
+                // SAFETY: a live controller on its own thread, which nothing uses afterwards.
+                unsafe { controller.Close().ok() };
+            }
+            return;
+        }
+        let ready = made.and_then(|composition| prepare(composition, from, &self.shared));
         let mut ready = match ready {
             Ok(ready) if tab == TabId::NONE => {
                 self.meet_profile(&ready.core);
@@ -361,10 +444,7 @@ impl WebView2 {
             Ok(ready) => ready,
             Err(error) => return self.fail(tab, &error.message()),
         };
-        let Some(page) = self.tabs.get_mut(&tab) else {
-            // Its tab closed while it was being made.
-            return ready.close();
-        };
+        let Some(page) = self.tabs.get_mut(&tab) else { return ready.close() };
         if let Some(scene) = &self.scene {
             ready.sheet = scene.sheet().ok().filter(|sheet| {
                 // SAFETY: a live controller, and a visual of this thread that it keeps.
@@ -388,14 +468,15 @@ impl WebView2 {
         unsafe {
             ready.controller.SetZoomFactor(page.zoom).ok();
             ready.controller.SetIsVisible(page.visible).ok();
-            if let Some(url) = page.pending.take() {
-                ready.core.Navigate(&HSTRING::from(url)).ok();
-            }
         }
+        let lost = page.pending.take().is_some_and(|url| !go(&ready, &url, from, &self.shared));
         let (private, core) = (page.private, ready.core.clone());
         page.view = View::Ready(ready);
         if !private {
             self.meet_profile(&core);
+        }
+        if lost {
+            self.say(tab, EngineEvent::Failed(NOWHERE.to_owned()));
         }
     }
 
@@ -480,7 +561,12 @@ impl Engine for WebView2 {
     }
 
     fn navigate(&mut self, tab: TabId, slot: &NativeView, url: &str, private: bool) {
+        let lives = &mut self.lives;
         let page = self.tabs.entry(tab).or_insert_with(|| Page {
+            life: {
+                *lives += 1;
+                *lives
+            },
             slot: slot.clone(),
             view: View::None,
             pending: None,
@@ -488,15 +574,18 @@ impl Engine for WebView2 {
             visible: true,
             private,
         });
-        if let View::Ready(Ready { core, .. }) = &page.view {
-            // SAFETY: a live view on its own thread; the URL outlives the call.
-            unsafe { core.Navigate(&HSTRING::from(url)).ok() };
+        if let View::Ready(ready) = &page.view {
+            if !go(ready, url, Origin { tab, life: page.life }, &self.shared) {
+                self.say(tab, EngineEvent::Failed(NOWHERE.to_owned()));
+            }
         } else {
             page.pending = Some(url.to_owned());
         }
     }
 
     fn close(&mut self, tab: TabId) {
+        let from = self.origin(tab);
+        self.shared.borrow_mut().forget(from);
         if let Some(Page { view: View::Ready(ready), .. }) = self.tabs.remove(&tab) {
             ready.close();
             self.forget_profile();
@@ -526,9 +615,12 @@ impl Engine for WebView2 {
 
     fn stop(&mut self, tab: TabId) {
         if let Some((_, core)) = self.page(tab) {
-            self.shared.borrow_mut().stopped.insert(tab);
+            self.shared.borrow_mut().stopped.insert(self.origin(tab));
             // SAFETY: a live view on its own thread.
             unsafe { core.Stop().ok() };
+        } else if self.tabs.get_mut(&tab).is_some_and(|page| page.pending.take().is_some()) {
+            // The engine was still starting. The page has nothing to fall back on.
+            self.say(tab, EngineEvent::Failed(HALTED.to_owned()));
         }
     }
 
@@ -570,6 +662,7 @@ impl Engine for WebView2 {
     }
 
     fn pause(&mut self, tab: TabId) {
+        let from = self.origin(tab);
         let Some((_, core)) = self.page(tab) else { return };
         let Ok(core) = core.cast::<ICoreWebView2_3>() else { return };
         let shared = self.shared.clone();
@@ -582,7 +675,7 @@ impl Engine for WebView2 {
                 let shared = shared.clone();
                 let done = TrySuspendCompletedHandler::create(Box::new(move |status, paused| {
                     let event = EngineEvent::Paused { paused: status.is_ok() && paused, edited, scroll: [x, y] };
-                    note(&shared, |s| s.events.push_back((tab, event)));
+                    note(&shared, |s| s.tell(from, event));
                     Ok(())
                 }));
                 // SAFETY: as above. The runtime resumes the page when it is next made visible.
@@ -779,9 +872,9 @@ impl Engine for WebView2 {
     }
 
     fn pick(&mut self, tab: TabId) {
-        let shared = self.shared.clone();
+        let (shared, from) = (self.shared.clone(), self.origin(tab));
         if let Some(guard) = self.guard(tab) {
-            guard.pick(move |pick| note(&shared, |s| s.events.push_back((tab, EngineEvent::Picked(pick)))));
+            guard.pick(move |pick| note(&shared, |s| s.tell(from, EngineEvent::Picked(pick))));
         }
     }
 
@@ -864,9 +957,10 @@ impl Engine for WebView2 {
                 _ => note(&self.shared, |_| {}),
             }
             let (shared, tab) = (self.shared.clone(), placed.tab);
+            let from = self.origin(tab);
             let drags = shared.clone();
             targets.push(Target {
-                dragged: Rc::new(move |event| note(&drags, |s| s.events.push_back((tab, event)))),
+                dragged: Rc::new(move |event| note(&drags, |s| s.tell(from, event))),
                 tab,
                 rect,
                 live: placed.live,
@@ -877,8 +971,8 @@ impl Engine for WebView2 {
                 pressed: Rc::new(move || {
                     note(&shared, |s| {
                         s.typing = false;
-                        s.events.push_back((tab, EngineEvent::Pressed));
-                        s.events.push_back((tab, EngineEvent::Focused));
+                        s.tell(from, EngineEvent::Pressed);
+                        s.tell(from, EngineEvent::Focused);
                     })
                 }),
             });
@@ -920,7 +1014,8 @@ impl Engine for WebView2 {
                 guard.renew();
             }
             if let Some(tally) = guard.news() {
-                self.shared.borrow_mut().events.push_back((tab, EngineEvent::Blocked(tally)));
+                let from = Origin { tab, life: page.life };
+                self.shared.borrow_mut().tell(from, EngineEvent::Blocked(tally));
             }
         }
         let mut events = std::mem::take(&mut self.shared.borrow_mut().events);
@@ -928,16 +1023,17 @@ impl Engine for WebView2 {
             None | Some(Err(TryRecvError::Empty)) => {}
             Some(answer) => {
                 self.picture = None;
-                events.push_back((TabId::NONE, EngineEvent::Picture(answer.ok().flatten())));
+                events.push_back((Origin::NONE, EngineEvent::Picture(answer.ok().flatten())));
             }
         }
         events
             .into_iter()
-            .filter(|(tab, event)| {
-                // A download outlives the tab it began in.
-                self.tabs.contains_key(tab)
+            .filter(|(from, event)| {
+                // A download outlives the page it began in.
+                self.tabs.get(&from.tab).is_some_and(|page| page.life == from.life)
                     || matches!(event, EngineEvent::Download(_) | EngineEvent::Grants(_) | EngineEvent::Picture(_))
             })
+            .map(|(from, event)| (from.tab, event))
             .collect()
     }
 }
@@ -1070,7 +1166,7 @@ fn list_grants(profile: &ICoreWebView2Profile, shared: &Rc<RefCell<Shared>>) -> 
             }
         }
         // They belong to no tab.
-        note(&shared, |s| s.events.push_back((TabId::NONE, EngineEvent::Grants(grants))));
+        note(&shared, |s| s.tell(Origin::NONE, EngineEvent::Grants(grants)));
         Ok(())
     }));
     // SAFETY: a live profile on its own thread. COM keeps the handler.
@@ -1152,13 +1248,13 @@ fn watch(guard: &Rc<Guard>, core: &ICoreWebView2) -> Result<()> {
 
 /// Connects what a page tells about itself beyond navigation. Each part is missing from runtimes
 /// older than it, and the rest work without.
-fn connect_extras(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) {
+fn connect_extras(core: &ICoreWebView2, tab: Origin, arrived: Rc<Cell<bool>>, shared: &Rc<RefCell<Shared>>) {
     connect_menu(core, tab, shared).ok();
     connect_icon(core, tab, shared).ok();
     connect_sound(core, tab, shared).ok();
     connect_capture(core, tab, shared).ok();
     connect_full_screen(core, tab, shared).ok();
-    connect_downloads(core, tab, shared).ok();
+    connect_downloads(core, tab, arrived, shared).ok();
     connect_find(core, tab, shared).ok();
     refuse_other_programs(core).ok();
 }
@@ -1175,7 +1271,7 @@ fn refuse_other_programs(core: &ICoreWebView2) -> Result<()> {
 }
 
 /// Adds what Auren can do with a link to the menu the runtime shows for it.
-fn connect_menu(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+fn connect_menu(core: &ICoreWebView2, tab: Origin, shared: &Rc<RefCell<Shared>>) -> Result<()> {
     let shared = shared.clone();
     let mut token = 0;
     let asked = ContextMenuRequestedEventHandler::create(Box::new(move |core, args| {
@@ -1205,7 +1301,7 @@ fn connect_menu(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) 
         for (index, (label, event)) in offers.into_iter().enumerate() {
             let shared = shared.clone();
             let chosen = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
-                note(&shared, |s| s.events.push_back((tab, event.clone())));
+                note(&shared, |s| s.tell(tab, event.clone()));
                 Ok(())
             }));
             let mut token = 0;
@@ -1223,7 +1319,7 @@ fn connect_menu(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) 
     unsafe { core.cast::<ICoreWebView2_11>()?.add_ContextMenuRequested(&asked, &mut token) }
 }
 
-fn connect_icon(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+fn connect_icon(core: &ICoreWebView2, tab: Origin, shared: &Rc<RefCell<Shared>>) -> Result<()> {
     let core = core.cast::<ICoreWebView2_15>()?;
     let shared = shared.clone();
     let mut token = 0;
@@ -1232,7 +1328,7 @@ fn connect_icon(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) 
         let shared = shared.clone();
         let done = GetFaviconCompletedHandler::create(Box::new(move |status, stream| {
             let icon = status.ok().and(stream).and_then(|stream| icon::decode(&stream).ok());
-            note(&shared, |s| s.events.push_back((tab, EngineEvent::Icon(icon))));
+            note(&shared, |s| s.tell(tab, EngineEvent::Icon(icon)));
             Ok(())
         }));
         // SAFETY: a live page on its own thread.
@@ -1242,7 +1338,7 @@ fn connect_icon(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) 
     unsafe { core.add_FaviconChanged(&changed, &mut token) }
 }
 
-fn connect_sound(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+fn connect_sound(core: &ICoreWebView2, tab: Origin, shared: &Rc<RefCell<Shared>>) -> Result<()> {
     let core = core.cast::<ICoreWebView2_8>()?;
     let tell = |shared: Rc<RefCell<Shared>>| {
         move |core: Option<ICoreWebView2>, _| {
@@ -1255,7 +1351,7 @@ fn connect_sound(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>)
                 core.IsMuted(&mut muted)?;
             }
             let event = EngineEvent::Sound { playing: playing.as_bool(), muted: muted.as_bool() };
-            note(&shared, |s| s.events.push_back((tab, event)));
+            note(&shared, |s| s.tell(tab, event));
             Ok(())
         }
     };
@@ -1271,7 +1367,7 @@ fn connect_sound(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>)
 
 /// Notes a page that may be in a call. The runtime does not say when one ends, so this holds until
 /// the page goes elsewhere.
-fn connect_capture(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+fn connect_capture(core: &ICoreWebView2, tab: Origin, shared: &Rc<RefCell<Shared>>) -> Result<()> {
     let mut token = 0;
     let events = shared.clone();
     let asked = PermissionRequestedEventHandler::create(Box::new(move |_, args| {
@@ -1279,9 +1375,9 @@ fn connect_capture(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>
         let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
         // SAFETY: live arguments, written to a local. The runtime's own prompt decides.
         unsafe { args.PermissionKind(&mut kind)? };
-        note(&events, |s| s.events.push_back((tab, EngineEvent::Asking)));
+        note(&events, |s| s.tell(tab, EngineEvent::Asking));
         if matches!(kind, COREWEBVIEW2_PERMISSION_KIND_CAMERA | COREWEBVIEW2_PERMISSION_KIND_MICROPHONE) {
-            note(&events, |s| s.events.push_back((tab, EngineEvent::Capturing)));
+            note(&events, |s| s.tell(tab, EngineEvent::Capturing));
         }
         Ok(())
     }));
@@ -1290,7 +1386,7 @@ fn connect_capture(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>
     if let Ok(core) = core.cast::<ICoreWebView2_27>() {
         let events = shared.clone();
         let screen = ScreenCaptureStartingEventHandler::create(Box::new(move |_, _| {
-            note(&events, |s| s.events.push_back((tab, EngineEvent::Capturing)));
+            note(&events, |s| s.tell(tab, EngineEvent::Capturing));
             Ok(())
         }));
         // SAFETY: as above.
@@ -1299,7 +1395,7 @@ fn connect_capture(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>
     Ok(())
 }
 
-fn connect_full_screen(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+fn connect_full_screen(core: &ICoreWebView2, tab: Origin, shared: &Rc<RefCell<Shared>>) -> Result<()> {
     let shared = shared.clone();
     let mut token = 0;
     let changed = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |core, _| {
@@ -1307,14 +1403,14 @@ fn connect_full_screen(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Sha
         let mut on = BOOL::default();
         // SAFETY: a live page on its own thread, writing to a local.
         unsafe { core.ContainsFullScreenElement(&mut on)? };
-        note(&shared, |s| s.events.push_back((tab, EngineEvent::FullScreen(on.as_bool()))));
+        note(&shared, |s| s.tell(tab, EngineEvent::FullScreen(on.as_bool())));
         Ok(())
     }));
     // SAFETY: as above.
     unsafe { core.add_ContainsFullScreenElementChanged(&changed, &mut token) }
 }
 
-fn connect_find(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+fn connect_find(core: &ICoreWebView2, tab: Origin, shared: &Rc<RefCell<Shared>>) -> Result<()> {
     let tell = |shared: Rc<RefCell<Shared>>| {
         move |find: Option<ICoreWebView2Find>, _| {
             let Some(find) = find else { return Ok(()) };
@@ -1326,7 +1422,7 @@ fn connect_find(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) 
             }
             let whole = |n: i32| usize::try_from(n).unwrap_or(0);
             let event = EngineEvent::Matches { current: whole(current), count: whole(count) };
-            note(&shared, |s| s.events.push_back((tab, event)));
+            note(&shared, |s| s.tell(tab, event));
             Ok(())
         }
     };
@@ -1341,10 +1437,27 @@ fn connect_find(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) 
     }
 }
 
+/// A visit was to a file, which is being saved. The page from before is still there, if there was one.
+fn no_visit(core: &ICoreWebView2, tab: Origin, arrived: bool, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let from = if arrived { Some((source(core)?, title(core)?)) } else { None };
+    note(shared, |s| match from {
+        Some((url, title)) => {
+            s.tell(tab, EngineEvent::Committed(url));
+            s.tell(tab, EngineEvent::Title(title));
+            s.tell(tab, EngineEvent::Stopped);
+        }
+        None => s.tell(
+            tab,
+            EngineEvent::Failed("It is a file, and is saved instead. Downloads shows how far it is.".to_owned()),
+        ),
+    });
+    Ok(())
+}
+
 /// A download that can still go on.
 struct Going {
     operation: ICoreWebView2DownloadOperation,
-    tab: TabId,
+    tab: Origin,
     url: String,
     /// Some of it has come.
     begun: bool,
@@ -1355,12 +1468,21 @@ struct Going {
 /// How long the runtime has to go on with a download that broke off. It never says that it gave up.
 const GIVES_UP: Duration = Duration::from_secs(10);
 
-fn connect_downloads(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+fn connect_downloads(
+    core: &ICoreWebView2,
+    tab: Origin,
+    arrived: Rc<Cell<bool>>,
+    shared: &Rc<RefCell<Shared>>,
+) -> Result<()> {
     let core = core.cast::<ICoreWebView2_4>()?;
     let shared = shared.clone();
     let mut token = 0;
-    let starting = DownloadStartingEventHandler::create(Box::new(move |_, args| {
-        let Some(args) = args else { return Ok(()) };
+    let starting = DownloadStartingEventHandler::create(Box::new(move |core, args| {
+        let (Some(core), Some(args)) = (core, args) else { return Ok(()) };
+        shared.borrow_mut().files.insert(tab);
+        if shared.borrow().failed.contains(&tab) {
+            no_visit(&core, tab, arrived.get(), &shared)?;
+        }
         let mut token = 0;
         // SAFETY: a live download on its own thread. COM keeps the handlers.
         unsafe {
@@ -1449,7 +1571,7 @@ fn describe(d: &ICoreWebView2DownloadOperation, id: u64) -> Result<(Download, bo
 }
 
 /// Tells Auren how a download stands, and lets go of it once it has ended.
-fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: Origin, shared: &Rc<RefCell<Shared>>) -> Result<()> {
     let (event, broken) = describe(d, id)?;
     // One that has begun again is spoken for by the new one.
     if shared.borrow().downloads.get(&id).is_none_or(|going| going.operation != *d) {
@@ -1472,7 +1594,7 @@ fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: TabId, shared: &Rc<R
             going.begun |= begun;
             going.stalled = broken.then(Instant::now);
         }
-        s.events.push_back((tab, EngineEvent::Download(event)));
+        s.tell(tab, EngineEvent::Download(event));
     });
     Ok(())
 }
@@ -1480,7 +1602,7 @@ fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: TabId, shared: &Rc<R
 fn create(
     environment: &ICoreWebView2Environment,
     parent: HWND,
-    tab: TabId,
+    tab: Origin,
     private: bool,
     shared: &Rc<RefCell<Shared>>,
 ) -> Result<()> {
@@ -1503,8 +1625,53 @@ fn create(
     }
 }
 
+const HALTED: &str = "It was stopped before anything had come.";
+
+const NOWHERE: &str = "This address can’t be opened. Check it for typing errors.";
+
+/// Whether two addresses differ only after the `#`.
+fn same_page(one: &str, other: &str) -> bool {
+    let page = |url: &str| {
+        let url = url.split('#').next().unwrap_or_default();
+        let site = url.find("://").map_or(0, |at| at + 3);
+        let end = url[site..].find(['/', '?']).map_or(url.len(), |at| site + at);
+        let path = if end == url.len() { "/" } else { &url[end..] };
+        format!("{}{path}", url[..end].to_lowercase())
+    };
+    page(one) == page(other)
+}
+
+/// Sends a page to an address. Returns whether the runtime took it.
+fn go(ready: &Ready, url: &str, page: Origin, shared: &Rc<RefCell<Shared>>) -> bool {
+    let core = &ready.core;
+    // A jump within the page is no visit: the runtime says at most that the address changed.
+    let within = url.contains('#') && ready.arrived.get() && source(core).is_ok_and(|here| same_page(&here, url));
+    if within {
+        let title = title(core).unwrap_or_default();
+        // SAFETY: as below.
+        let went = unsafe { core.Navigate(&HSTRING::from(url)) }.is_ok();
+        note(shared, |s| {
+            s.tell(page, EngineEvent::Committed(url.to_owned()));
+            s.tell(page, EngineEvent::Title(title));
+            s.tell(page, EngineEvent::Stopped);
+        });
+        return went;
+    }
+    shared.borrow_mut().leave(page);
+    // SAFETY: a live view on its own thread; the URL outlives the call.
+    let went = unsafe { core.Navigate(&HSTRING::from(url)) }.is_ok();
+    if !went {
+        shared.borrow_mut().awaited.remove(&page);
+    }
+    went
+}
+
 /// Locks a new page down to what a browser needs and connects its events.
-fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<Ready> {
+fn prepare(
+    composition: ICoreWebView2CompositionController,
+    tab: Origin,
+    shared: &Rc<RefCell<Shared>>,
+) -> Result<Ready> {
     let controller: ICoreWebView2Controller = composition.cast()?;
     // SAFETY: everything here runs on the thread that owns these objects. Out-pointers are locals
     // that outlive each call, and COM holds the handlers for as long as it may call them.
@@ -1525,13 +1692,14 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
         let mut token = 0;
         let send = |event: fn() -> EngineEvent| {
             let shared = shared.clone();
-            move || note(&shared, |s| s.events.push_back((tab, event())))
+            move || note(&shared, |s| s.tell(tab, event()))
         };
 
         // The visit under way, so that news of one it replaced is not taken for its own.
         let visit = Rc::new(Cell::new(0));
         // Whether the runtime shows a page, rather than the blank left by one that failed.
         let arrived = Rc::new(Cell::new(false));
+        let here_now = arrived.clone();
 
         let started = send(|| EngineEvent::Started);
         let (begun, asked) = (visit.clone(), shared.clone());
@@ -1546,7 +1714,12 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                     let mut id = 0;
                     args.NavigationId(&mut id)?;
                     begun.set(id);
-                    asked.borrow_mut().stopped.remove(&tab);
+                    let mut asked = asked.borrow_mut();
+                    asked.stopped.remove(&tab);
+                    asked.awaited.remove(&tab);
+                    asked.files.remove(&tab);
+                    asked.failed.remove(&tab);
+                    drop(asked);
                     started();
                 } else {
                     args.SetCancel(true)?;
@@ -1557,15 +1730,21 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
         )?;
 
         let (events, here) = (shared.clone(), arrived.clone());
+        // The last visit that got as far as showing something.
+        let opened = Rc::new(Cell::new(0));
+        let open = opened.clone();
         core.add_ContentLoading(
             &ContentLoadingEventHandler::create(Box::new(move |core, args| {
                 let (Some(core), Some(args)) = (core, args) else { return Ok(()) };
                 let mut error = BOOL::default();
                 args.IsErrorPage(&mut error)?;
                 here.set(!error.as_bool());
+                let mut id = 0;
+                args.NavigationId(&mut id)?;
+                open.set(id);
                 if here.get() {
                     let event = EngineEvent::Committed(source(&core)?);
-                    note(&events, |s| s.events.push_back((tab, event)));
+                    note(&events, |s| s.tell(tab, event));
                 }
                 Ok(())
             })),
@@ -1591,11 +1770,21 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                 }
                 // A server's own error page is a page.
                 let stopped = events.borrow_mut().stopped.remove(&tab);
-                let event = if success.as_bool() || http >= 400 {
+                let well = success.as_bool() || http >= 400;
+                if !well && events.borrow().files.contains(&tab) {
+                    return no_visit(&core, tab, arrived.get(), &events);
+                }
+                let kept = arrived.get();
+                let event = if well {
                     EngineEvent::Finished
-                } else if stopped || status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
-                    EngineEvent::Stopped
+                } else if stopped
+                    || status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
+                    // It broke off midway, and what had come is on show.
+                    || (arrived.get() && opened.get() == id)
+                {
+                    if kept { EngineEvent::Stopped } else { EngineEvent::Failed(HALTED.to_owned()) }
                 } else {
+                    events.borrow_mut().failed.insert(tab);
                     EngineEvent::Failed(explain(status).to_owned())
                 };
                 // After a visit that came to nothing the page from before is still there, and its
@@ -1604,10 +1793,10 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                 let shown = if shown { Some((source(&core)?, title(&core)?)) } else { None };
                 note(&events, |s| {
                     if let Some((url, title)) = shown {
-                        s.events.push_back((tab, EngineEvent::Committed(url)));
-                        s.events.push_back((tab, EngineEvent::Title(title)));
+                        s.tell(tab, EngineEvent::Committed(url));
+                        s.tell(tab, EngineEvent::Title(title));
                     }
-                    s.events.push_back((tab, event));
+                    s.tell(tab, event);
                 });
                 Ok(())
             })),
@@ -1616,10 +1805,18 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
 
         let events = shared.clone();
         core.add_SourceChanged(
-            &SourceChangedEventHandler::create(Box::new(move |core, _| {
-                let Some(core) = core else { return Ok(()) };
+            &SourceChangedEventHandler::create(Box::new(move |core, args| {
+                let (Some(core), Some(args)) = (core, args) else { return Ok(()) };
                 let url = source(&core)?;
-                note(&events, |s| s.events.push_back((tab, EngineEvent::Url(url))));
+                let mut new = BOOL::default();
+                args.IsNewDocument(&mut new)?;
+                note(&events, |s| {
+                    // Within the page after all, so no visit will begin.
+                    if !new.as_bool() && s.awaited.remove(&tab) {
+                        s.tell(tab, EngineEvent::Stopped);
+                    }
+                    s.tell(tab, EngineEvent::Url(url));
+                });
                 Ok(())
             })),
             &mut token,
@@ -1630,7 +1827,7 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
             &DocumentTitleChangedEventHandler::create(Box::new(move |core, _| {
                 let Some(core) = core else { return Ok(()) };
                 let title = title(&core)?;
-                note(&events, |s| s.events.push_back((tab, EngineEvent::Title(title))));
+                note(&events, |s| s.tell(tab, EngineEvent::Title(title)));
                 Ok(())
             })),
             &mut token,
@@ -1644,11 +1841,11 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                 core.CanGoBack(&mut back)?;
                 core.CanGoForward(&mut forward)?;
                 let event = EngineEvent::History { back: back.as_bool(), forward: forward.as_bool() };
-                note(&events, |s| s.events.push_back((tab, event)));
+                note(&events, |s| s.tell(tab, event));
                 let events = events.clone();
                 let list = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |status, answer| {
                     if let Some(event) = status.ok().and_then(|()| trail(&answer)) {
-                        note(&events, |s| s.events.push_back((tab, event)));
+                        note(&events, |s| s.tell(tab, event));
                     }
                     Ok(())
                 }));
@@ -1675,7 +1872,7 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                     args.Uri(&mut url)?;
                     let url = take_pwstr(url);
                     let event = if input::shifted() { EngineEvent::Peek(url) } else { EngineEvent::OpenTab(url) };
-                    note(&events, |s| s.events.push_back((tab, event)));
+                    note(&events, |s| s.tell(tab, event));
                 }
                 Ok(())
             })),
@@ -1694,7 +1891,7 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                     note(&events, |s| s.lost = Some(generation));
                 } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
                     let event = EngineEvent::Failed("The page stopped working.".to_owned());
-                    note(&events, |s| s.events.push_back((tab, event)));
+                    note(&events, |s| s.tell(tab, event));
                 }
                 Ok(())
             })),
@@ -1719,7 +1916,7 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                 };
                 if let Some(command) = command {
                     args.SetHandled(true)?;
-                    note(&events, |s| s.events.push_back((tab, EngineEvent::Shortcut(command))));
+                    note(&events, |s| s.tell(tab, EngineEvent::Shortcut(command)));
                 }
                 Ok(())
             })),
@@ -1742,12 +1939,12 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
         )?;
         composition.add_CursorChanged(
             &CursorChangedEventHandler::create(Box::new(move |_, _| {
-                input::cursor_changed(tab);
+                input::cursor_changed(tab.tab);
                 Ok(())
             })),
             &mut token,
         )?;
-        connect_extras(&core, tab, shared);
+        connect_extras(&core, tab, here_now.clone(), shared);
         Ok(Ready {
             controller,
             composition,
@@ -1756,6 +1953,7 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
             bounds: Cell::new([0; 4]),
             sheet: None,
             guard: None,
+            arrived: here_now,
         })
     }
 }
@@ -1783,5 +1981,19 @@ fn explain(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
         }
         COREWEBVIEW2_WEB_ERROR_STATUS_REDIRECT_FAILED => "The site redirected in a way that couldn’t be followed.",
         _ => "The page couldn’t be loaded.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_page;
+
+    #[test]
+    fn only_what_follows_the_hash_may_differ() {
+        assert!(same_page("https://a.example/", "https://A.example#here"));
+        assert!(same_page("https://a.example/x?y=1#one", "https://a.example/x?y=1#two"));
+        assert!(!same_page("https://a.example/x?y=1", "https://a.example/x?y=2#two"));
+        assert!(!same_page("https://a.example/X", "https://a.example/x#a"));
+        assert!(!same_page("https://a.example/", "http://a.example/#a"));
     }
 }

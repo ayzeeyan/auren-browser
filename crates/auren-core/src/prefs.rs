@@ -3,7 +3,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::SearchProvider;
+use crate::location::encode;
+use crate::{Location, SearchProvider, resolve, site};
 
 /// What the user asked for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -409,6 +410,51 @@ impl Power {
     }
 }
 
+/// A search engine somebody added: `w https://en.wikipedia.org/w/index.php?search=%s`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchEngine {
+    /// Typed before what is looked for, it searches there.
+    pub keyword: String,
+    /// The address, with `%s` where what is looked for goes.
+    pub url: String,
+}
+
+impl SearchEngine {
+    const PLACE: &str = "%s";
+
+    /// Reads a keyword and an address.
+    pub fn read(typed: &str) -> Result<Self, &'static str> {
+        let (keyword, url) =
+            typed.trim().split_once(char::is_whitespace).ok_or("Type a keyword, a space and an address.")?;
+        let engine = Self { keyword: keyword.to_lowercase(), url: url.trim().to_owned() };
+        engine.check().map(|()| engine)
+    }
+
+    fn check(&self) -> Result<(), &'static str> {
+        if self.keyword.is_empty() || self.keyword.len() > 20 || !self.keyword.chars().all(char::is_alphanumeric) {
+            return Err("The keyword has to be one word of letters and digits.");
+        }
+        let (before, _) = self.url.split_once(Self::PLACE).ok_or("The address needs %s where the search goes.")?;
+        let secure = before.starts_with("https://") || before.starts_with("http://");
+        // What is looked for may not decide which site is asked.
+        let host = before.split_once("://").is_some_and(|(_, rest)| rest.contains(['/', '?']));
+        if !secure || !host || self.url.len() > 500 || Location::from_url(&self.url).is_none() {
+            return Err("The address has to begin with https:// and a site.");
+        }
+        Ok(())
+    }
+
+    /// The site it searches.
+    pub fn name(&self) -> String {
+        site(&self.url).to_owned()
+    }
+
+    fn search(&self, query: &str) -> Option<Location> {
+        Location::from_url(&self.url.replacen(Self::PLACE, &encode(query), 1))
+    }
+}
+
 /// Where the window was, in physical pixels: the frame it returns to when it is not maximized.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowFrame {
@@ -429,6 +475,10 @@ pub struct Preferences {
     pub motion: Motion,
     pub startup: Startup,
     pub search: SearchProvider,
+    /// Search engines the person added.
+    pub engines: Vec<SearchEngine>,
+    /// The keyword of the one used in place of `search`.
+    pub engine: Option<String>,
     pub clock: bool,
     /// Bookmarks and recent pages on new tabs.
     pub shortcuts: bool,
@@ -479,6 +529,8 @@ impl Default for Preferences {
             motion: Motion::default(),
             startup: Startup::default(),
             search: SearchProvider::default(),
+            engines: Vec::new(),
+            engine: None,
             clock: true,
             shortcuts: true,
             wallpaper: None,
@@ -530,6 +582,48 @@ impl Preferences {
         }
     }
 
+    pub const MOST_ENGINES: usize = 50;
+
+    /// The name searches go by.
+    pub fn search_name(&self) -> String {
+        self.own_engine().map_or_else(|| self.search.name().to_owned(), SearchEngine::name)
+    }
+
+    fn own_engine(&self) -> Option<&SearchEngine> {
+        let word = self.engine.as_ref()?;
+        self.engines.iter().find(|engine| engine.keyword == *word)
+    }
+
+    /// Turns what someone typed into a place to go, and says who is searched if it is a search.
+    pub fn find(&self, typed: &str) -> Option<(Location, Option<String>)> {
+        let typed = typed.trim();
+        if let Some((word, rest)) = typed.split_once(char::is_whitespace)
+            && let Some(engine) = self.engines.iter().find(|engine| engine.keyword.eq_ignore_ascii_case(word))
+        {
+            return Some((engine.search(rest)?, Some(engine.name())));
+        }
+        let location = resolve(typed, self.search)?;
+        if location.url() != self.search.search_url(typed) {
+            return Some((location, None));
+        }
+        match self.own_engine() {
+            Some(engine) => Some((engine.search(typed)?, Some(engine.name()))),
+            None => Some((location, Some(self.search.name().to_owned()))),
+        }
+    }
+
+    /// Adds a search engine, or changes the one with the same keyword.
+    pub fn add_engine(&mut self, engine: SearchEngine) -> Result<(), &'static str> {
+        engine.check()?;
+        let known = self.engines.iter().position(|known| known.keyword == engine.keyword);
+        match known {
+            Some(place) => self.engines[place] = engine,
+            None if self.engines.len() >= Self::MOST_ENGINES => return Err("There are too many already."),
+            None => self.engines.push(engine),
+        }
+        Ok(())
+    }
+
     /// The longest note kept.
     pub const MOST_NOTES: usize = 4000;
 
@@ -538,6 +632,9 @@ impl Preferences {
         if self.notes.len() > Self::MOST_NOTES {
             self.notes = self.notes.chars().take(Self::MOST_NOTES / 4).collect();
         }
+        self.engines.retain(|engine| engine.check().is_ok());
+        self.engines.truncate(Self::MOST_ENGINES);
+        self.engine = self.engine.take().filter(|word| self.engines.iter().any(|engine| engine.keyword == *word));
         self.sidebar_width = if self.sidebar_width.is_finite() {
             self.sidebar_width.clamp(Self::SIDEBAR_MIN, Self::SIDEBAR_MAX)
         } else {

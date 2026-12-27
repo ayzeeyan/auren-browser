@@ -174,22 +174,26 @@ impl SearchProvider {
             Self::Bing => "https://www.bing.com/search?q=",
             Self::Brave => "https://search.brave.com/search?q=",
         };
-        let mut url = String::with_capacity(base.len() + query.len());
-        url.push_str(base);
-        for byte in query.trim().bytes() {
-            match byte {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => url.push(byte as char),
-                b' ' => url.push('+'),
-                _ => {
-                    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-                    url.push('%');
-                    url.push(HEX[usize::from(byte >> 4)] as char);
-                    url.push(HEX[usize::from(byte & 15)] as char);
-                }
+        format!("{base}{}", encode(query))
+    }
+}
+
+/// Text as it goes into the query of an address.
+pub(crate) fn encode(query: &str) -> String {
+    let mut out = String::with_capacity(query.len());
+    for byte in query.trim().bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b' ' => out.push('+'),
+            _ => {
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                out.push('%');
+                out.push(HEX[usize::from(byte >> 4)] as char);
+                out.push(HEX[usize::from(byte & 15)] as char);
             }
         }
-        url
     }
+    out
 }
 
 /// Turns what someone typed into a place to go: an address if it reads as one, else a search.

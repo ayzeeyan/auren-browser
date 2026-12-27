@@ -612,6 +612,8 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         .hover(t.hover)
         .press(t.press)
         .on_press(runs(Command::SelectTab(id)))
+        .on_press_with(Mods { cmd: true, ..Mods::default() }, runs(Command::ChooseTab(id)))
+        .on_press_with(Mods { shift: true, ..Mods::default() }, runs(Command::ChooseTo(id)))
         .on_middle_press(runs(Command::CloseTab(id)))
         .on_secondary_press(move |s: &mut Shell, at: PointerPress, tx: &mut Tx| {
             s.open_menu(MenuKind::Tab(id), [at.x, at.y], tx);
@@ -628,7 +630,9 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         // Drawn within the group, as the selection is.
         item = item.w(s.browser.prefs.sidebar_width - 2.0 * (GUTTER + INDENT)).ml(INDENT).px(9.0);
     }
-    if active {
+    if s.chosen.contains(&id) {
+        item = item.fill(t.accent.alpha(0.14)).border(1.0, t.accent.alpha(0.55));
+    } else if active {
         item = item.hover(Color::TRANSPARENT);
     } else if beside {
         item = item.border(1.0, t.hairline);

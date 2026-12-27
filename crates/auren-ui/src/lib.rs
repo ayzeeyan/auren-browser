@@ -18,14 +18,14 @@ mod toolbar;
 mod widgets;
 mod worksets;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
     Arrangement, Browser, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Portable, Power,
-    Preferences, Quality, Rest as Due, Reveal, SessionFile, SidebarMode, Signals, Step, Tab, TabId, Taken,
-    ThemePreference, WindowFrame, Workset, WorkspaceId, clean_link, read_html, resolve, site, write_html,
+    Preferences, Quality, Rest as Due, Reveal, SearchEngine, SessionFile, SidebarMode, Signals, Step, Tab, TabId,
+    Taken, ThemePreference, WindowFrame, Workset, WorkspaceId, clean_link, read_html, site, write_html,
 };
 use rune::tok::motion;
 use rune::{
@@ -313,6 +313,11 @@ pub struct Shell {
     profile_says: String,
     /// Sessions of earlier days, read when the page that lists them opens.
     snapshots: Vec<(u64, SessionFile)>,
+    /// Tabs picked out to do something with together.
+    chosen: BTreeSet<TabId>,
+    /// The search engine being typed, and why it was not taken.
+    engine_edit: TextEdit,
+    engine_says: &'static str,
     /// Something wrong with the profile's files, until it is put away.
     alarm: Option<String>,
     shield: Shield,
@@ -637,7 +642,11 @@ impl Shell {
         // Closing many at once can be taken back in one go.
         let many = matches!(
             command,
-            Command::CloseOthers(_) | Command::CloseAfter(_) | Command::CloseDuplicates | Command::CloseGroup(_)
+            Command::CloseChosen
+                | Command::CloseOthers(_)
+                | Command::CloseAfter(_)
+                | Command::CloseDuplicates
+                | Command::CloseGroup(_)
         );
         let worth = |b: &Browser| b.all_tabs().filter(|tab| !tab.private() && !tab.location().is_new_tab()).count();
         let before = if many { worth(&self.browser) } else { 0 };
@@ -648,7 +657,10 @@ impl Shell {
         match command {
             Command::NewTab => drop(b.open_tab(Location::default())),
             Command::NewPrivateTab => drop(b.open_private_tab()),
-            Command::SelectTab(id) => drop(b.select_tab(id)),
+            Command::SelectTab(id) => {
+                self.chosen.clear();
+                b.select_tab(id).ok();
+            }
             Command::SelectRelative(offset) => b.select_relative(offset),
             Command::SelectIndex(index) => b.select_index(index),
             Command::SelectLast => b.select_last(),
@@ -797,6 +809,49 @@ impl Shell {
             Command::Stop => self.with_engine(|engine| engine.stop(front)),
             Command::Zoom(step) => self.zoom(front, step),
             Command::SetMuted(id, muted) => self.with_engine(|engine| engine.set_muted(id, muted)),
+            Command::Copy(text) => tx.copy(&text),
+            Command::ChooseTab(id) => {
+                if self.chosen.is_empty() {
+                    self.chosen.insert(active);
+                }
+                if !self.chosen.remove(&id) {
+                    self.chosen.insert(id);
+                }
+            }
+            Command::ChooseTo(id) => {
+                let tabs = b.workspace().tabs();
+                let at = |id| tabs.iter().position(|tab| tab.id() == id);
+                if let (Some(from), Some(to)) = (at(active), at(id)) {
+                    self.chosen = tabs[from.min(to)..=from.max(to)].iter().map(Tab::id).collect();
+                }
+            }
+            Command::ChooseNone => self.chosen.clear(),
+            Command::CloseChosen => {
+                for id in std::mem::take(&mut self.chosen) {
+                    b.close_tab(id).ok();
+                }
+            }
+            Command::GroupChosen => {
+                let chosen = std::mem::take(&mut self.chosen);
+                let mut ids =
+                    b.workspace().tabs().iter().map(Tab::id).filter(|id| chosen.contains(id)).collect::<Vec<_>>();
+                if let Some(group) = ids.first().and_then(|&first| b.new_group(first).ok()) {
+                    for id in ids.drain(1..) {
+                        b.set_group(id, Some(group)).ok();
+                    }
+                    self.start_rename(Named::Group(group), tx);
+                }
+            }
+            Command::MoveChosen(workspace) => {
+                for id in std::mem::take(&mut self.chosen) {
+                    b.move_to_workspace(id, workspace).ok();
+                }
+            }
+            Command::KeepChosen => {
+                let chosen = std::mem::take(&mut self.chosen);
+                let set = b.workset("Chosen tabs", |id| chosen.contains(&id));
+                self.keep_workset(set, tx);
+            }
             Command::CopyAddress(id) => {
                 if let Some(tab) = b.tab(id) {
                     tx.copy(tab.location().url());
@@ -823,7 +878,7 @@ impl Shell {
             }
             Command::PasteAndGo => tx.read_clipboard(|s: &mut Shell, content, tx| {
                 let line = content.text().trim().lines().next().unwrap_or_default();
-                if let Some(location) = resolve(line, s.browser.prefs.search).filter(|_| line.len() <= MOST_PASTED) {
+                if let Some((location, _)) = s.browser.prefs.find(line).filter(|_| line.len() <= MOST_PASTED) {
                     s.run(Command::Open(location), tx);
                     s.focus_page();
                 }
@@ -1297,7 +1352,22 @@ impl Shell {
             Command::SetTheme(theme) => self.set_theme(theme, tx),
             Command::SetMotion(motion) => b.prefs.motion = motion,
             Command::SetStartup(startup) => b.prefs.startup = startup,
-            Command::SetSearch(search) => b.prefs.search = search,
+            Command::SetSearch(search) => {
+                b.prefs.search = search;
+                b.prefs.engine = None;
+            }
+            Command::AddEngine => {
+                let added = SearchEngine::read(&self.engine_edit.text).and_then(|engine| b.prefs.add_engine(engine));
+                self.engine_says = added.err().unwrap_or_default();
+                if added.is_ok() {
+                    self.engine_edit = TextEdit::default();
+                }
+            }
+            Command::UseEngine(keyword) => b.prefs.engine = Some(keyword),
+            Command::RemoveEngine(keyword) => {
+                b.prefs.engines.retain(|engine| engine.keyword != keyword);
+                b.prefs.engine.take_if(|used| *used == keyword);
+            }
             Command::SetClock(on) => b.prefs.clock = on,
             Command::SetShortcuts(on) => b.prefs.shortcuts = on,
             Command::ChooseWallpaper => {
@@ -1542,6 +1612,7 @@ impl Shell {
         let mut menu = Menu::new(kind, at);
         if let MenuKind::Tab(id) = kind {
             menu.muted = self.pages.get(&id).map(|page| page.muted);
+            menu.chosen = if self.chosen.contains(&id) { self.chosen.len() } else { 0 };
             menu.idle = self.pages.contains_key(&id) && !self.shown().contains(&id);
         }
         self.overlay = Some(Overlay::Menu(menu));
@@ -2023,6 +2094,9 @@ impl Shell {
 
     /// Makes pages match tabs: loads what has come on screen, drops what has closed.
     fn sync_pages(&mut self) {
+        // Only what is in sight can be chosen, so that nothing is closed unseen.
+        let here = self.browser.workspace();
+        self.chosen.retain(|&id| here.tabs().iter().any(|tab| tab.id() == id));
         if self.engine.is_none() {
             return;
         }
@@ -2307,9 +2381,6 @@ impl Shell {
                         if let Some(page) = self.pages.get_mut(&id) {
                             page.became_file = true;
                         }
-                        if b.tab(id).is_some_and(|tab| matches!(tab.load, Load::Failed(_))) {
-                            b.set_load(id, Load::Idle).ok();
-                        }
                         self.downloads.push(download);
                         self.settle_peek();
                         self.sync_pages();
@@ -2357,8 +2428,9 @@ impl Shell {
             }
             EngineEvent::Stopped => drop(b.set_load(id, Load::Idle)),
             EngineEvent::Failed(reason) => {
-                let file = self.pages.get(&id).is_some_and(|page| page.became_file);
-                b.set_load(id, if file { Load::Idle } else { Load::Failed(reason) }).ok();
+                // The page from before is gone, and its icon with it.
+                self.icons.remove(&id);
+                b.set_load(id, Load::Failed(reason)).ok();
             }
             EngineEvent::History { back, forward } => drop(b.set_engine_history(id, back, forward)),
             EngineEvent::OpenTab(url) => {
@@ -2506,6 +2578,10 @@ fn on_key_capture(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.overlay.is_some() && event.key == Key::Escape {
         s.run(Command::Dismiss, tx);
+        return true;
+    }
+    if !s.chosen.is_empty() && event.key == Key::Escape {
+        s.run(Command::ChooseNone, tx);
         return true;
     }
     if (s.picking.is_some() || s.picked.is_some()) && event.key == Key::Escape {
