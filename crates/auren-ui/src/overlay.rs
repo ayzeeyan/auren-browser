@@ -3,12 +3,12 @@
 use auren_core::{Browser, TabId, Workspace, WorkspaceId};
 use rune::{Align, ChromeInsets, El, Side, TextEdit, Tx, col, el, row, text};
 
-use crate::Shell;
 use crate::command::Command;
 use crate::finder::{Finder, FinderMode};
 use crate::glyph::{Glyph, glyph};
-use crate::theme::{BODY, HEADING, INPUT, LABEL, RADIUS, SMALL, Theme};
+use crate::theme::{BODY, GUTTER, HEADING, INPUT, LABEL, RADIUS, SMALL, TOOLBAR_H, Theme};
 use crate::widgets::{button, field, hairline, keys, overlay, runs};
+use crate::{Shell, toolbar};
 
 pub enum Overlay {
     Finder(Box<Finder>),
@@ -158,16 +158,23 @@ pub fn view(s: &Shell, sidebar_w: f32, insets: ChromeInsets, t: &Theme) -> Optio
     let layer = || el().absolute(0.0, 0.0).w_full().h_full();
     Some(match s.overlay.as_ref()? {
         Overlay::Finder(finder) => {
+            // The address card opens over the address itself, wherever that is.
+            let beside = finder.mode == FinderMode::Address && !s.focus && toolbar::in_sidebar(s);
             let (scrim, top) = match finder.mode {
-                FinderMode::Address => (None, 5.0),
+                FinderMode::Address if beside => (None, TOOLBAR_H - 6.0),
+                FinderMode::Address => (None, 1.0),
                 FinderMode::Palette => (Some(t.scrim), 96.0),
             };
             let mut layer = layer()
                 .key("finder-layer")
-                .pl(sidebar_w + 24.0)
+                .pl(if beside { GUTTER - 6.0 } else { sidebar_w + 24.0 })
                 .pr(if finder.mode == FinderMode::Address { insets.trailing + 12.0 } else { 24.0 })
                 .pt(top)
-                .child(row().w_full().items_start().justify_center().child(finder_card(finder, &s.browser, t)));
+                .child({
+                    let line = row().w_full().items_start();
+                    let line = if beside { line } else { line.justify_center() };
+                    line.child(finder_card(finder, &s.browser, t))
+                });
             if let Some(scrim) = scrim {
                 layer = layer.fill(scrim);
             }

@@ -6,7 +6,7 @@ updates of its own.
 ## Now: phases 4A to 9B
 Order: 4A glass, 4B type and layout, 4C motion, 5A tab restore, 5B downloads and permissions, 5C groups,
 6A–C resources and benchmarks, 7A–B security and access, 8A features, 8B engine study, 9A–B release and review.
-**Current: 4C.** Done: 4A and 4B's first pass. The window is real Windows Acrylic with live pages in it;
+**Current: 5A.** Done: 4A, 4B's first pass, and 4C's travelling selection. The window is real Windows Acrylic with live pages in it;
 five materials, Reduce transparency, Inter, address and pinned tiles in the sidebar, or a top bar.
 - A transparent window needs `composition_topmost(true)`, or pages load without appearing.
 - Debug builds need the 8 MB stack set in `crates/auren-app/build.rs`.
@@ -14,7 +14,8 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
   with transparency turned off. It then shows a flat neutral colour.
 - Panels over pages are opaque. Rune's `backdrop_blur` sees only Rune's own drawing, and at 94% cover
   the page's text showed through (seen in the app).
-- Next: selection that travels between tabs, press and hover timing, then 5A. Internal pages still need
+- Rune springs sizes set with `animated_height`; absolute places and plain heights jump (measured in a test).
+- Next: 5A, history and scroll kept through unloading. Later in 4C: workspace switching, closing rows. Internal pages still need
   their own design pass (new tab, history, bookmarks). `reference.png` stays out of Git.
 
 ## Works, seen in the real app
@@ -28,7 +29,7 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
 - The portable package, run from another folder. No engine processes were left after any run.
 
 ## Tested only without a window
-Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. There are 70 tests.
+Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. There are 71 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.

@@ -298,6 +298,26 @@ fn split_view_shows_both_and_focus_follows_the_pointer() {
 }
 
 #[test]
+fn the_selection_travels_between_tabs_and_can_turn_back() {
+    let (mut rt, t) = with_tabs(6);
+    let y = |rt: &Runtime<Shell>| rt.presented("selection").unwrap().0[1];
+    let low = y(&rt);
+    let first = t[0];
+    rt.update(move |s, tx| s.run(Command::SelectTab(first), tx));
+    for _ in 0..4 {
+        rt.frame(FRAME);
+    }
+    let turn = y(&rt);
+    let last = t[5];
+    rt.update(move |s, tx| s.run(Command::SelectTab(last), tx));
+    rt.frame(FRAME);
+    assert!(y(&rt) < low && turn < low, "on its way from {low}, at {turn}");
+    assert!((y(&rt) - turn).abs() < (low - turn), "turns from where it was");
+    assert!(rest(&mut rt) < 0.6);
+    assert!((y(&rt) - low).abs() < 0.5);
+}
+
+#[test]
 fn pinned_tabs_make_a_grid_that_can_be_rearranged() {
     let (mut rt, t) = with_tabs(5);
     for id in &t {

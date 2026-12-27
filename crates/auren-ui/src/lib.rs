@@ -32,6 +32,9 @@ use finder::Finder;
 use overlay::{Menu, MenuKind, Overlay};
 use theme::Theme;
 
+/// Carries the selection from one tab to another.
+pub(crate) const SELECT: rune::Spring = rune::Spring::new(0.2, 0.0);
+
 const SIZE: (f32, f32) = (1280.0, 800.0);
 const MIN_SIZE: (f32, f32) = (720.0, 480.0);
 /// Changes settle for this long before they are saved, so a burst costs one write.

@@ -2,7 +2,8 @@
 
 use auren_core::{Preferences, Tab, TabId, Workspace};
 use rune::{
-    Cursor, Drag, El, Phase, PointerPress, ScrollSpec, Side, SurfaceFit, TextEdit, Tx, col, el, row, spacer, text,
+    Color, Cursor, Drag, El, Phase, PointerPress, ScrollSpec, Side, SurfaceFit, TextEdit, Tx, col, el, row, spacer,
+    text,
 };
 
 use crate::command::Command;
@@ -13,7 +14,7 @@ use crate::theme::{
     GUTTER, LABEL, RADIUS, RAIL_W, ROW_GAP, ROW_H, STRONG, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
 };
 use crate::widgets::{field, glass, row_button, runs};
-use crate::{Shell, TabDrag, toolbar};
+use crate::{SELECT, Shell, TabDrag, toolbar};
 
 pub fn width(prefs: &Preferences) -> f32 {
     if prefs.sidebar_open { prefs.sidebar_width } else { RAIL_W }
@@ -57,6 +58,16 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .shrink()
         .min_h(0.0)
         .scroll(ScrollSpec::default());
+    // One piece of glass for the whole list, so the selection travels instead of blinking.
+    if let Some(row) =
+        workspace.tabs().iter().filter(|tab| !tab.pinned()).position(|tab| tab.id() == workspace.active())
+    {
+        // Rune springs sizes, not places: a spacer above pushes the slab down.
+        let above =
+            el().key("selection-above").w_full().animated_height(row as f32 * (ROW_H + ROW_GAP), SELECT).shrink_by(0.0);
+        let slab = glass(el().key("selection").w_full().h(ROW_H).shrink_by(0.0).radius(RADIUS), t);
+        tabs = tabs.child(col().key("selection-track").absolute(0.0, 0.0).w_full().child(above).child(slab));
+    }
     for tab in workspace.tabs().iter().filter(|tab| !tab.pinned()) {
         tabs = tabs.child(tab_row(tab, s, open, t));
     }
@@ -205,7 +216,7 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         .child(site_icon(tab, s, active, t))
         .child(title);
     if active {
-        item = glass(item, t);
+        item = item.hover(Color::TRANSPARENT);
     } else if beside {
         item = item.border(1.0, t.hairline);
     }
