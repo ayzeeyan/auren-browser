@@ -53,9 +53,10 @@ pub fn floating(s: &Shell, height: f32, t: &Theme) -> El {
     let drawn = s.browser.tab(left).is_some_and(|tab| tab.location().is_web() && !matches!(tab.load, Load::Failed(_)));
     let surface = match s.frosted.get() {
         Some(_) if drawn => panel(el(), t).fill(t.frosted),
-        // Rune cannot blur its own drawing in a composed window, so over that the panel hides it.
-        Some(_) => panel(el(), t).fill(t.panel.alpha(1.0)),
-        None => panel(el(), t),
+        None if drawn => panel(el(), t),
+        // Rune cannot blur its own drawing in a composed window, so over that the panel hides it, also
+        // before the first web page has brought the glass.
+        _ => panel(el(), t).fill(t.panel.alpha(1.0)),
     };
     let panel = surface
         .key("panel")
