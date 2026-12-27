@@ -30,24 +30,31 @@ which is part of Windows 11.
   groups and a split together under a name to open again later.
 - Copying a link without its trackers, and keeping a site awake.
 - Windows' own glass around the page, in five tints, light or dark, or none.
+- Auren Shield keeps many advertisements and trackers from loading and hides the gaps, with a switch for each site, own rules,
+  and EasyList and EasyPrivacy if you turn them on. [What it can and cannot block](docs/SHIELD.md).
+- Immersive mode (`Ctrl Shift X`): nothing but the page, until the pointer reaches an edge.
+- Profiles with tabs, sign-ins and settings of their own; copies of earlier days to go back to; settings, worksets and tabs
+  as files to take along.
+- Shortcuts you can change, mouse gestures, own search engines, and sums and units in the address field.
 - Private tabs, tracking prevention, site permissions, bookmark folders with import and export.
 - One field for addresses, search, open tabs, bookmarks and history (`Ctrl L`), and a command
   palette (`Ctrl K`).
 - Find in page, zoom, print, downloads, full-screen video, tab sound and mute, focus mode.
 - Background tabs pause and later unload. The Resources page shows what each process uses.
 
-The About page (in the palette) lists every shortcut.
+The page Keyboard and gestures lists every shortcut and lets you change it.
 
 ## Your data
 
 Everything is in `%LOCALAPPDATA%\Auren Dev`: settings and open tabs in `session.json`, history, bookmarks and worksets in
-`library.json`, the icons of sites in `icons.bin`, cookies and caches in the `WebView2` folder. `AUREN_DATA` names
-another folder. Auren sends nothing anywhere itself. The WebView2
+`library.json`, the icons of sites in `icons.bin`, cookies and caches in the `WebView2` folder,
+Shield's rules in `Shield`, other profiles in `Profiles`. `AUREN_DATA` names another folder. Auren sends nothing about
+you anywhere; it fetches only the block lists you turn on. The WebView2
 runtime is Microsoft's: it checks addresses and downloads with SmartScreen, and follows Windows'
 diagnostic data setting.
 
 Auren saves no passwords and never opens a downloaded file.
 
-More in [docs/DEVELOPMENT-REPORT.md](docs/DEVELOPMENT-REPORT.md), [docs/SECURITY.md](docs/SECURITY.md),
+More in [docs/AUREN-0.2-FLUID-REPORT.md](docs/AUREN-0.2-FLUID-REPORT.md), [docs/SECURITY.md](docs/SECURITY.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ENGINE-OPTIONS.md](docs/ENGINE-OPTIONS.md)
 and [docs/PERFORMANCE.md](docs/PERFORMANCE.md).

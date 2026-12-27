@@ -4,16 +4,24 @@
 updates of its own.
 
 ## Now
-Phases 4A to 15 are done. DEVELOPMENT-REPORT.md tells of 4A to 9B, NEXT-REPORT.md of 10 to 15. The brief, AUREN-NEXT.md, and
-`reference.png` stay out of Git. Last code commit: `675e89e`. No task is pending and nothing blocks. Next: the list "To
-check by hand" in NEXT-REPORT.md.
+Phases 4A to 21B are done. AUREN-0.2-FLUID-REPORT.md tells of 16A to 21B, NEXT-REPORT.md of 10 to 15, DEVELOPMENT-REPORT.md of
+4A to 9B. The brief, AUREN-NEXT.md, and `reference.png` stay out of Git. Last code commit: `0bb84ea`. No task is pending and
+nothing blocks. Next: "Not checked" and "Next" in the 0.2 report.
 
-    .\scripts\verify.ps1            formatting, lints, 162 tests
+    .\scripts\verify.ps1            formatting, lints, 217 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
-    .\scripts\package.ps1           artifacts\package\Auren-portable.zip
+    .\scripts\package.ps1           artifacts\package\Auren-0.2-Fluid-portable.zip
 
 ## Things to know
+- Shield: SHIELD.md. `scripts/shield-fixture.mjs` is a page with advertisements that logs what reaches its server.
+- Visits: `Origin` in `webview2.rs` ties each event to a page and its life. `scripts/visit-fixture.mjs` breaks pages in every way
+  known so far. Go through it after touching navigation.
+- Rune ends the process without dropping `Shell`, so whatever has to be saved goes through `Shell::keep`.
+- The top 6 points of the window are Windows' for resizing. `EngineEvent::Rim` tells when the pointer is there.
+- Profiles are processes; `AUREN_PROFILE` names one by id. `in-use` in its folder is the claim.
+- `drive.ps1`: `film` and `cut` record the window (needs ffmpeg), `crashpage` ends page processes, `-Look TEXT` names the files of the
+  profile that hold a text, `-Exe` drives a packaged copy.
 - A transparent window needs `composition_topmost(true)`, or pages load without appearing.
 - Debug builds need the 8 MB stack set in `crates/auren-app/build.rs`.
 - Windows draws Acrylic only while the window has the focus, and not in Battery Saver, high contrast or
@@ -51,7 +59,7 @@ check by hand" in NEXT-REPORT.md.
 - 8A: bookmark folders, import and export of the usual HTML file, a zoom for each site, paste and go, closing duplicate
   tabs, a folded sidebar that hides until the pointer reaches the edge, and a new tab with favourites and an optional
   picture. `drive.ps1` takes `-Library` and has `hover:X,Y`.
-- Left out of 8A on purpose: shortcuts you can change, a workspace overview, tab previews and extensions. The palette
+- Left out of 8A on purpose: a workspace overview, tab previews and extensions. The palette
   reaches every command, previews would mean keeping pictures of pages, and ENGINE-OPTIONS.md covers extensions.
 - 8B: ENGINE-OPTIONS.md is the decision. Servo has no sandbox on Windows yet.
 - Groups lie on a tinted pane and a folded one shows its pages' icons. Icons of saved tabs and bookmarks are kept in
@@ -84,7 +92,7 @@ check by hand" in NEXT-REPORT.md.
 
 ## Tested only without a window
 Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. Importing
-and exporting bookmarks, folders, paste and go, closing duplicates. There are 162 tests.
+and exporting bookmarks, folders, paste and go, closing duplicates. There are 217 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.

@@ -4,6 +4,7 @@
 |---|---|
 | `auren-core` | Tabs, workspaces, split view, peeks, worksets, history, bookmarks, preferences, the saved session, and when a hidden sidebar shows (`reveal.rs`). No drawing, no engine. |
 | `auren-ui` | The interface, drawn with Rune, and the `Engine` trait. `Shell` is the whole state. |
+| `auren-shield` | Reading and matching the rules of the content blocker, and its lists. No engine, no drawing. See SHIELD.md. |
 | `auren-platform` | WebView2 behind `Engine`, mouse routing, site icons, process figures. The only unsafe code. |
 | `auren-app` | The executable: opens the profile, saves it, starts the window, runs the benchmark. `build.rs` adds the icon and version. |
 
@@ -56,6 +57,26 @@ sidebar, the session, history and the closed tabs go through workspaces, so none
 `Browser::tab` finds it, so everything an engine says about it works. Opening it as a tab moves it into
 the workspace under the same id, so its page goes on as it was.
 
+## Whose event it is
+
+The runtime reports late: a page that was left can still say that it failed or finished. `Origin` in
+`webview2.rs` marks every handler with the tab and the life of the view it was made for, and events of a life that is
+over are dropped. A visit that was asked for and has not begun is noted, so what the page before it still says
+does not count. The runtime reports no visit for a jump within a page (`#part`) and for a link that turns out to be a
+file; both are settled by Auren, so that nothing is left loading.
+
+## Profiles
+
+A profile is a folder: session, library, icons, Shield and WebView2 data. The first is the folder Auren always
+used; the others are under `Profiles`. Every open profile is a process of its own with an engine of its own, and
+claims its folder, so two never write to one. They keep things apart; they are not a lock.
+
+## Saving
+
+The interface hands over a copy, and a thread of its own encodes and writes it. If several wait, only the newest
+is written, and the library only if it changed. Files are replaced whole. The first start of a day keeps a copy of the
+session in `snapshots`.
+
 ## The life of a page
 
 | State | When | What it keeps |
@@ -78,6 +99,7 @@ frames from other sites or into editors that draw their own text.
 - Pages may navigate to `http`, `https` and, from a local page, `file`. Links to other programs are
   refused, in frames too. A website cannot open a tab on a local file.
 - Pop-ups nobody clicked for are dropped.
+- Shield uses the engine's own protocol from inside the process, for frames of other sites and beacons. No port is opened.
 - Certificate errors stop the page; there is no way past them yet. The runtime's sandbox, site
   isolation and SmartScreen are untouched.
 - Camera, microphone, location and similar are asked for by the runtime's own prompt. Auren never answers it.

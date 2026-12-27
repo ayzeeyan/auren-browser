@@ -59,8 +59,9 @@ YOUR DATA
   To keep it elsewhere, set the environment variable AUREN_DATA to a folder before starting.
 
 AUREN SHIELD
-  Blocks advertisements and trackers. No list comes with it: Auren asks once whether to fetch
-  EasyList and EasyPrivacy from easylist.to, and fetches nothing unless you turn one on.
+  Keeps many advertisements and trackers from loading, not all. Two short lists of Auren's own
+  come with it. EasyList, EasyPrivacy and Fanboy's Annoyances are fetched from easylist.to only
+  when you turn them on, under Settings, Auren Shield.
   SHIELD.txt says what it can and cannot block.
 
 KNOWN LIMITS
@@ -69,7 +70,7 @@ KNOWN LIMITS
   Do not make this your only browser yet.
 
 LICENCES
-  See THIRD-PARTY-LICENSES.txt. The WebView2 Runtime is Microsoft's and is not included.
+  See THIRD-PARTY-LICENSES.txt, which also says where the source of the MPL crates is. The WebView2 Runtime is Microsoft's and is not included.
 "@)
 $zip = Join-Path $out "Auren-$(($version -split '\.')[0..1] -join '.')-Fluid-portable.zip"
 if (Test-Path $zip) { Remove-Item $zip }

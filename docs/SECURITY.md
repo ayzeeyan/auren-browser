@@ -50,6 +50,25 @@ PASS means tested or seen; how is given. UNVERIFIED means the code says so and n
 | Sites kept awake are written down only when chosen, never from a private tab | PASS | Code and test |
 | The blur behind the sidebar is Windows' own; Auren never reads a page's pixels | PASS | Code |
 
+## The features of 0.2
+
+| | Result | How |
+|---|---|---|
+| Shield runs no script from a list, and offers no way past it | PASS | Rules with scripts are refused; unit tests |
+| Shield does not touch encryption: no proxy, no certificate. It answers what WebView2 asks | PASS | Code |
+| Lists come over checked HTTPS, without cookies, have a largest size, and a bad answer leaves the old one in use | PASS | Unit tests; fetched live |
+| The part picker gives back a selector and a count, never text or what is in fields | PASS | Code and test |
+| Shield's script runs in a world the page's scripts cannot see into | PASS | Code. A page can still measure that something is hidden |
+| The engine's protocol is used inside the process only, with no port open | PASS | Code: no debugging switch is passed |
+| A private tab adds nothing to Shield's totals | PASS | Live: 18 requests blocked, totals still 0 |
+| Nothing of a closed private tab is in the profile, the runtime's files included | PASS | Live: 0 files held the name of the site; the same with an ordinary tab: 4 |
+| Profiles share no cookies, history, settings or Shield | PASS | Live, two open at once, with a server that sets a cookie: the second sent none, and each visit was found only in its own profile's folder |
+| Sums in the address field are read by a small reader of their own. Nothing typed is run | PASS | Unit tests |
+| Own search engines are web addresses, and what is looked for cannot change the site asked | PASS | Unit tests |
+| Files to take along hold no history, cookies, private tabs or paths of this PC; one taken in is read as untrusted. The settings file does hold your notes and own search engines | PASS | Unit tests |
+| A certificate nobody vouches for: not opened, and no way past | PASS | Live, with a server of our own |
+| Mouse gestures listen in Auren's own window only | PASS | Code: no hook |
+
 ## Private tabs
 
 Ctrl Shift N opens one. Its page uses the runtime's InPrivate profile. On a runtime too old to have one,
@@ -69,7 +88,9 @@ the page fails; it never falls back to an ordinary page. Tabs opened from a priv
 
 - The icons of sites are kept in `icons.bin`, only of sites that a saved tab or a bookmark names already, and never from
   private tabs: PASS, by test. The file is read as untrusted: PASS, unit test.
-- Auren has no telemetry, account, sync or updater. It makes no requests of its own.
+- Auren has no telemetry, account, sync or updater. The one thing it asks for by itself is Shield's lists, from
+  easylist.to, only those the person turned on. The request carries the version that is here and nothing else.
+- Copies of earlier days (`snapshots`) hold open tabs and settings, never private tabs. Clearing history removes them.
 - **The runtime makes some.** SmartScreen, which is on, checks addresses and downloads with Microsoft.
   It was left on because it protects people from known bad sites. The runtime's other traffic is
   Microsoft's to describe and was not captured here.
@@ -81,6 +102,8 @@ the page fails; it never falls back to an ordinary page. Tabs opened from a priv
 
 ## Known gaps
 
+- Profiles keep things apart, not secret: whoever uses the Windows account can open them all.
+- Shield cannot block web sockets, and shared and service workers were not tried. See SHIELD.md.
 - Auren is not signed. Windows cannot tell people who made it.
 - The profile is as private as the Windows account. Bookmarks and history are plain files in it.
 - Removing one visit also removes the runtime's record of others within two minutes of it. Auren never

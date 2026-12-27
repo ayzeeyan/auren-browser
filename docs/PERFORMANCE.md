@@ -1,8 +1,8 @@
 # Performance
 
 Measured on 27 December 2026, release build, on an ASUS Vivobook S 14 (Core Ultra 7 255H, 16 GB, Intel graphics, 1920×1200 at 150%, 60 Hz),
-Windows 11, WebView2 159.0.4402.78. Other programs were open but nothing heavy was running. The first section is the
-newest, from commit `67eefb4`. The tables after it are older, from `5bd56cd`.
+Windows 11, WebView2 159.0.4402.78. Other programs were open but nothing heavy was running. The section on 0.2 is the
+newest, from `ca07336`. "Sleek mode" and what follows it are from `67eefb4`, and the tables after that from `5bd56cd`.
 
 "Private" is private committed memory, summed over every process of the browser and its engine. Working
 sets are given only for Auren's own process, because adding them up counts shared memory many times.
@@ -19,6 +19,49 @@ The first is Auren measuring itself; the last weighs any browser from outside. A
 Keep the desktop unlocked and leave the window uncovered: Windows slows down a window nobody can see. One series
 was thrown away for that, with every movement drawn as a single frame about 260 ms late. `benchmark.ps1` now
 keeps its window on top.
+
+## Version 0.2
+
+With `benchmark.ps1`: the interface six times, in two series an hour apart, Sleek mode and each number of tabs once.
+
+| | Before (`67eefb4`) | 0.2 |
+|---|---|---|
+| First frame, ms after process start | 189, 224, 243 | 170, 190, 193, 193, 204, 294 (the first after a build) |
+| Private memory at rest, no page, MB | 107–108 | 108–111 |
+| Processor at rest, 30 s | 0.00–0.05 % | 0.000 %, no frames |
+| Sidebar, between frames shown: median / 95 % / 99 %, ms | 16.7 / 16.7 / 16.7 | 16.7 / 16.7–17.0 / 16.7–33.2 |
+| Processor time a frame, median, ms | 2.1–2.4 | 2.5–3.4 in the first series, 2.0–2.2 in the second |
+| Switch tab, shown: median / 95 %, ms | 56–57 / 62–64 | 56–61 / 62–66 |
+| Sleek, reveal: first / last frame shown, median, ms | 31–34 / 760–762 | 39 / 762 |
+| 1 tab: loaded / closed, MB | 282 / 110 | 296 / 111 |
+| 15 tabs: loaded / one loaded, rest unloaded / all closed, MB | 727 / 433 / 111 | 730 / 445 / 112 |
+
+**Nothing here got faster, and nothing clearly slower.** The differences are as large as those between the two series. A few
+frames in a run come one refresh late. In five of the six runs one more frame is drawn 150–217 ms after a movement has ended, and
+the benchmark counts the wait before it as its longest gap; the movement itself ends when it should. What asks for that frame was
+not looked for.
+
+What did get cheaper is saving. With 2,000 visits, 5,000 bookmarks and 100 tabs, the interface waited 1.87 ms (95 %: 2.28) for
+each save; it now waits 0.07 ms (0.17), because encoding moved to the thread that writes. Measured by the ignored test
+`what_a_save_costs`, in release.
+
+Drawing the list without a window (ignored test `what_a_frame_costs`), median for a switch of tabs: 0.77 ms with 5 tabs, 1.22 with 50,
+6.53 with 500. Every row is laid out, seen or not, so many hundreds of tabs will be felt.
+
+### Shield
+
+Release, real lists of 27 December 2026.
+
+| | EasyList | EasyPrivacy |
+|---|---|---|
+| Text | 2.25 MB | 1.54 MB |
+| Compiling, on a thread of its own, once for each version | 48.8 ms | 27.1 ms |
+| Compiled | 4.08 MB | 2.69 MB |
+| Loading the compiled one at the start | 1.9 ms | not measured |
+| One request | 1.8 µs | 2.3 µs |
+
+A page with 500 small pictures from a server on this PC, 18 loads each: 1.50 s without Shield and 1.55 s with both lists
+(medians). Loads took from 0.66 to 4.5 s, so the difference proves little. Real pages were not timed.
 
 ## Sleek mode, over a live page
 
