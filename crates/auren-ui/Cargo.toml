@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 auren-core.workspace = true
+auren-shield.workspace = true
 chrono.workspace = true
 rune.workspace = true
 

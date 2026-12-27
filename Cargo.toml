@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/auren-core", "crates/auren-ui", "crates/auren-platform", "crates/auren-app"]
+members = ["crates/auren-core", "crates/auren-shield", "crates/auren-ui", "crates/auren-platform", "crates/auren-app"]
 
 [workspace.package]
 version = "0.2.0"
@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 auren-core = { path = "crates/auren-core" }
+auren-shield = { path = "crates/auren-shield" }
 auren-ui = { path = "crates/auren-ui" }
 auren-platform = { path = "crates/auren-platform" }
 

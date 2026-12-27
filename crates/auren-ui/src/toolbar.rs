@@ -3,13 +3,13 @@
 use auren_core::{InternalPage, Layout, Load, Location, Reveal, SidebarMode, Tab, Trust, display_url};
 use rune::{ChromeInsets, Color, El, Spring, Tx, el, row, text};
 
-use crate::Shell;
 use crate::command::{Command, ZoomStep};
 use crate::engine::DownloadState;
 use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph};
 use crate::theme::{ADDRESS, LABEL, SMALL, STRIP_H, TOOLBAR_H, Theme};
 use crate::widgets::{icon_button, row_button, runs, sunken};
+use crate::{Shell, shield};
 
 /// Whether the sidebar holds navigation and the address, rather than the bar above the page.
 pub fn in_sidebar(s: &Shell) -> bool {
@@ -84,6 +84,7 @@ pub fn strip(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
         .child(drag("drag-left"))
         .child(origin)
         .child(drag("drag-right"))
+        .children(shield::sign(s, "strip-shield", t))
         .children(coming(s).then(|| downloads(s, "arriving", t).size(28.0, 26.0)))
         .child(el().w(insets.trailing + 4.0).h(1.0))
 }
@@ -242,6 +243,7 @@ pub fn address(s: &Shell, t: &Theme) -> El {
                 .on_press(runs(Command::Zoom(ZoomStep::Reset)))
         }))
         .children(tab.private().then(|| text("Private").font(LABEL).color(t.accent).shrink_by(0.0)))
+        .children(web.then(|| shield::sign(s, "shield", t)).flatten())
         .children(web.then(|| bookmark(s, tab, t)));
     let field = sunken(field, t);
     if tab.load == Load::Loading { field.border(1.0, t.accent) } else { field }

@@ -166,6 +166,8 @@ pub const FONTS: &[&[u8]] = &[include_bytes!("../fonts/Inter.ttf")];
 pub const FAMILIES: (&str, &str) = ("Inter", "Cascadia Mono, Consolas");
 
 pub const CLOCK: TextStyle = TextStyle::new(76.0, 350.0).lh(84.0).tracking(-2.4);
+/// A number that is the point of a card.
+pub const FIGURE: TextStyle = TextStyle::new(24.0, 550.0).lh(30.0).tracking(-0.4);
 pub const CLOCK_LARGE: TextStyle = TextStyle::new(124.0, 300.0).lh(132.0).tracking(-5.0);
 /// The letter on a favourite's tile.
 pub const MONOGRAM: TextStyle = TextStyle::new(21.0, 600.0).lh(26.0).tracking(-0.3);

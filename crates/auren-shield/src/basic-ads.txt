@@ -1,0 +1,22 @@
+! Title: Auren basics, advertising
+! Written for Auren. Hosts whose only purpose is to serve or sell advertisements.
+||doubleclick.net^$third-party
+||googlesyndication.com^$third-party
+||googleadservices.com^$third-party
+||adnxs.com^$third-party
+||adsrvr.org^$third-party
+||amazon-adsystem.com^$third-party
+||criteo.com^$third-party
+||criteo.net^$third-party
+||casalemedia.com^$third-party
+||pubmatic.com^$third-party
+||rubiconproject.com^$third-party
+||openx.net^$third-party
+||outbrain.com^$third-party
+||taboola.com^$third-party
+||smartadserver.com^$third-party
+||adform.net^$third-party
+||teads.tv^$third-party
+||media.net^$third-party
+||advertising.com^$third-party
+||3lift.com^$third-party

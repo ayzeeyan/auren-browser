@@ -6,6 +6,7 @@ mod store;
 use std::time::Instant;
 
 use auren_core::Browser;
+use auren_shield::Shield;
 use auren_ui::{Opening, Shell};
 
 fn main() {
@@ -19,9 +20,11 @@ fn main() {
     }
     let glass = !browser.prefs.solid && browser.prefs.quality != auren_core::Quality::Performance;
     let opening = browser.window.map_or_else(|| Opening::Centered(auren_platform::work_area()), Opening::At);
+    let shield = Shield::open(store::data_dir().map(|dir| dir.join("Shield")), auren_platform::fetcher());
     let init = move || {
-        let engine = store::data_dir().and_then(|dir| auren_platform::engine(&dir.join("WebView2")));
+        let engine = store::data_dir().and_then(|dir| auren_platform::engine(&dir.join("WebView2"), shield.clone()));
         let mut shell = Shell::new(browser, store, engine);
+        shell.set_shield(shield);
         shell.set_icons(store::data_dir().map(|dir| store::icons(&dir)).unwrap_or_default());
         shell
     };

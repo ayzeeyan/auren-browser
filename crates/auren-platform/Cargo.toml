@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 auren-core.workspace = true
+auren-shield.workspace = true
 auren-ui.workspace = true
 rune.workspace = true
 serde.workspace = true
@@ -30,6 +31,7 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_DirectComposition",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
+    "Win32_Networking_WinHttp",
     "Win32_System_Com",
     "Win32_System_ProcessStatus",
     "Win32_System_Com_StructuredStorage",

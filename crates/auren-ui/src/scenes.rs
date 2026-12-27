@@ -107,6 +107,14 @@ pub const SCENES: &[Scene] = &[
         sample(s);
         playing(s);
     }),
+    ("shield", |s| {
+        shielded(s);
+        s.overlay = Some(crate::Overlay::Shield([20.0, 84.0]));
+    }),
+    ("shield-settings", |s| {
+        shielded(s);
+        s.show_page(InternalPage::Shield);
+    }),
     ("no-engine", |s| {
         sample(s);
         let id = s.browser.workspace().tabs()[0].id();
@@ -129,6 +137,27 @@ fn dark(s: &mut Shell) {
 
 fn light(s: &mut Shell) {
     s.browser.prefs.theme = ThemePreference::Light;
+}
+
+/// A page Shield blocked something on, with lists in use.
+fn shielded(s: &mut Shell) {
+    use auren_shield::{ListState, Settings, Shield};
+    sample(s);
+    let list =
+        |rules, skipped| ListState { enabled: true, updated: 1_782_000_000, rules, skipped, ..ListState::default() };
+    let mut settings = Settings::default();
+    settings.lists.insert("easylist".to_owned(), list(58_000, 1_900));
+    settings.lists.insert("easyprivacy".to_owned(), list(49_000, 300));
+    settings.rules = vec!["example.org##.promo".to_owned(), "||ads.example^".to_owned()];
+    settings.sites.insert("example.edu".to_owned());
+    s.shield = Shield::in_memory(settings);
+    let tabs = s.browser.workspace().tabs();
+    let id =
+        tabs.iter().find(|tab| tab.location().is_web() && !tab.pinned()).map_or(s.browser.active(), |tab| tab.id());
+    s.browser.select_tab(id).ok();
+    let hosts = [("ads.example", 9), ("pixel.example", 4), ("cdn.ads.example", 1)];
+    let hosts = hosts.map(|(host, times)| (host.to_owned(), times)).to_vec();
+    s.pages.entry(id).or_insert_with(crate::Page::new).tally = crate::Tally { blocked: 14, trackers: 4, hosts };
 }
 
 /// One tab plays and one is muted.

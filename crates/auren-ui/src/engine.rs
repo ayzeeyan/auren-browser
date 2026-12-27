@@ -59,6 +59,10 @@ pub enum EngineEvent {
     Capturing,
     /// It is asking for something, and Windows or the runtime is showing the question.
     Asking,
+    /// What Shield has blocked on the page so far.
+    Blocked(Tally),
+    /// A part of the page was pointed at to be hidden, or nothing was.
+    Picked(Option<Pick>),
     /// The right button is being dragged from one place in the window to another, in physical pixels, or
     /// no longer.
     Dragging(Option<([f32; 2], [f32; 2])>),
@@ -125,6 +129,24 @@ impl Direction {
             (false, _, false) => Self::Up,
         })
     }
+}
+
+/// What Shield blocked on one page. It is gone with the page.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tally {
+    pub blocked: u32,
+    /// Those of them a list of trackers names.
+    pub trackers: u32,
+    /// Where they were headed, and how many to each.
+    pub hosts: Vec<(String, u32)>,
+}
+
+/// A part of a page somebody pointed at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pick {
+    pub selector: String,
+    /// How many parts of the page it fits.
+    pub count: usize,
 }
 
 /// Straight RGBA pixels, rows from the top.
@@ -337,6 +359,15 @@ pub trait Engine {
 
     /// Whether dragging over a page with the right button is told as [`EngineEvent::Gesture`].
     fn set_gestures(&mut self, _on: bool) {}
+
+    /// Has the person point at a part of the page, told as [`EngineEvent::Picked`].
+    fn pick(&mut self, _tab: TabId) {}
+
+    /// Calls that off.
+    fn cancel_pick(&mut self, _tab: TabId) {}
+
+    /// Hides what a selector fits for as long as it is being considered.
+    fn try_hiding(&mut self, _tab: TabId, _selector: Option<&str>) {}
 
     /// Takes the keyboard back from whichever page has it.
     fn unfocus(&mut self);

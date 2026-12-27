@@ -33,9 +33,11 @@ use rune::{
     QuitReason, QuitResponse, Runtime, Shape, TextEdit, Titlebar, Tx, WakeKey, WindowPlacement, canvas, col, el, row,
 };
 
+use auren_shield::Shield;
 pub use command::{Command, ZoomStep};
 pub use engine::{
-    Direction, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed, Process,
+    Direction, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Pick, Placed, Process,
+    Tally,
 };
 use find::Find;
 use finder::{Finder, FinderMode};
@@ -141,6 +143,8 @@ struct Page {
     fresh: bool,
     /// To be closed once it has said where it was scrolled to.
     leaving: bool,
+    /// What Shield stopped it from loading.
+    tally: Tally,
 }
 
 /// How far a page off screen has been put to rest.
@@ -169,6 +173,7 @@ impl Page {
             capturing: false,
             fresh: true,
             leaving: false,
+            tally: Tally::default(),
         }
     }
 }
@@ -280,6 +285,15 @@ pub struct Shell {
     /// Until when the strip stays out by itself, to say whose page has come or is asking for something.
     announce: Option<f64>,
     flyout: sidebar::Flyout,
+    shield: Shield,
+    /// The rule being typed, and what came of the last thing done with rules.
+    rule: TextEdit,
+    shield_says: String,
+    /// The tab whose page was loaded under other settings than Shield has now.
+    stale_shield: Option<TabId>,
+    /// The tab something is being pointed at in, and what was chosen there.
+    picking: Option<TabId>,
+    picked: Option<(TabId, Pick)>,
     /// A drag with the right button, in physical pixels, and how many of them make a point.
     dragging: Option<([f32; 2], [f32; 2])>,
     density: std::cell::Cell<f32>,
@@ -396,7 +410,7 @@ fn bookmarks_count(n: usize) -> String {
 
 impl Drop for Shell {
     fn drop(&mut self) {
-        self.save();
+        self.keep();
     }
 }
 
@@ -408,6 +422,11 @@ impl Shell {
         shell.engine = engine;
         shell.sync_pages();
         shell
+    }
+
+    /// Gives the interface the Shield the engine goes by.
+    pub fn set_shield(&mut self, shield: Shield) {
+        self.shield = shield;
     }
 
     /// Hands over the icons kept from before.
@@ -477,7 +496,14 @@ impl Shell {
             tx.focus("confirm/cancel", false);
             return;
         }
-        self.overlay = None;
+        // What is set in Shield's panel shows in the panel.
+        let stays = matches!(
+            command,
+            Command::SetShieldHere(_) | Command::PauseShield(_) | Command::GetShieldLists | Command::SetShieldLevel(_)
+        ) && matches!(self.overlay, Some(Overlay::Shield(_)));
+        if !stays {
+            self.overlay = None;
+        }
         self.apply(command, tx);
     }
 
@@ -866,6 +892,7 @@ impl Shell {
                         }
                     }
                     Some(Undo::Removed(index, set)) => b.library.restore_workset(index, set),
+                    Some(Undo::Hidden(rule)) => self.shield.remove_rule(&rule),
                     Some(Undo::Closed(count)) => {
                         for _ in 0..count {
                             b.reopen_tab();
@@ -976,7 +1003,10 @@ impl Shell {
             Command::SetGrant(origin, permission, allowed) => {
                 self.with_engine(|engine| engine.set_grant(&origin, permission, allowed));
             }
-            Command::Quit => tx.quit(),
+            Command::Quit => {
+                self.keep();
+                tx.quit();
+            }
 
             Command::ToggleSidebar => match b.prefs.sidebar() {
                 mode if mode.hides() && self.reveal.shown() => self.hide_sidebar(tx),
@@ -1002,15 +1032,88 @@ impl Shell {
                 let before = self.before_immersive.replace(b.prefs.sidebar()).unwrap_or(SidebarMode::Pinned);
                 self.set_sidebar(if leave { before } else { SidebarMode::Immersive }, tx);
             }
+            Command::ShowShield if b.active_tab().location().is_web() => {
+                self.overlay = Some(Overlay::Shield(self.under_address()));
+                tx.motion(motion::SNAP);
+            }
             Command::ShowShield => self.show_page(InternalPage::Shield),
+            Command::SetShieldHere(on) => self.set_shield_here(on, false),
+            Command::PauseShield(paused) => self.set_shield_here(!paused, true),
+            Command::SetShieldSite(site, excepted) => self.shield.set_site(&site, excepted),
+            Command::SetShieldLevel(level) => {
+                self.shield.set_level(level);
+                self.stale_shield = Some(active);
+            }
+            Command::SetShieldParts(parts) => self.shield.set_custom(parts),
+            Command::SetShieldList(id, on) => self.shield.set_list(id, on),
+            Command::GetShieldLists => {
+                for id in ["easylist", "easyprivacy"] {
+                    self.shield.set_list(id, true);
+                }
+            }
+            Command::UpdateShieldLists => self.shield.update(),
+            Command::SetShieldRefresh(on) => self.shield.set_refresh(on),
+            Command::AddShieldRule => {
+                self.shield_says = match self.shield.add_rule(&self.rule.text) {
+                    Ok(()) => {
+                        self.rule = TextEdit::default();
+                        String::new()
+                    }
+                    Err(refused) => refused.says().to_owned(),
+                };
+            }
+            Command::RemoveShieldRule(rule) => self.shield.remove_rule(&rule),
+            Command::ImportShieldRules => {
+                let options = FileDialogOptions::new().filter("Rules", &["txt"]).add_to_recent(false);
+                tx.open_file(options, |s: &mut Shell, answer, _| {
+                    if let Ok(Some(path)) = answer {
+                        s.shield_says = s.import_rules(&path);
+                    }
+                });
+            }
+            Command::ExportShieldRules => {
+                let mut options = FileDialogOptions::new().filter("Rules", &["txt"]).add_to_recent(false);
+                options.file_name = Some("Auren Shield rules.txt".to_owned());
+                tx.save_file(options, |s: &mut Shell, answer, _| {
+                    if let Ok(Some(path)) = answer {
+                        let rules = &s.shield.look().settings.rules;
+                        let text = format!("! Title: My rules from Auren Shield\n{}\n", rules.join("\n"));
+                        s.shield_says = match std::fs::write(&path, text) {
+                            Ok(()) => "Saved.".to_owned(),
+                            Err(error) => format!("The rules could not be saved. {error}"),
+                        };
+                    }
+                });
+            }
+            Command::ResetShieldCounts => self.shield.reset_counts(),
+            Command::PickElement => {
+                if self.pages.contains_key(&active) && !b.active_tab().private() {
+                    self.picking = Some(active);
+                    self.with_engine(|engine| {
+                        engine.pick(active);
+                        engine.focus(active);
+                    });
+                }
+            }
+            Command::KeepPick => {
+                if let Some((id, pick)) = self.picked.take()
+                    && let Some(site) = self.browser.tab(id).and_then(|tab| auren_shield::site_of(tab.location().url()))
+                {
+                    let rule = format!("{site}##{}", pick.selector);
+                    if self.shield.add_rule(&rule).is_ok() {
+                        self.can_undo(Undo::Hidden(rule), tx);
+                    }
+                    self.with_engine(|engine| engine.try_hiding(id, None));
+                    self.focus_page();
+                }
+            }
+            Command::DropPick => {
+                self.drop_pick();
+                self.focus_page();
+            }
             Command::HideSidebar => self.hide_sidebar(tx),
             Command::ShowSite if b.active_tab().location().is_web() => {
-                let at = if toolbar::in_sidebar(self) {
-                    let [x, y] = sidebar::origin(self);
-                    [x + theme::GUTTER, y + theme::TOOLBAR_H + 36.0]
-                } else {
-                    [self.site_at.get(), theme::TOOLBAR_H - 4.0]
-                };
+                let at = self.under_address();
                 self.open_menu(MenuKind::Site, at, tx);
             }
             Command::ShowSite => {}
@@ -1131,6 +1234,9 @@ impl Shell {
             }
         }
         if self.browser.active() != active {
+            if self.picking.is_some() || self.picked.is_some() {
+                self.drop_pick();
+            }
             self.asking = None;
             self.filter = TextEdit::default();
             self.show_active(tx);
@@ -1182,6 +1288,55 @@ impl Shell {
             Err(keymap::Refused::Taken(action)) => {
                 self.answer = format!("{spelled} is already used for “{}”.", action.name);
             }
+        }
+    }
+
+    fn drop_pick(&mut self) {
+        if let Some(id) = self.picking.take() {
+            self.with_engine(|engine| engine.cancel_pick(id));
+        }
+        if let Some((id, _)) = self.picked.take() {
+            self.with_engine(|engine| engine.try_hiding(id, None));
+        }
+    }
+
+    /// Where what belongs to the address opens.
+    fn under_address(&self) -> [f32; 2] {
+        let shown = !self.sleek() || self.reveal.mounted();
+        if toolbar::in_sidebar(self) && shown {
+            let [x, y] = sidebar::origin(self);
+            [x + theme::GUTTER, y + theme::TOOLBAR_H + 36.0]
+        } else if toolbar::in_sidebar(self) {
+            [12.0, theme::STRIP_H]
+        } else {
+            [self.site_at.get(), theme::TOOLBAR_H - 4.0]
+        }
+    }
+
+    /// Turns Shield on or off for the site being shown. A private tab's site is never written down.
+    fn set_shield_here(&mut self, on: bool, for_now: bool) {
+        let tab = self.browser.active_tab();
+        let Some(site) = auren_shield::site_of(tab.location().url()) else { return };
+        if for_now || tab.private() {
+            self.shield.pause(&site, !on);
+        } else {
+            self.shield.pause(&site, false);
+            self.shield.set_site(&site, !on);
+        }
+        self.stale_shield = Some(tab.id());
+    }
+
+    fn import_rules(&self, path: &Path) -> String {
+        const MOST: u64 = 2 * 1024 * 1024;
+        if std::fs::metadata(path).is_ok_and(|file| file.len() > MOST) {
+            return "The file is too large to be rules of your own.".to_owned();
+        }
+        match std::fs::read_to_string(path) {
+            Ok(text) => match self.shield.add_rules(&text) {
+                (added, 0) => format!("Added {added}."),
+                (added, refused) => format!("Added {added}. {refused} could not be used."),
+            },
+            Err(error) => format!("The file could not be read. {error}"),
         }
     }
 
@@ -1480,6 +1635,16 @@ impl Shell {
         if self.store.is_some() && self.unsaved_since.is_none() {
             self.unsaved_since = Some(tx.clock());
             tx.wake_after(Duration::from_secs_f64(SAVE_AFTER));
+        }
+    }
+
+    /// Writes everything that is still unwritten. The process ends without dropping anything, so this has to be
+    /// called on the way out.
+    fn keep(&mut self) {
+        self.save();
+        // With what was blocked since they were last written.
+        if let Err(error) = self.shield.save_now() {
+            eprintln!("auren: Shield's settings could not be saved: {error}");
         }
     }
 
@@ -1882,6 +2047,10 @@ impl Shell {
                 }
             }
             EngineEvent::Started => {
+                self.shield.tend();
+                self.stale_shield.take_if(|tab| *tab == id);
+                self.picking.take_if(|tab| *tab == id);
+                self.picked.take_if(|(tab, _)| *tab == id);
                 b.set_load(id, Load::Loading).ok();
                 if let Some(page) = self.pages.get_mut(&id) {
                     page.became_file = false;
@@ -1934,6 +2103,22 @@ impl Shell {
                 // Whoever is asked something has to see who asks.
                 if self.browser.active() == id || self.peeking() == Some(id) {
                     self.announce(tx);
+                }
+                return;
+            }
+            EngineEvent::Blocked(tally) => {
+                if let Some(page) = self.pages.get_mut(&id) {
+                    page.tally = tally;
+                }
+                return;
+            }
+            EngineEvent::Picked(pick) => {
+                if self.picking.take_if(|tab| *tab == id).is_some()
+                    && let Some(pick) = pick
+                {
+                    let selector = pick.selector.clone();
+                    self.picked = Some((id, pick));
+                    self.with_engine(|engine| engine.try_hiding(id, Some(&selector)));
                 }
                 return;
             }
@@ -2182,6 +2367,10 @@ fn on_key_capture(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
         s.run(Command::Dismiss, tx);
         return true;
     }
+    if (s.picking.is_some() || s.picked.is_some()) && event.key == Key::Escape {
+        s.run(Command::DropPick, tx);
+        return true;
+    }
     if s.reveal.shown() && event.key == Key::Escape && s.tab_drag.is_none() {
         s.run(Command::HideSidebar, tx);
         return true;
@@ -2227,6 +2416,7 @@ fn on_key(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
 /// Closing the window would end downloads, so it asks. Windows shutting down is never held up.
 fn on_quit(s: &mut Shell, reason: QuitReason, tx: &mut Tx) -> QuitResponse {
     if reason.is_session_end() || !s.downloading() {
+        s.keep();
         return QuitResponse::Quit;
     }
     s.run(Command::Quit, tx);
@@ -2401,6 +2591,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     root = root.children(sidebar::flyout(s, &t)).children(trail(s, cx.window_size(), &t));
     root = root.children(peek::view(s, cx.window_size(), &t));
     root = root.children(worksets::note(s, cx.window_size(), &t));
+    root = root.children(shield::picking(s, cx.window_size(), &t));
     match overlay::view(s, sidebar_w, cx.window_size().1, cx.chrome_insets(), &t) {
         Some(overlay) => root.child(overlay),
         None => root,
@@ -2474,7 +2665,13 @@ pub fn app(init: impl FnOnce() -> Shell + 'static, opening: Opening, glass: bool
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         scenes: scenes::SCENES,
-        setup: Some(|s, waker| s.with_engine(|engine| engine.attach(waker))),
+        setup: Some(|s, waker| {
+            s.shield.on_change({
+                let waker = waker.clone();
+                move || waker()
+            });
+            s.with_engine(|engine| engine.attach(waker));
+        }),
         poll: Some(poll),
         on_key: Some(on_key),
         ..AppSpec::new("Auren", size, Shell::default, view)

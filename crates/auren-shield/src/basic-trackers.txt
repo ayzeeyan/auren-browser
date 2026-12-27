@@ -1,0 +1,24 @@
+! Title: Auren basics, tracking
+! Written for Auren. Hosts whose only purpose is to measure or follow people across sites.
+||google-analytics.com^$third-party
+||scorecardresearch.com^$third-party
+||quantserve.com^$third-party
+||hotjar.com^$third-party
+||mouseflow.com^$third-party
+||fullstory.com^$third-party
+||mixpanel.com^$third-party
+||segment.io^$third-party
+||bluekai.com^$third-party
+||demdex.net^$third-party
+||krxd.net^$third-party
+||rlcdn.com^$third-party
+||chartbeat.com^$third-party
+||chartbeat.net^$third-party
+||branch.io^$third-party
+||crwdcntrl.net^$third-party
+||agkn.com^$third-party
+||moatads.com^$third-party
+||clarity.ms^$third-party
+||bat.bing.com^$third-party
+||connect.facebook.net/*/fbevents.js$script,third-party
+||analytics.tiktok.com^$third-party

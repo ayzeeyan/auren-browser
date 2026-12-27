@@ -1,0 +1,21 @@
+[package]
+name = "auren-shield"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# MPL-2.0. Without "single-thread", so rules can be compiled away from the window.
+adblock = { version = "0.14", default-features = false, features = [
+    "css-validation",
+    "debug-info",
+    "embedded-domain-resolver",
+    "full-regex-handling",
+] }
+addr = { version = "0.15", default-features = false, features = ["psl"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -9,7 +9,7 @@ use crate::glyph::{Glyph, glyph};
 use crate::keymap::shown;
 use crate::theme::{BODY, GUTTER, HEADING, INPUT, LABEL, RADIUS, SMALL, STRONG, TOOLBAR_H, Theme};
 use crate::widgets::{button, field, hairline, keys, overlay, row_button, runs};
-use crate::{Shell, sidebar, toolbar};
+use crate::{Shell, shield, sidebar, toolbar};
 use auren_core::{clean_link, site};
 
 pub enum Overlay {
@@ -17,6 +17,8 @@ pub enum Overlay {
     Menu(Menu),
     /// Asks before running a command that cannot simply be undone.
     Confirm(Command),
+    /// What Shield did on the page, opening here.
+    Shield([f32; 2]),
 }
 
 pub struct Menu {
@@ -329,13 +331,14 @@ pub fn view(s: &Shell, sidebar_w: f32, height: f32, insets: ChromeInsets, t: &Th
             layer
         }
         Overlay::Menu(menu) => layer().key("menu-layer").child(menu_card(menu, height, &s.browser, t)),
+        Overlay::Shield(at) => layer().key("shield-layer").children(shield::panel(s, *at, height, insets, t)),
         Overlay::Confirm(command) => {
             layer().key("confirm-layer").fill(t.scrim).center().child(confirm_card(command, &s.browser, t))
         }
     })
 }
 
-fn dismiss(s: &mut Shell, tx: &mut Tx) {
+pub fn dismiss(s: &mut Shell, tx: &mut Tx) {
     s.run(Command::Dismiss, tx);
 }
 

@@ -30,11 +30,14 @@ pub enum Undo {
     Removed(usize, Workset),
     /// How many tabs were closed at once.
     Closed(usize),
+    /// A rule that hides something, as Shield keeps it.
+    Hidden(String),
 }
 
 impl Undo {
     fn says(&self) -> String {
         match self {
+            Self::Hidden(_) => "Hidden on this site from now on".to_owned(),
             Self::Closed(count) => format!("Closed {}", tabs(*count)),
             Self::Opened(name, opened) => match (opened.added.len(), opened.already) {
                 (0, _) => format!("{name} was open already"),

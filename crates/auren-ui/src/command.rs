@@ -5,6 +5,7 @@ use auren_core::{
     Dwell, GroupId, Home, InternalPage, Layout, Linger, Location, Material, Memory, Motion, Power, Quality,
     SearchProvider, Sense, SidebarMode, Startup, TabId, ThemePreference, Tracking, WorkspaceId,
 };
+use auren_shield::{Level, Parts};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -150,8 +151,31 @@ pub enum Command {
     ToggleSleek,
     /// Goes to Immersive mode, or back to how the sidebar was.
     ToggleImmersive,
-    /// Opens what Shield does on the site being shown.
+    /// Opens what Shield did on the page being shown.
     ShowShield,
+    /// Turns Shield on or off for the site being shown: for good, or in a private tab until Auren closes.
+    SetShieldHere(bool),
+    /// Has Shield leave the site being shown alone until Auren closes.
+    PauseShield(bool),
+    SetShieldSite(String, bool),
+    SetShieldLevel(Level),
+    SetShieldParts(Parts),
+    /// Uses a list, by its id, fetching it if it is not here.
+    SetShieldList(&'static str, bool),
+    /// Uses the two lists that matter most.
+    GetShieldLists,
+    UpdateShieldLists,
+    SetShieldRefresh(bool),
+    /// Adds the rule being typed.
+    AddShieldRule,
+    RemoveShieldRule(String),
+    ImportShieldRules,
+    ExportShieldRules,
+    ResetShieldCounts,
+    /// Has the person point at something on the page to hide.
+    PickElement,
+    KeepPick,
+    DropPick,
     /// Sends a sidebar that is out over the page away again.
     HideSidebar,
     SetDwell(Dwell),

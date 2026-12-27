@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use auren_core::{Location, TabId, Tracking, clean_link};
+use auren_shield::Shield;
 use auren_ui::{
     Command, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed, Process,
 };
@@ -22,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GW_OWNER, GetWi
 use windows::core::{BOOL, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Result};
 
 use crate::glass::{Scene, Shape, Sheet};
+use crate::guard::Guard;
 use crate::icon;
 use crate::input::{self, Target};
 use crate::keys;
@@ -43,6 +45,9 @@ pub struct WebView2 {
     /// Where pages are drawn when Windows can blur them. Without it they draw into Rune's own slots.
     scene: Option<Scene>,
     shared: Rc<RefCell<Shared>>,
+    shield: Shield,
+    /// Which of Shield's rules the pages go by.
+    edition: u64,
 }
 
 enum Runtime {
@@ -77,6 +82,7 @@ struct Ready {
     bound: Cell<u64>,
     bounds: Cell<[i32; 4]>,
     sheet: Option<Sheet>,
+    guard: Option<Rc<Guard>>,
 }
 
 type ProfileOrder = Box<dyn FnOnce(&ICoreWebView2Profile)>;
@@ -124,7 +130,7 @@ fn note(shared: &Rc<RefCell<Shared>>, change: impl FnOnce(&mut Shared)) {
 }
 
 impl WebView2 {
-    pub fn new(data: &Path) -> Option<Self> {
+    pub fn new(data: &Path, shield: Shield) -> Option<Self> {
         let mut version = PWSTR::null();
         // SAFETY: `version` receives a string this function then owns and frees.
         let version = unsafe {
@@ -144,12 +150,21 @@ impl WebView2 {
             errand: None,
             errand_asked: false,
             picture: None,
+            edition: shield.edition(),
+            shield,
         })
     }
 
     fn page(&self, tab: TabId) -> Option<(&ICoreWebView2Controller, &ICoreWebView2)> {
         match &self.tabs.get(&tab)?.view {
             View::Ready(ready) => Some((&ready.controller, &ready.core)),
+            _ => None,
+        }
+    }
+
+    fn guard(&self, tab: TabId) -> Option<&Rc<Guard>> {
+        match &self.tabs.get(&tab)?.view {
+            View::Ready(ready) => ready.guard.as_ref(),
             _ => None,
         }
     }
@@ -360,6 +375,12 @@ impl WebView2 {
         if let (Some(folder), Ok(profile)) = (&self.folder, profile(&ready.core)) {
             // SAFETY: a live profile on its own thread.
             unsafe { profile.SetDefaultDownloadFolderPath(folder).ok() };
+        }
+        // Before the first address, so that nothing is asked for unseen.
+        let news = self.shared.clone();
+        ready.guard = Guard::new(&ready.core, self.shield.clone(), page.private, move || note(&news, |_| {})).ok();
+        if let Some(guard) = &ready.guard {
+            watch(guard, &ready.core).ok();
         }
         // SAFETY: live objects on their own thread; the URL outlives the call.
         unsafe {
@@ -750,6 +771,25 @@ impl Engine for WebView2 {
         input::set_gestures(on);
     }
 
+    fn pick(&mut self, tab: TabId) {
+        let shared = self.shared.clone();
+        if let Some(guard) = self.guard(tab) {
+            guard.pick(move |pick| note(&shared, |s| s.events.push_back((tab, EngineEvent::Picked(pick)))));
+        }
+    }
+
+    fn cancel_pick(&mut self, tab: TabId) {
+        if let Some(guard) = self.guard(tab) {
+            guard.cancel_pick();
+        }
+    }
+
+    fn try_hiding(&mut self, tab: TabId, selector: Option<&str>) {
+        if let Some(guard) = self.guard(tab) {
+            guard.try_out(selector);
+        }
+    }
+
     fn claim_escape(&mut self, claim: bool) {
         self.shared.borrow_mut().escape = claim;
     }
@@ -865,6 +905,17 @@ impl Engine for WebView2 {
         }
         drop(shared);
         self.advance();
+        let edition = self.shield.edition();
+        let changed = std::mem::replace(&mut self.edition, edition) != edition;
+        for (&tab, page) in &self.tabs {
+            let View::Ready(Ready { guard: Some(guard), .. }) = &page.view else { continue };
+            if changed {
+                guard.renew();
+            }
+            if let Some(tally) = guard.news() {
+                self.shared.borrow_mut().events.push_back((tab, EngineEvent::Blocked(tally)));
+            }
+        }
         let mut events = std::mem::take(&mut self.shared.borrow_mut().events);
         match self.picture.as_ref().map(Receiver::try_recv) {
             None | Some(Err(TryRecvError::Empty)) => {}
@@ -1074,6 +1125,22 @@ fn start_find(core: &ICoreWebView2, text: &str) -> Result<()> {
         options.SetSuppressDefaultFindDialog(true)?;
         find.Start(&options, &FindStartCompletedHandler::create(Box::new(|_| Ok(()))))
     }
+}
+
+/// Tells the guard of each page that arrives. Called after `prepare`, whose handlers so come first.
+fn watch(guard: &Rc<Guard>, core: &ICoreWebView2) -> Result<()> {
+    let weak = Rc::downgrade(guard);
+    let arrived = ContentLoadingEventHandler::create(Box::new(move |core, args| {
+        let (Some(guard), Some(core), Some(args)) = (weak.upgrade(), core, args) else { return Ok(()) };
+        let mut error = BOOL::default();
+        // SAFETY: live arguments on their own thread, writing to a local.
+        unsafe { args.IsErrorPage(&mut error)? };
+        guard.arrive(if error.as_bool() { String::new() } else { source(&core)? });
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: a live page on its own thread. COM keeps the handler.
+    unsafe { core.add_ContentLoading(&arrived, &mut token) }
 }
 
 /// Connects what a page tells about itself beyond navigation. Each part is missing from runtimes
@@ -1674,7 +1741,15 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
             &mut token,
         )?;
         connect_extras(&core, tab, shared);
-        Ok(Ready { controller, composition, core, bound: Cell::new(0), bounds: Cell::new([0; 4]), sheet: None })
+        Ok(Ready {
+            controller,
+            composition,
+            core,
+            bound: Cell::new(0),
+            bounds: Cell::new([0; 4]),
+            sheet: None,
+            guard: None,
+        })
     }
 }
 

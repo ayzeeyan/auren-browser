@@ -3,8 +3,10 @@
 use auren_core::{
     Appearance, Browser, InternalPage, Layout, Load, Location, Memory, SidebarMode, TabId, ThemePreference, Tracking,
 };
+use auren_shield::Shield;
 use auren_ui::{
-    Command, Download, DownloadState, Engine, EngineEvent, Grant, Opening, Permission, Placed, Process, Shell, app,
+    Command, Download, DownloadState, Engine, EngineEvent, Grant, Opening, Permission, Pick, Placed, Process, Shell,
+    Tally, app,
 };
 use rune::{Env, Key, KeyEvent, Mods, NativeView, Runtime, Waker};
 use std::cell::RefCell;
@@ -445,6 +447,15 @@ impl Engine for Fake {
     }
     fn forget_trails(&mut self) {
         self.note("forget-trails".into());
+    }
+    fn pick(&mut self, tab: TabId) {
+        self.note(format!("pick {}", tab.get()));
+    }
+    fn cancel_pick(&mut self, tab: TabId) {
+        self.note(format!("cancel-pick {}", tab.get()));
+    }
+    fn try_hiding(&mut self, tab: TabId, selector: Option<&str>) {
+        self.note(format!("hide {} {}", tab.get(), selector.unwrap_or("nothing")));
     }
     fn scroll_to(&mut self, tab: TabId, [x, y]: [i32; 2]) {
         self.note(format!("scroll {} {x} {y}", tab.get()));
@@ -1991,4 +2002,107 @@ fn closing_many_tabs_can_be_undone() {
     assert_eq!(rt.state.browser().workspace().tabs().len(), 1);
     click(&mut rt, "note-undo");
     assert_eq!(rt.state.browser().workspace().tabs().len(), 6);
+}
+
+/// A page with a Shield whose handle the test keeps.
+fn shielded() -> (Runtime<Shell>, Rc<RefCell<Log>>, TabId, Shield) {
+    let (mut rt, log, id) = one_page();
+    let shield = Shield::in_memory(auren_shield::Settings::default());
+    let given = shield.clone();
+    rt.update(move |s: &mut Shell, _| s.set_shield(given));
+    rt.frame(FRAME);
+    (rt, log, id, shield)
+}
+
+#[test]
+fn shield_shows_what_it_blocked_and_can_be_turned_off_for_a_site() {
+    let (mut rt, log, id, shield) = shielded();
+    let tally = Tally { blocked: 12, trackers: 5, hosts: vec![("ads.example".into(), 9), ("t.example".into(), 3)] };
+    tell(&mut rt, &log, id, EngineEvent::Blocked(tally));
+    click(&mut rt, "shield");
+    assert!(rt.find("shield-panel").is_some());
+    assert!(rt.find("blocked-hosts").is_some());
+    assert!(rt.find("shield-stale").is_none());
+    click(&mut rt, "Shield on this site");
+    assert!(shield.look().settings.sites.contains("a.example"));
+    assert!(shield.filter().excepts("https://a.example/"));
+    click(&mut rt, "shield-reload");
+    assert_eq!(log.borrow().orders, [format!("reload {}", id.get())]);
+    tell(&mut rt, &log, id, EngineEvent::Started);
+    drive(&mut rt, Command::ShowShield);
+    assert!(rt.find("shield-stale").is_none(), "the new page was loaded under the new settings");
+    click(&mut rt, "Shield on this site");
+    assert!(shield.look().settings.sites.is_empty());
+    click(&mut rt, "shield-pause");
+    assert!(shield.filter().excepts("https://a.example/") && shield.look().settings.sites.is_empty());
+    plain(&mut rt, Key::Escape);
+    assert!(rt.find("shield-panel").is_none());
+}
+
+#[test]
+fn a_private_tab_writes_no_site_into_shield() {
+    let (mut rt, log, _, shield) = shielded();
+    drive(&mut rt, Command::NewPrivateTab);
+    drive(&mut rt, Command::Open(web("https://secret.example")));
+    let id = rt.state.browser().active();
+    tell(&mut rt, &log, id, EngineEvent::Started);
+    drive(&mut rt, Command::SetShieldHere(false));
+    assert!(shield.is_paused("secret.example"), "off until Auren closes");
+    assert!(shield.look().settings.sites.is_empty(), "and written nowhere");
+    drive(&mut rt, Command::PickElement);
+    assert!(rt.find("picking").is_none(), "a rule would name the site");
+}
+
+#[test]
+fn something_pointed_at_is_tried_out_kept_and_taken_back() {
+    let (mut rt, log, id, shield) = shielded();
+    let n = id.get();
+    let pick = || EngineEvent::Picked(Some(Pick { selector: "div.promo".into(), count: 2 }));
+    drive(&mut rt, Command::PickElement);
+    assert!(rt.find("picking").is_some());
+    tell(&mut rt, &log, id, pick());
+    assert!(rt.find("picked").is_some());
+    plain(&mut rt, Key::Escape);
+    assert!(rt.find("picked").is_none());
+    assert!(shield.look().settings.rules.is_empty(), "called off");
+    assert_eq!(log.borrow().orders, [format!("pick {n}"), format!("hide {n} div.promo"), format!("hide {n} nothing")]);
+    drive(&mut rt, Command::PickElement);
+    tell(&mut rt, &log, id, pick());
+    click(&mut rt, "pick-keep");
+    assert_eq!(shield.look().settings.rules, ["a.example##div.promo"]);
+    click(&mut rt, "note-undo");
+    assert!(shield.look().settings.rules.is_empty());
+    // An answer nobody waits for any more changes nothing.
+    tell(&mut rt, &log, id, pick());
+    assert!(rt.find("picked").is_none());
+    // Leaving the tab calls it off.
+    drive(&mut rt, Command::PickElement);
+    log.borrow_mut().orders.clear();
+    drive(&mut rt, Command::NewTab);
+    assert!(log.borrow().orders.contains(&format!("cancel-pick {n}")));
+}
+
+#[test]
+fn shields_page_sets_levels_and_rules() {
+    let shield = Shield::in_memory(auren_shield::Settings::default());
+    let mut shell = Shell::default();
+    shell.set_shield(shield.clone());
+    // Tall enough for the whole page.
+    let mut rt = open_with(shell, (1280.0, 2400.0));
+    drive(&mut rt, Command::ShowPage(InternalPage::Shield));
+    assert!(rt.find("notice").is_none());
+    click(&mut rt, "Strict");
+    assert_eq!(shield.look().settings.level, auren_shield::Level::Strict);
+    assert!(rt.find("notice").is_some(), "Strict says what it breaks");
+    click(&mut rt, "Standard");
+    click(&mut rt, "rule");
+    type_text(&mut rt, "||ads.example^");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(shield.look().settings.rules, ["||ads.example^"]);
+    click(&mut rt, "rule");
+    type_text(&mut rt, "a.example##+js(evil)");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(shield.look().settings.rules.len(), 1, "a script is not a rule Auren takes");
+    drive(&mut rt, Command::RemoveShieldRule("||ads.example^".into()));
+    assert!(shield.look().settings.rules.is_empty());
 }

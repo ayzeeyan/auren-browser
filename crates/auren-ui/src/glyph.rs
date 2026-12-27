@@ -40,7 +40,6 @@ pub enum Glyph {
     Private,
     Folder,
     Shield,
-    #[expect(dead_code)]
     ShieldOff,
     Keyboard,
     Person,
@@ -48,7 +47,6 @@ pub enum Glyph {
     Moon,
     /// On its way.
     Wait,
-    #[expect(dead_code)]
     Picker,
 }
 

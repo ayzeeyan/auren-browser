@@ -4,7 +4,7 @@
 #
 # Steps, separated by spaces, with _ for a space inside text:
 #   size:W,H   click:X,Y   middle:X,Y   right:X,Y   hover:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
-#   drag:X1,Y1,X2,Y2
+#   drag:X1,Y1,X2,Y2   rdrag:X1,Y1,X2,Y2 (with the right button)
 #   crash (ends the engine's main process, as a crash would)
 #   close (asks the window to close, as its button does)
 #   press:NAME (a button in one of the engine's own prompts)
@@ -22,6 +22,7 @@ param(
     [string]$Steps = '',
     [string]$Session,   # a session.json to start from, instead of -Urls
     [string]$Library,   # a library.json with history and bookmarks
+    [string]$Shield,    # a folder with shield.json and lists, as a profile keeps them
     [string]$Icons,     # an icons.bin with the icons of sites; each run leaves its own in artifacts\drive
     [switch]$Release,
     [string]$Exe,       # another copy of auren.exe, such as a packaged one
@@ -108,6 +109,15 @@ public static class Drive {
         }
         Thread.Sleep(150);
         PostMessage(main, 0x202, IntPtr.Zero, At(x2, y2));
+    }
+
+    public static void RightDrag(IntPtr main, int x1, int y1, int x2, int y2) {
+        PostMessage(main, 0x200, IntPtr.Zero, At(x1, y1)); Thread.Sleep(80);
+        PostMessage(main, 0x204, (IntPtr)2, At(x1, y1)); Thread.Sleep(60);
+        for (int i = 1; i <= 12; i++) {
+            PostMessage(main, 0x200, (IntPtr)2, At(x1 + (x2 - x1) * i / 12, y1 + (y2 - y1) * i / 12)); Thread.Sleep(30);
+        }
+        PostMessage(main, 0x205, IntPtr.Zero, At(x2, y2));
     }
 
     /// What Windows is told lies there: 1 the window's inside, 2 a part that moves it, 10 its left edge.
@@ -197,6 +207,7 @@ function Press([string]$name) {
 [void][Drive]::SetProcessDpiAwarenessContext([IntPtr](-4))
 
 if ($Icons) { Copy-Item $Icons "$data\icons.bin" }
+if ($Shield) { Copy-Item -Recurse $Shield "$data\Shield" }
 if ($Library) { Copy-Item $Library "$data\library.json" }
 if ($Session) { Copy-Item $Session "$data\session.json" }
 else {
@@ -232,6 +243,7 @@ try {
             'hover' { [Drive]::Hover($window, [int]$n[0], [int]$n[1]) }
             'drag' { [Drive]::Drag($window, [int]$n[0], [int]$n[1], [int]$n[2], [int]$n[3]) }
             'wheel' { [Drive]::Wheel($window, [int]$n[0], [int]$n[1], [int]$n[2]) }
+            'rdrag' { [Drive]::RightDrag($window, [int]$n[0], [int]$n[1], [int]$n[2], [int]$n[3]) }
             'type' { [Drive]::Type($window, $rest.Replace('_', ' ')) }
             'enter' { [Drive]::Key($window, 13, $false, $false) }
             'esc' { [Drive]::Key($window, 27, $false, $false) }
@@ -280,6 +292,7 @@ finally {
     if ($app.WaitForExit(10000)) { "Exit code $($app.ExitCode)" }
     else { Write-Warning 'Auren did not close by itself.'; Stop-Process -Id $app.Id }
     Start-Sleep 3
+    Copy-Item "$data\Shield\shield.json" "$out\$Name-shield.json" -ErrorAction SilentlyContinue
 }
 $left = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
         Where-Object { $_.CommandLine -like "*auren-drive-$PID*" })
