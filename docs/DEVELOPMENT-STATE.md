@@ -5,7 +5,7 @@ updates of its own.
 
 ## Now
 Phases 4A to 15 are done. DEVELOPMENT-REPORT.md tells of 4A to 9B, NEXT-REPORT.md of 10 to 15. The brief, AUREN-NEXT.md, and
-`reference.png` stay out of Git. Last code commit: `99f330a`. No task is pending and nothing blocks. Next: the list "To
+`reference.png` stay out of Git. Last code commit: `675e89e`. No task is pending and nothing blocks. Next: the list "To
 check by hand" in NEXT-REPORT.md.
 
     .\scripts\verify.ps1            formatting, lints, 162 tests

@@ -60,10 +60,13 @@ tab in front (285–288 MB with 15 tabs).
 
 162 automated tests, formatting and lints pass (`scripts\verify.ps1`). SECURITY.md lists what was checked for the new features.
 
+Pictures and a short recording are in `artifacts\design-review-next` (not in Git), all of the real window.
+The portable copy was run from another folder thirteen times: exit code 0 and no engine process left each time.
+
 ## Incomplete
 
 - **Shortcuts cannot be changed.** Quick switch and the rest have fixed keys.
-- Peek opens web links only, and not from a page's scripts.
+- Peek opens web links, and files only from a page that is itself a file. A page's scripts cannot open one.
 - The time from choosing an unloaded tab to its page's own first picture was not measured.
 - Sleek mode was not tried with right-to-left Windows, other scales than 150%, high contrast, or after sleep.
 - Nothing is signed, published or audited by anyone else.
