@@ -96,9 +96,17 @@ pub fn view(s: &Shell, (width, height): (f32, f32), t: &Theme) -> Option<El> {
             .h_full()
             .center()
             .pt(16.0)
-            .fill(t.scrim)
-            .on_press(away)
             .transition(Transition::opacity())
+            // Beside the card and not around it, or the whole peek would be read out as one button.
+            .child(
+                el().key("peek-away")
+                    .label("Close the peek")
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .fill(t.scrim)
+                    .on_press(away),
+            )
             .child(card),
     )
 }

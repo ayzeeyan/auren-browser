@@ -1740,3 +1740,41 @@ fn new_tabs_can_go_without_shortcuts() {
     rest(&mut rt);
     assert!(rt.find("favourites").is_none());
 }
+
+/// Rune's own rules: names, roles, sizes to press, one thing in focus.
+#[test]
+fn every_surface_passes_the_accessibility_audit() {
+    let mut wrong = Vec::new();
+    let mut look = |rt: &mut Runtime<Shell>, place: &str| {
+        rt.frame(FRAME);
+        rest(rt);
+        // Rows of the palette are reached with the arrows while the field keeps the keyboard.
+        let rows = |issue: &str| issue.contains("FocusRoleMismatch") && issue.contains("offer-");
+        let found = rt.a11y_audit().into_iter().map(|issue| format!("{place}: {issue:?}"));
+        wrong.extend(found.filter(|issue| !rows(issue)));
+    };
+    let (mut rt, log, ids) = sleek();
+    look(&mut rt, "page alone");
+    ctrl(&mut rt, 'b');
+    look(&mut rt, "floating sidebar");
+    ctrl(&mut rt, 'b');
+    tell(&mut rt, &log, ids[1], EngineEvent::Peek("https://c.example/".into()));
+    look(&mut rt, "peek");
+    plain(&mut rt, Key::Escape);
+
+    let (mut rt, _) = with_tabs(3);
+    look(&mut rt, "sidebar");
+    for (key, place) in [('k', "palette"), ('l', "address"), ('f', "find")] {
+        ctrl(&mut rt, key);
+        look(&mut rt, place);
+        plain(&mut rt, Key::Escape);
+    }
+    ctrl_shift(&mut rt, 'a');
+    look(&mut rt, "quick switch");
+    plain(&mut rt, Key::Escape);
+    for page in InternalPage::ALL {
+        rt.update(move |s: &mut Shell, tx| s.run(Command::ShowPage(page), tx));
+        look(&mut rt, page.url());
+    }
+    assert!(wrong.is_empty(), "{} found:\n{}", wrong.len(), wrong.join("\n"));
+}

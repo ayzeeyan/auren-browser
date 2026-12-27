@@ -54,7 +54,7 @@ pub fn strip(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
     let origin = row()
         .key("origin")
         .role("button")
-        .label(format!("Address: {}", tab.location().url()))
+        .label(spoken_address(tab, shown))
         .focusable(true)
         .press_on_return()
         .h(24.0)
@@ -171,17 +171,21 @@ fn shown_address<'a>(tab: &'a Tab, t: &Theme) -> (Glyph, &'a str, Color) {
     }
 }
 
+/// The whole address of a web page, which may be shown cut short, or the name of one of Auren's own.
+fn spoken_address(tab: &Tab, shown: &str) -> String {
+    if tab.location().is_web() { format!("Address: {}", tab.location().url()) } else { shown.to_owned() }
+}
+
 /// The address at rest: what is known of the page and what can be done about its site, where it is, and
 /// whether it is bookmarked.
 pub fn address(s: &Shell, t: &Theme) -> El {
     let tab = s.browser.active_tab();
     let web = tab.location().is_web();
-    let url = tab.location().url();
     let (icon, shown, ink) = shown_address(tab, t);
     let field = row()
         .key("address")
         .role("button")
-        .label(if tab.location().is_new_tab() { "Address".to_owned() } else { format!("Address: {url}") })
+        .label(spoken_address(tab, shown))
         .focusable(true)
         .press_on_return()
         .grow(1.0)

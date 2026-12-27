@@ -340,6 +340,12 @@ fn finder_card(finder: &Finder, s: &Shell, t: &Theme) -> El {
         FinderMode::Palette => ("Command palette", "Search commands and tabs".to_owned()),
         FinderMode::Switch => ("Quick switch", "Go to a tab".to_owned()),
     };
+    // The field keeps the keyboard, so it is the field that says which row Enter would take.
+    let field = field(&finder.edit, "finder-input", label, INPUT, t).role("combobox").controls("offers");
+    let field = match finder.selected {
+        Some(i) => field.active_descendant(format!("offer-{i}")),
+        None => field,
+    };
     let input = row()
         .key("finder-field")
         .w_full()
@@ -348,12 +354,7 @@ fn finder_card(finder: &Finder, s: &Shell, t: &Theme) -> El {
         .gap(10.0)
         .center_y()
         .child(glyph(Glyph::Search, t.accent))
-        .child(
-            field(&finder.edit, "finder-input", label, INPUT, t)
-                .grow(1.0)
-                .placeholder(hint, t.muted)
-                .on_edit_opt(finder_edit),
-        );
+        .child(field.grow(1.0).placeholder(hint, t.muted).on_edit_opt(finder_edit));
     let offers = finder.offers(b);
     let mut card = overlay(t)
         .key("finder")
@@ -375,7 +376,7 @@ fn finder_card(finder: &Finder, s: &Shell, t: &Theme) -> El {
                 let mut item = row()
                     .key(format!("offer-{i}"))
                     .role("option")
-                    .label(offer.title.clone())
+                    .label(format!("{} {}", offer.title, offer.detail).trim_end().to_owned())
                     .a11y_selected(chosen)
                     .w_full()
                     .h(ROW)
@@ -440,7 +441,7 @@ fn switch_row(tab: &Tab, s: &Shell, i: usize, chosen: bool, t: &Theme) -> El {
     let item = row()
         .key(format!("offer-{i}"))
         .role("option")
-        .label(tab.title().to_owned())
+        .label(format!("{} {host}", tab.title()).trim_end().to_owned())
         .a11y_selected(chosen)
         .w_full()
         .h(38.0)

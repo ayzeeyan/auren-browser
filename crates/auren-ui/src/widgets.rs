@@ -34,7 +34,7 @@ pub fn row_button(key: &'static str, label: String, icon: Glyph, ink: Color, com
         .role("button")
         .label(label)
         .focusable(true)
-        .size(22.0, 22.0)
+        .size(24.0, 24.0)
         .center()
         .radius(6.0)
         .hover(t.hover)

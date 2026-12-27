@@ -73,10 +73,11 @@ fn private_tab(s: &Shell, t: &Theme) -> El {
 }
 
 fn search_field(s: &Shell, t: &Theme) -> El {
+    let hint = format!("Search {} or enter an address", s.browser.prefs.search.name());
     row()
         .key("search")
         .role("button")
-        .label("Search or enter address")
+        .label(hint.clone())
         .focusable(true)
         .press_on_return()
         .w_full()
@@ -90,12 +91,7 @@ fn search_field(s: &Shell, t: &Theme) -> El {
         .hover(t.hover)
         .on_press(runs(Command::EditAddress))
         .child(glyph(Glyph::Search, t.muted))
-        .child(
-            text(format!("Search {} or enter an address", s.browser.prefs.search.name()))
-                .font(INPUT)
-                .color(t.muted)
-                .truncate(),
-        )
+        .child(text(hint).font(INPUT).color(t.muted).truncate())
 }
 
 fn new_tab(s: &Shell, t: &Theme) -> El {
@@ -487,6 +483,7 @@ fn filter_box(s: &Shell, label: &'static str, t: &Theme) -> El {
         .child(glyph(Glyph::Search, t.muted))
         .child(
             field(&s.filter, "filter", label, BODY, t)
+                .min_h(24.0)
                 .grow(1.0)
                 .placeholder(label, t.muted)
                 .on_edit(|s: &mut Shell| &mut s.filter),
