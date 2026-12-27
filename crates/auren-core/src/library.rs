@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Location;
+use crate::{Location, Workset};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bookmark {
@@ -22,19 +22,23 @@ pub struct Visit {
 }
 
 /// Bookmarks and history, shared by every workspace.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Library {
     pub(crate) bookmarks: Vec<Bookmark>,
     /// Oldest first.
     pub(crate) visits: Vec<Visit>,
     /// How large each site's pages are drawn, in percent, where that is not 100.
     pub(crate) zooms: BTreeMap<String, u16>,
+    pub(crate) worksets: Vec<Workset>,
+    /// Sites whose pages are never paused or unloaded.
+    pub(crate) awake: BTreeSet<String>,
 }
 
 impl Library {
     pub const MAX_VISITS: usize = 2000;
     pub const MAX_BOOKMARKS: usize = 5000;
     const MAX_ZOOMS: usize = 500;
+    const MAX_AWAKE: usize = 500;
     /// Returning to the page just visited within this many seconds is the same visit.
     const SAME_VISIT: u64 = 1800;
 
@@ -113,6 +117,23 @@ impl Library {
         }
     }
 
+    /// Sites whose pages are never paused or unloaded.
+    pub fn awake(&self) -> impl Iterator<Item = &str> {
+        self.awake.iter().map(String::as_str)
+    }
+
+    pub fn is_awake(&self, site: &str) -> bool {
+        self.awake.contains(site)
+    }
+
+    pub fn set_awake(&mut self, site: &str, awake: bool) {
+        if !awake {
+            self.awake.remove(site);
+        } else if !site.is_empty() && self.awake.len() < Self::MAX_AWAKE {
+            self.awake.insert(site.to_owned());
+        }
+    }
+
     /// Forgets them all: the list says which sites were visited.
     pub fn clear_zooms(&mut self) {
         self.zooms.clear();
@@ -174,6 +195,8 @@ impl Library {
         let excess = self.visits.len().saturating_sub(Self::MAX_VISITS);
         self.visits.drain(..excess);
         self.zooms.retain(|_, zoom| (25..=500).contains(zoom));
+        self.worksets = self.worksets.into_iter().filter_map(Workset::repaired).take(Self::MAX_WORKSETS).collect();
+        self.awake.retain(|site| !site.is_empty());
         self
     }
 }

@@ -1102,6 +1102,13 @@ fn nothing_breaks_under_haste() {
         rt.frame(FRAME * (1 + pick(4)) as f64);
         assert_eq!(rt.state.browser().check(), Ok(()), "step {step} after {command:?}");
     }
+    // A workspace of private tabs alone is saved without any, and comes back with a new one.
+    let private = |w: &&auren_core::Workspace| w.tabs().iter().all(|tab| tab.private());
+    let bare: Vec<_> = rt.state.browser().workspaces().iter().filter(private).map(|w| w.id()).collect();
+    for id in bare {
+        rt.update(|s, tx| s.run(Command::SelectWorkspace(id), tx));
+        rt.update(|s, tx| s.run(Command::NewTab, tx));
+    }
     let saved = rt.state.browser().session();
     let again = Browser::restore(saved.clone(), rt.state.browser().library_file());
     assert_eq!(again.check(), Ok(()));
@@ -1647,4 +1654,89 @@ fn quick_switch_keeps_private_tabs_to_themselves() {
     type_text(&mut rt, "secret");
     plain(&mut rt, Key::Enter);
     assert_ne!(rt.state.browser().active(), private);
+}
+
+#[test]
+fn a_workset_is_picked_saved_opened_and_undone() {
+    let (mut rt, t) = with_tabs(4);
+    ctrl_shift(&mut rt, 'w');
+    assert_eq!(url(&rt), InternalPage::Worksets.url());
+    // The workspace's name is there to be typed over.
+    type_text(&mut rt, "Trip");
+    click(&mut rt, &format!("pick-{}", t[1].get()));
+    click(&mut rt, "save-workset");
+    let sets = rt.state.browser().library.worksets();
+    assert_eq!((sets.len(), sets[0].name(), sets[0].tabs().len()), (1, "Trip", 3));
+    assert!(rt.find("making").is_none());
+
+    click(&mut rt, "workset-0/open-own");
+    assert_eq!(rt.state.browser().workspace().name(), "Trip");
+    assert_eq!(rt.state.browser().workspace().tabs().len(), 3);
+    click(&mut rt, "note-undo");
+    assert_eq!(rt.state.browser().workspaces().len(), 1);
+    assert!(rt.find("note").is_none());
+
+    // Everything is open here already, so nothing comes twice.
+    let before = rt.state.browser().workspace().tabs().len();
+    click(&mut rt, "workset-0/open-here");
+    assert_eq!(rt.state.browser().workspace().tabs().len(), before);
+
+    rt.update(|s: &mut Shell, tx| s.run(Command::RemoveWorkset(0), tx));
+    assert!(rt.state.browser().library.worksets().is_empty());
+    rt.frame(FRAME);
+    rest(&mut rt);
+    click(&mut rt, "note-undo");
+    assert_eq!(rt.state.browser().library.worksets()[0].name(), "Trip");
+}
+
+#[test]
+fn the_note_leaves_by_itself() {
+    let (mut rt, _) = with_tabs(2);
+    ctrl_shift(&mut rt, 'w');
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.browser().library.worksets()[0].name(), "Personal");
+    assert!(rt.find("note").is_some());
+    pass(&mut rt, 20);
+    rest(&mut rt);
+    assert!(rt.find("note").is_none());
+}
+
+#[test]
+fn tabs_of_an_opened_workset_load_when_shown() {
+    let mut b = Browser::default();
+    for name in ["a", "b", "c"] {
+        b.open_tab(web(&format!("https://{name}.example")));
+    }
+    b.library.add_workset(b.workset("Three", |_| true).unwrap());
+    let (mut rt, log) = with_engine(b);
+    log.borrow_mut().orders.clear();
+    rt.update(|s: &mut Shell, tx| s.run(Command::OpenWorkset(0, true), tx));
+    rt.frame(FRAME);
+    assert_eq!(count(&log, "navigate"), 1);
+}
+
+#[test]
+fn a_site_kept_awake_never_pauses_until_let_go() {
+    let (mut rt, log, id) = one_page();
+    let here = auren_core::site(rt.state.browser().tab(id).unwrap().location().url()).to_owned();
+    let (on, off) = (Command::SetAwake(here.clone(), true), Command::SetAwake(here, false));
+    rt.update(move |s: &mut Shell, tx| s.run(on, tx));
+    hide_page(&mut rt, Memory::Saver);
+    pass(&mut rt, 5000);
+    assert_eq!(count(&log, "pause"), 0);
+    rt.update(move |s: &mut Shell, tx| s.run(off, tx));
+    pass(&mut rt, 100);
+    assert_eq!(count(&log, "pause"), 1);
+}
+
+#[test]
+fn new_tabs_can_go_without_shortcuts() {
+    let mut b = Browser::default();
+    b.library.toggle_bookmark("https://a.example", "A");
+    let mut rt = open_with(Shell::new(b, None, None), SIZE);
+    assert!(rt.find("favourites").is_some());
+    rt.update(|s: &mut Shell, tx| s.run(Command::SetShortcuts(false), tx));
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert!(rt.find("favourites").is_none());
 }

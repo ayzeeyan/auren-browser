@@ -596,7 +596,7 @@ impl Browser {
         self.workspaces.iter().position(|w| w.id == id)
     }
 
-    fn workspace_mut(&mut self) -> &mut Workspace {
+    pub(crate) fn workspace_mut(&mut self) -> &mut Workspace {
         let index = self.current_index();
         &mut self.workspaces[index]
     }
@@ -623,13 +623,13 @@ impl Browser {
         TabId(self.issue_id())
     }
 
-    fn push_tab(&mut self, location: Location) -> TabId {
+    pub(crate) fn push_tab(&mut self, location: Location) -> TabId {
         let id = self.issue_tab_id();
         self.workspace_mut().tabs.push(Tab::new(id, location));
         id
     }
 
-    fn close_at(&mut self, w: usize, index: usize) {
+    pub(crate) fn close_at(&mut self, w: usize, index: usize) {
         let tab = self.take_tab(w, index);
         self.remember_closed(self.workspaces[w].id, index, &tab);
     }
@@ -644,7 +644,7 @@ impl Browser {
     }
 
     /// Removes a tab and restores every invariant around the gap.
-    fn take_tab(&mut self, w: usize, index: usize) -> Tab {
+    pub(crate) fn take_tab(&mut self, w: usize, index: usize) -> Tab {
         let tab = self.workspaces[w].tabs.remove(index);
         self.peek.take_if(|(from, _)| *from == tab.id());
         if self.workspaces[w].tabs.is_empty() {

@@ -122,6 +122,7 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
         let mut keep = MenuItem::new("Keep loaded", Command::SetKeep(id, !tab.keep));
         keep.checked = tab.keep;
         items.push(keep);
+        items.extend(awake_item(tab, b));
     }
     let own = tab.group();
     let mut group = MenuItem::new("New group", Command::NewGroup(id)).divided();
@@ -190,6 +191,7 @@ fn group_items(id: GroupId, b: &Browser) -> Vec<MenuItem> {
         MenuItem::new("Rename", Command::RenameGroup(id)),
     ];
     items.extend(swatches(group.accent(), |accent| Command::SetGroupAccent(id, accent)));
+    items.push(MenuItem::new("Save as a workset", Command::KeepGroup(id)).divided());
     items.push(MenuItem::new("Ungroup", Command::Ungroup(id)).divided());
     let mut close = MenuItem::new("Close group", Command::CloseGroup(id));
     close.danger = true;
@@ -204,6 +206,18 @@ fn clean_item(id: TabId, url: &str) -> Option<MenuItem> {
     Some(MenuItem::new(format!("Copy without {shown}"), Command::CopyCleanAddress(id)))
 }
 
+/// Offers to leave a site's pages running. A private tab's site is not written down.
+fn awake_item(tab: &Tab, b: &Browser) -> Option<MenuItem> {
+    let here = site(tab.location().url());
+    if here.is_empty() || tab.private() {
+        return None;
+    }
+    let awake = b.library.is_awake(here);
+    let mut item = MenuItem::new(format!("Keep {here} awake"), Command::SetAwake(here.to_owned(), !awake));
+    item.checked = awake;
+    Some(item)
+}
+
 fn site_items(b: &Browser) -> Vec<MenuItem> {
     let tab = b.active_tab();
     let id = tab.id();
@@ -212,6 +226,7 @@ fn site_items(b: &Browser) -> Vec<MenuItem> {
     if tab.view.zoom != 100 {
         items.push(MenuItem::new(format!("Zoom {}%. Reset", tab.view.zoom), Command::Zoom(ZoomStep::Reset)));
     }
+    items.extend(awake_item(tab, b));
     items.push(MenuItem::new("Site permissions", Command::ShowPage(InternalPage::Permissions)));
     if tab.location().url().starts_with("http") {
         let mut clear = MenuItem::new("Clear this site’s data", Command::ClearThisSite).divided();
@@ -238,6 +253,9 @@ fn workspace_items(b: &Browser) -> Vec<MenuItem> {
     let mut sleek = MenuItem::new("Sleek mode", Command::ToggleSleek).keys("Ctrl Shift E");
     sleek.checked = b.prefs.sidebar() == SidebarMode::Sleek;
     items.push(sleek);
+    if b.workset_tabs().next().is_some() {
+        items.push(MenuItem::new("Save tabs as a workset", Command::NewWorkset).keys("Ctrl Shift W"));
+    }
     items.push(MenuItem::new("Rename", Command::RenameWorkspace(id)).divided());
     let (next, shown) = next_material(current.material());
     items.push(MenuItem::new(format!("Material: {shown}"), Command::SetWorkspaceMaterial(id, next)));

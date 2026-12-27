@@ -13,6 +13,7 @@ mod stage;
 mod theme;
 mod toolbar;
 mod widgets;
+mod worksets;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,8 +21,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
     Arrangement, Browser, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Preferences,
-    Rest as Due, Reveal, SidebarMode, Signals, Step, Tab, TabId, ThemePreference, WindowFrame, WorkspaceId, clean_link,
-    read_html, resolve, site, write_html,
+    Rest as Due, Reveal, SidebarMode, Signals, Step, Tab, TabId, ThemePreference, WindowFrame, Workset, WorkspaceId,
+    clean_link, read_html, resolve, site, write_html,
 };
 use rune::tok::motion;
 use rune::{
@@ -35,6 +36,7 @@ use find::Find;
 use finder::{Finder, FinderMode};
 use overlay::{Menu, MenuKind, Overlay};
 use theme::Theme;
+use worksets::{Draft, Undo};
 
 /// Carries the selection from one tab to another.
 pub(crate) const SELECT: rune::Spring = rune::Spring::new(0.2, 0.0);
@@ -178,6 +180,8 @@ enum Retitled {
     /// By its address.
     Bookmark(String),
     Folder(String),
+    /// By its place among them.
+    Workset(usize),
 }
 
 struct TabDrag {
@@ -256,6 +260,56 @@ pub struct Shell {
     /// Only the page, over the whole screen.
     focus: bool,
     usage: Usage,
+    /// The picture for new tabs could not be read.
+    picture_missing: bool,
+    /// A workset being put together.
+    draft: Option<Draft>,
+    /// What was last done with a workset, and until when the note about it is up.
+    undo: Option<Undo>,
+    note_until: Option<f64>,
+    /// Why tabs whose pages were let go have none.
+    asleep: HashMap<TabId, &'static str>,
+}
+
+/// Why a page out of sight is left running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kept {
+    Tab,
+    Site,
+    Capturing,
+    MayCapture,
+    /// These two may end at any time.
+    Playing,
+    Downloading,
+}
+
+impl Kept {
+    fn passes(self) -> bool {
+        matches!(self, Self::Playing | Self::Downloading)
+    }
+
+    fn why(self) -> &'static str {
+        match self {
+            Self::Tab => "you chose to keep this tab loaded",
+            Self::Site => "you chose to keep this site awake",
+            Self::Capturing => "asked for the camera, microphone or screen",
+            Self::MayCapture => "its site may use the camera or microphone",
+            Self::Playing => "playing sound",
+            Self::Downloading => "a download is running",
+        }
+    }
+}
+
+fn why_kept(page: &Page, tab: &Tab, b: &Browser, grants: &Option<Vec<Grant>>, busy: bool) -> Option<Kept> {
+    let checks = [
+        (tab.keep, Kept::Tab),
+        (!tab.private() && b.library.is_awake(site(tab.location().url())), Kept::Site),
+        (page.capturing, Kept::Capturing),
+        (may_capture(grants, tab), Kept::MayCapture),
+        (page.playing, Kept::Playing),
+        (busy, Kept::Downloading),
+    ];
+    checks.into_iter().find(|(is, _)| *is).map(|(_, kept)| kept)
 }
 
 /// What Auren's processes use, sampled while the Resources page is on screen.
@@ -445,6 +499,8 @@ impl Shell {
                 | Command::NewPrivateTab
                 | Command::Open(_)
                 | Command::ShowPage(_)
+                | Command::OpenWorkset(..)
+                | Command::NewWorkset
                 | Command::Reopen(_)
                 | Command::ReopenTab
                 | Command::SplitWith(_)
@@ -620,6 +676,10 @@ impl Shell {
             }
             Command::SplitWith(id) => drop(b.split_with(id)),
             Command::SetKeep(id, keep) => drop(b.set_keep(id, keep)),
+            Command::SetAwake(site, awake) => {
+                b.library.set_awake(&site, awake);
+                self.rest_wake = 0.0;
+            }
             Command::ExitSplit => b.exit_split(),
             Command::OtherPane => b.other_pane(),
             Command::SwapPanes => b.swap_panes(),
@@ -630,6 +690,68 @@ impl Shell {
                 if tab.location().is_web() {
                     let (url, title) = (tab.location().url().to_owned(), tab.title().to_owned());
                     b.library.toggle_bookmark(&url, &title);
+                }
+            }
+            Command::NewWorkset => {
+                let mut name = TextEdit::new(b.workspace().name());
+                name.focused = true;
+                name.set_selection(0, name.text.len());
+                self.draft = Some(Draft { name, left_out: Default::default() });
+                self.show_page(InternalPage::Worksets);
+            }
+            Command::PickTab(id) => {
+                if let Some(draft) = &mut self.draft
+                    && !draft.left_out.remove(&id)
+                {
+                    draft.left_out.insert(id);
+                }
+            }
+            Command::SaveWorkset => {
+                let made = self.draft.as_ref().and_then(|draft| {
+                    let name = draft.name.text.trim();
+                    let name = if name.is_empty() { b.workspace().name() } else { name };
+                    b.workset(name, |id| !draft.left_out.contains(&id))
+                });
+                if self.keep_workset(made, tx) {
+                    self.draft = None;
+                }
+            }
+            Command::CancelWorkset => self.draft = None,
+            Command::KeepGroup(id) => {
+                let set = b.workspace().group(id).and_then(|group| {
+                    let own: Vec<TabId> = b.workspace().members(id).map(Tab::id).collect();
+                    b.workset(group.name(), |id| own.contains(&id))
+                });
+                self.keep_workset(set, tx);
+            }
+            Command::OpenWorkset(index, own) => {
+                if let Some(name) = b.library.worksets().get(index).map(|set| set.name().to_owned())
+                    && let Some(opened) = b.open_workset(index, own)
+                {
+                    self.can_undo(Undo::Opened(name, opened), tx);
+                }
+            }
+            Command::RenameWorkset(index) => {
+                if let Some(name) = b.library.worksets().get(index).map(|set| set.name().to_owned()) {
+                    self.start_retitle(Retitled::Workset(index), &name);
+                }
+            }
+            Command::RemoveWorkset(index) => {
+                if let Some(set) = b.library.remove_workset(index) {
+                    self.can_undo(Undo::Removed(index, set), tx);
+                }
+            }
+            Command::Undo => {
+                self.note_until = None;
+                match self.undo.take() {
+                    Some(Undo::Opened(_, opened)) => b.undo_open(opened),
+                    Some(Undo::Saved(name)) => {
+                        if let Some(index) = b.library.worksets().iter().position(|set| set.name() == name) {
+                            b.library.remove_workset(index);
+                        }
+                    }
+                    Some(Undo::Removed(index, set)) => b.library.restore_workset(index, set),
+                    None => {}
                 }
             }
             Command::RenameBookmark(url) => {
@@ -805,6 +927,7 @@ impl Shell {
             Command::SetStartup(startup) => b.prefs.startup = startup,
             Command::SetSearch(search) => b.prefs.search = search,
             Command::SetClock(on) => b.prefs.clock = on,
+            Command::SetShortcuts(on) => b.prefs.shortcuts = on,
             Command::ChooseWallpaper => {
                 let kinds = ["jpg", "jpeg", "png", "bmp", "webp", "heic"];
                 let options = FileDialogOptions::new().filter("Pictures", &kinds).add_to_recent(false);
@@ -857,6 +980,19 @@ impl Shell {
             self.focus_page();
         }
         self.changed(tx);
+    }
+
+    fn can_undo(&mut self, undo: Undo, tx: &mut Tx) {
+        self.undo = Some(undo);
+        self.note_until = Some(tx.clock() + worksets::NOTE);
+        tx.wake_after(Duration::from_secs_f64(worksets::NOTE));
+    }
+
+    fn keep_workset(&mut self, set: Option<Workset>, tx: &mut Tx) -> bool {
+        let Some(index) = set.and_then(|set| self.browser.library.add_workset(set)) else { return false };
+        let name = self.browser.library.worksets()[index].name().to_owned();
+        self.can_undo(Undo::Saved(name), tx);
+        true
     }
 
     fn keep_peek(&mut self, tx: &mut Tx) {
@@ -1033,6 +1169,7 @@ impl Shell {
             match what {
                 Retitled::Bookmark(url) => self.browser.library.rename_bookmark(&url, &edit.text),
                 Retitled::Folder(name) => self.browser.library.rename_folder(&name, &edit.text),
+                Retitled::Workset(index) => self.browser.library.rename_workset(index, &edit.text),
             }
             self.changed(tx);
         }
@@ -1083,6 +1220,8 @@ impl Shell {
                 let tabs = self.browser.workspaces().iter().flat_map(|w| w.tabs()).filter(|tab| !tab.private());
                 let urls = tabs.map(|tab| tab.location().url());
                 let urls = urls.chain(self.browser.library.bookmarks().iter().map(|b| b.url.as_str()));
+                let kept = self.browser.library.worksets().iter().flat_map(|set| set.tabs());
+                let urls = urls.chain(kept.map(|tab| tab.url.as_str()));
                 let known: std::collections::HashSet<&str> = urls.map(icon_site).collect();
                 self.site_icons.retain(|site, _| known.contains(site.as_str()));
                 let icons: Vec<(&str, &Icon)> =
@@ -1158,14 +1297,11 @@ impl Shell {
             };
             let Some(tab) = self.browser.tab(id) else { continue };
             // A pinned page can pause, but stays. So does a private one: its cookies may go with it.
-            if tab.keep
-                || (paused && (tab.pinned() || tab.private()))
-                || page.capturing
-                || may_capture(&self.grants, tab)
-            {
+            let kept = why_kept(page, tab, &self.browser, &self.grants, busy);
+            if kept.is_some_and(|kept| !kept.passes()) || (paused && (tab.pinned() || tab.private())) {
                 continue;
             }
-            if page.playing || busy {
+            if kept.is_some() {
                 next = next.min(now + LOOK_EVERY);
                 continue;
             }
@@ -1207,6 +1343,7 @@ impl Shell {
         }
         for id in unload {
             self.unload(id);
+            self.asleep.insert(id, "unloaded to save memory");
             self.unloaded.entry(id).or_default().0 = unix_now() as f64;
         }
         // One timer is enough, unless something became due sooner.
@@ -1216,11 +1353,16 @@ impl Shell {
         }
     }
 
+    fn kept(&self, page: &Page, tab: &Tab) -> Option<Kept> {
+        why_kept(page, tab, &self.browser, &self.grants, self.downloading())
+    }
+
     /// Closes a tab's page. The tab stays, and loads the page again when it is next selected.
     fn unload(&mut self, id: TabId) {
         if self.pages.remove(&id).is_some() {
             self.browser.set_load(id, Load::Idle).ok();
             self.browser.rest_tab(id).ok();
+            self.asleep.insert(id, "unloaded when you asked");
             self.with_engine(|engine| engine.close(id));
         }
     }
@@ -1322,6 +1464,7 @@ impl Shell {
         }
         self.unloaded.retain(|&id, _| self.browser.tab(id).is_some());
         self.icons.retain(|&id, _| self.browser.tab(id).is_some());
+        self.asleep.retain(|&id, _| self.browser.tab(id).is_some());
         self.with_engine(|engine| engine.set_visible(&shown));
     }
 
@@ -1516,6 +1659,7 @@ impl Shell {
                 return;
             }
             EngineEvent::Picture(picture) => {
+                self.picture_missing = picture.is_none();
                 self.picture = picture.map(pixels);
                 return;
             }
@@ -1802,6 +1946,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
     if s.picture_from != s.browser.prefs.wallpaper && s.shows(InternalPage::NewTab) {
         s.picture_from.clone_from(&s.browser.prefs.wallpaper);
         s.picture = None;
+        s.picture_missing = false;
         if let Some(path) = s.picture_from.clone() {
             s.with_engine(|engine| engine.read_picture(&path));
         }
@@ -1822,6 +1967,10 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= s.follow_find();
     s.note_recent();
+    if s.note_until.is_some_and(|until| now >= until) {
+        s.note_until = None;
+        changed = true;
+    }
     if s.immersed.is_some_and(|id| id != s.browser.active()) {
         s.immersed = None;
         tx.set_full_screen(false);
@@ -1916,6 +2065,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         root = root.children(s.reveal.mounted().then(|| sidebar::floating(s, height, &t))).child(sidebar::edge());
     }
     root = root.children(peek::view(s, cx.window_size(), &t));
+    root = root.children(worksets::note(s, cx.window_size(), &t));
     match overlay::view(s, sidebar_w, cx.window_size().1, cx.chrome_insets(), &t) {
         Some(overlay) => root.child(overlay),
         None => root,

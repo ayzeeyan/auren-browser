@@ -275,6 +275,8 @@ pub struct Preferences {
     pub startup: Startup,
     pub search: SearchProvider,
     pub clock: bool,
+    /// Bookmarks and recent pages on new tabs.
+    pub shortcuts: bool,
     /// A picture behind new tabs.
     pub wallpaper: Option<PathBuf>,
     pub memory: Memory,
@@ -300,6 +302,7 @@ impl Default for Preferences {
             startup: Startup::default(),
             search: SearchProvider::default(),
             clock: true,
+            shortcuts: true,
             wallpaper: None,
             memory: Memory::default(),
             tracking: Tracking::default(),

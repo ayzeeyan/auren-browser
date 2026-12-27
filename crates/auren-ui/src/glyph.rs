@@ -5,6 +5,7 @@ use rune::{Color, El, LineCap, Path, Shape, canvas};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Glyph {
     Sidebar,
+    Stack,
     Back,
     Forward,
     Reload,
@@ -55,6 +56,9 @@ impl Glyph {
                 "M4 3 H12 A1.5 1.5 0 0 1 13.5 4.5 V11.5 A1.5 1.5 0 0 1 12 13 H4 A1.5 1.5 0 0 1 2.5 11.5 V4.5 A1.5 1.5 0 0 1 4 3 Z",
                 "M8 3 V13",
             ],
+            Self::Stack => {
+                &["M8 2.8 L13.4 5.6 L8 8.4 L2.6 5.6 Z", "M2.6 8.4 L8 11.2 L13.4 8.4", "M2.6 11 L8 13.8 L13.4 11"]
+            }
             Self::Back => &["M12.9 8 H3.4", "M7.3 4.1 L3.4 8 L7.3 11.9"],
             Self::Forward => &["M3.1 8 H12.6", "M8.7 4.1 L12.6 8 L8.7 11.9"],
             Self::Reload => &["M12.6 6.2 A5 5 0 1 0 13 8.6", "M13 3.4 V6.4 H10"],

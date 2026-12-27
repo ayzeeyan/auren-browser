@@ -62,6 +62,8 @@ pub enum Command {
     Unload(TabId),
     /// Whether a tab's page is exempt from pausing and unloading.
     SetKeep(TabId, bool),
+    /// Whether a site's pages are exempt from pausing and unloading.
+    SetAwake(String, bool),
     Print,
     // Finding text in the page.
     Find,
@@ -97,6 +99,20 @@ pub enum Command {
     NewFolder(String),
     RenameFolder(String),
     ImportBookmarks,
+    /// Asks which tabs to keep together, and under what name.
+    NewWorkset,
+    /// Takes a tab into the workset being made, or out of it.
+    PickTab(TabId),
+    SaveWorkset,
+    CancelWorkset,
+    /// Keeps a group's tabs as a workset.
+    KeepGroup(GroupId),
+    /// Opens one of the worksets here, or in a workspace of its own.
+    OpenWorkset(usize, bool),
+    RenameWorkset(usize),
+    RemoveWorkset(usize),
+    /// Takes back what was last done with a workset.
+    Undo,
     ExportBookmarks,
     ClearHistory,
     ClearLastHour,
@@ -142,6 +158,7 @@ pub enum Command {
     SetStartup(Startup),
     SetSearch(SearchProvider),
     SetClock(bool),
+    SetShortcuts(bool),
     ChooseWallpaper,
     ResetWallpaper,
     SetMemory(Memory),
@@ -160,7 +177,7 @@ pub enum ZoomStep {
 
 impl Command {
     /// Listed on the About page.
-    pub const SHORTCUTS: [(&'static str, &'static str); 30] = [
+    pub const SHORTCUTS: [(&'static str, &'static str); 31] = [
         ("Ctrl T", "New tab"),
         ("Ctrl Shift N", "New private tab"),
         ("Ctrl W", "Close tab"),
@@ -187,6 +204,7 @@ impl Command {
         ("Ctrl Shift S", "Split view"),
         ("F6", "Other pane"),
         ("Ctrl Shift G", "Group this tab"),
+        ("Ctrl Shift W", "Save tabs as a workset"),
         ("Ctrl Alt ↑, ↓", "Previous, next workspace"),
         ("Alt 1–9", "Go to workspace"),
         ("Ctrl Shift L", "Change theme"),
@@ -230,6 +248,7 @@ impl Command {
             (Key::Command('t'), true) => Self::ReopenTab,
             (Key::Command('n'), true) => Self::NewPrivateTab,
             (Key::Command('w'), false) => Self::CloseActiveTab,
+            (Key::Command('w'), true) => Self::NewWorkset,
             (Key::Command('l'), false) => Self::EditAddress,
             (Key::Command('l'), true) => Self::CycleTheme,
             (Key::Command('k'), false) => Self::OpenPalette,

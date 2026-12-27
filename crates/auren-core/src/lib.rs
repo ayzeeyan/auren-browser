@@ -15,6 +15,7 @@ mod rest;
 mod reveal;
 mod session;
 mod tab;
+mod workset;
 mod workspace;
 
 pub use bookmarks::{read_html, write_html};
@@ -30,4 +31,5 @@ pub use rest::{Idle, Rest};
 pub use reveal::{Phase, Reveal, Signals};
 pub use session::{LibraryFile, SessionFile};
 pub use tab::{Load, PageView, Step, Tab, TabId, Trust};
+pub use workset::{Opened, Workset, WorksetTab};
 pub use workspace::{Split, Workspace, WorkspaceId};

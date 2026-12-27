@@ -257,6 +257,12 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
     all.push(offer(Glyph::Sidebar, sleek, "Ctrl Shift E", Command::ToggleSleek));
     all.push(offer(Glyph::Sidebar, "Toggle full screen", "F11", Command::ToggleFullScreen));
     all.push(offer(Glyph::Page, "Focus mode", "Ctrl Shift F", Command::ToggleFocusMode));
+    if browser.workset_tabs().next().is_some() {
+        all.push(offer(Glyph::Stack, "Save tabs as a workset", "Ctrl Shift W", Command::NewWorkset));
+    }
+    for (index, set) in browser.library.worksets().iter().enumerate() {
+        all.push(offer(Glyph::Stack, &format!("Open {}", set.name()), "Workset", Command::OpenWorkset(index, false)));
+    }
     for theme in ThemePreference::ALL {
         all.push(offer(Glyph::Theme, &format!("Theme: {}", theme.name()), "", Command::SetTheme(theme)));
     }
@@ -320,6 +326,7 @@ fn page_glyph(page: InternalPage) -> Glyph {
         InternalPage::Settings => Glyph::Settings,
         InternalPage::History => Glyph::History,
         InternalPage::Bookmarks => Glyph::Bookmark,
+        InternalPage::Worksets => Glyph::Stack,
         InternalPage::Downloads => Glyph::Download,
         InternalPage::Permissions => Glyph::Lock,
         InternalPage::Resources => Glyph::Gauge,

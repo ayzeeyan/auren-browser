@@ -8,6 +8,7 @@ pub enum InternalPage {
     Settings,
     History,
     Bookmarks,
+    Worksets,
     Downloads,
     Permissions,
     Resources,
@@ -15,11 +16,12 @@ pub enum InternalPage {
 }
 
 impl InternalPage {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::NewTab,
         Self::Settings,
         Self::History,
         Self::Bookmarks,
+        Self::Worksets,
         Self::Downloads,
         Self::Permissions,
         Self::Resources,
@@ -32,6 +34,7 @@ impl InternalPage {
             Self::Settings => "auren://settings",
             Self::History => "auren://history",
             Self::Bookmarks => "auren://bookmarks",
+            Self::Worksets => "auren://worksets",
             Self::Downloads => "auren://downloads",
             Self::Permissions => "auren://permissions",
             Self::Resources => "auren://resources",
@@ -45,6 +48,7 @@ impl InternalPage {
             Self::Settings => "Settings",
             Self::History => "History",
             Self::Bookmarks => "Bookmarks",
+            Self::Worksets => "Worksets",
             Self::Downloads => "Downloads",
             Self::Permissions => "Site permissions",
             Self::Resources => "Resources",

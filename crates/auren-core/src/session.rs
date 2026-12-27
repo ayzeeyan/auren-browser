@@ -4,14 +4,14 @@
 //! Reading is forgiving: a missing field takes its default and a broken reference is repaired, so
 //! a damaged or hand-edited file costs as little as possible and can never break an invariant.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::browser::{Closed, clean_name};
 use crate::{
     Bookmark, Browser, Group, GroupId, Library, Location, Material, PageView, Preferences, Split, Startup, Tab, TabId,
-    Visit, WindowFrame, Workspace, WorkspaceId,
+    Visit, WindowFrame, Workset, Workspace, WorkspaceId,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -99,6 +99,10 @@ pub struct LibraryFile {
     visits: Vec<Visit>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     zooms: BTreeMap<String, u16>,
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::workset::forgiving")]
+    worksets: Vec<Workset>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    awake: BTreeSet<String>,
 }
 
 impl SessionFile {
@@ -182,6 +186,8 @@ impl Browser {
             bookmarks: self.library.bookmarks.clone(),
             visits: self.library.visits.clone(),
             zooms: self.library.zooms.clone(),
+            worksets: self.library.worksets.clone(),
+            awake: self.library.awake.clone(),
         }
     }
 
@@ -194,7 +200,14 @@ impl Browser {
             next_id: 1,
             peek: None,
             prefs: session.preferences.repaired(),
-            library: Library { bookmarks: library.bookmarks, visits: library.visits, zooms: library.zooms }.repaired(),
+            library: Library {
+                bookmarks: library.bookmarks,
+                visits: library.visits,
+                zooms: library.zooms,
+                worksets: library.worksets,
+                awake: library.awake,
+            }
+            .repaired(),
             window: session.window.filter(|w| w.scale.is_finite() && w.scale > 0.0),
         };
         let fresh = browser.prefs.startup == Startup::NewTab;

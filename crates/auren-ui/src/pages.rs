@@ -14,7 +14,8 @@ use crate::glyph::{Glyph, glyph, mark};
 use crate::sidebar::tab_count;
 use crate::theme::{BODY, CLOCK, COLUMN_W, HEADING, INPUT, LABEL, MONOGRAM, RADIUS, SMALL, STRONG, TITLE, Theme};
 use crate::widgets::{button, field, hairline, row_button, runs, segmented, toggle};
-use crate::{Rest, Retitled, Shell, SiteIcon};
+use crate::worksets;
+use crate::{Kept, Rest, Retitled, Shell, SiteIcon};
 
 /// History rows drawn at once. Older visits are still found by typing in the filter.
 const MOST_VISITS: usize = 150;
@@ -26,6 +27,7 @@ pub fn view(page: InternalPage, private: bool, s: &Shell, t: &Theme) -> El {
         InternalPage::Settings => settings(s, t),
         InternalPage::History => history(s, t),
         InternalPage::Bookmarks => bookmarks(s, t),
+        InternalPage::Worksets => worksets::page(s, t),
         InternalPage::Downloads => downloads(s, t),
         InternalPage::Permissions => permissions(s, t),
         InternalPage::Resources => resources(s, t),
@@ -34,7 +36,7 @@ pub fn view(page: InternalPage, private: bool, s: &Shell, t: &Theme) -> El {
 }
 
 /// A scrolling page with one centred column.
-fn page(title: &str, column: impl FnOnce(El) -> El) -> El {
+pub fn page(title: &str, column: impl FnOnce(El) -> El) -> El {
     col()
         .role("document")
         .label(title)
@@ -44,7 +46,7 @@ fn page(title: &str, column: impl FnOnce(El) -> El) -> El {
         .child(column(col().key("column").w_full().max_w(COLUMN_W + 64.0).px(32.0).pt(40.0).pb(48.0)))
 }
 
-fn heading(title: &str, t: &Theme) -> El {
+pub fn heading(title: &str, t: &Theme) -> El {
     text(title.to_owned()).font(TITLE).color(t.text)
 }
 
@@ -110,7 +112,7 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
         .bookmarks()
         .iter()
         .filter_map(|b| Some((b, Location::from_url(&b.url)?)))
-        .take(FAVOURITES)
+        .take(if s.browser.prefs.shortcuts { FAVOURITES } else { 0 })
         .enumerate()
         .map(|(i, (b, location))| favourite(i, b, location, s.site_icon(&b.url), t))
         .collect();
@@ -123,7 +125,7 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
     let mut seen: Vec<&str> = library.bookmarks().iter().map(|b| b.url.as_str()).collect();
     let mut recent = Vec::new();
     for visit in library.visits() {
-        if recent.len() == RECENT {
+        if recent.len() == RECENT || !s.browser.prefs.shortcuts {
             break;
         }
         if !seen.contains(&visit.url.as_str()) {
@@ -138,7 +140,7 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
         let list = col().key("recent").w_full().mt(24.0).padding(6.0).radius(14.0).children(rows);
         let list = if s.picture.is_some() { list.fill(t.stage.alpha(0.82)) } else { list };
         column = column.child(list);
-    } else if !some {
+    } else if !some && s.browser.prefs.shortcuts {
         column = column.child(
             text("Bookmark pages with Ctrl D and they appear here.")
                 .font(LABEL)
@@ -218,7 +220,7 @@ fn favourite(i: usize, b: &Bookmark, location: Location, icon: Option<&SiteIcon>
 }
 
 /// The icon of a page's site, or a sign for what the row is.
-fn site_mark(s: &Shell, url: &str, or: Glyph, t: &Theme) -> El {
+pub fn site_mark(s: &Shell, url: &str, or: Glyph, t: &Theme) -> El {
     match s.site_icon(url).filter(|icon| icon.shows_on(t.dark)) {
         Some(icon) => el().size(16.0, 16.0).shrink_by(0.0).radius(3.0).pixels_fit(&icon.pixels, SurfaceFit::Fit),
         None => glyph(or, t.muted),
@@ -313,7 +315,20 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
                     "Shows the time on new tabs, above the search field.",
                     toggle("Clock", p.clock, Command::SetClock(!p.clock), t),
                 ),
-                ("New tab picture", "One of your own, behind new tabs. It stays where it is.", wallpaper(p, t)),
+                (
+                    "Shortcuts",
+                    "Shows bookmarks and recent pages on new tabs, under the search field.",
+                    toggle("Shortcuts", p.shortcuts, Command::SetShortcuts(!p.shortcuts), t),
+                ),
+                (
+                    "New tab picture",
+                    if s.picture_missing {
+                        "The picture can’t be read. It may have been moved or deleted."
+                    } else {
+                        "One of your own, behind new tabs. It stays where it is."
+                    },
+                    wallpaper(p, t),
+                ),
             ],
         ),
         (
@@ -429,7 +444,7 @@ fn settings(s: &Shell, t: &Theme) -> El {
     })
 }
 
-fn section(title: &str, t: &Theme) -> El {
+pub fn section(title: &str, t: &Theme) -> El {
     text(title.to_owned()).font(HEADING).color(t.text).mt(30.0).mb(4.0)
 }
 
@@ -478,7 +493,7 @@ fn filter_box(s: &Shell, label: &'static str, t: &Theme) -> El {
         )
 }
 
-fn empty(line: &str, t: &Theme) -> El {
+pub fn empty(line: &str, t: &Theme) -> El {
     text(line.to_owned()).font(BODY).color(t.muted).wrap().mt(16.0)
 }
 
@@ -886,7 +901,7 @@ fn size(bytes: u64) -> String {
     if value < 10.0 { format!("{value:.1} {}", UNITS[unit]) } else { format!("{value:.0} {}", UNITS[unit]) }
 }
 
-fn retitle_row(edit: &TextEdit, icon: Glyph, label: &str, t: &Theme) -> El {
+pub fn retitle_row(edit: &TextEdit, icon: Glyph, label: &str, t: &Theme) -> El {
     row()
         .key("retitle")
         .w_full()
@@ -932,6 +947,21 @@ fn resources(s: &Shell, t: &Theme) -> El {
                 column = column.child(tab_state(s, tab, t));
             }
         }
+        if s.browser.library.awake().next().is_some() {
+            column = column.child(section("Sites kept awake", t));
+        }
+        for site in s.browser.library.awake() {
+            let forget = Command::SetAwake(site.to_owned(), false);
+            column = column.child(
+                row()
+                    .key(format!("awake-{site}"))
+                    .w_full()
+                    .h(34.0)
+                    .center_y()
+                    .child(text(site.to_owned()).font(LABEL).color(t.text).grow(1.0).min_w(0.0).truncate())
+                    .child(row_button("sleep", format!("Let {site} rest"), Glyph::Close, t.muted, forget, t)),
+            );
+        }
         column = column.child(section("Processes", t));
         let most = processes.iter().map(|(p, _)| p.memory).max().unwrap_or(1).max(1);
         for (process, share) in processes {
@@ -970,12 +1000,23 @@ fn resources(s: &Shell, t: &Theme) -> El {
 fn tab_state(s: &Shell, tab: &Tab, t: &Theme) -> El {
     let id = tab.id();
     let shown = s.shown().contains(&id);
-    let (state, idle) = match s.pages.get(&id).map(|page| page.rest) {
-        None => ("Not loaded", false),
-        Some(_) if shown => ("On screen", false),
-        Some(_) if tab.keep => ("Kept loaded", true),
-        Some(Rest::Paused { .. }) => ("Paused", true),
-        Some(_) => ("Running out of sight", true),
+    let kept = s.pages.get(&id).and_then(|page| s.kept(page, tab));
+    let performance = s.browser.prefs.memory == Memory::Performance;
+    let (state, why, idle) = match s.pages.get(&id).map(|page| page.rest) {
+        None => ("Not loaded", s.asleep.get(&id).copied().unwrap_or("loads when you go to it"), false),
+        Some(_) if shown => ("On screen", "", false),
+        Some(Rest::Paused { edited: true }) => ("Paused", "holds something you typed, so it stays loaded", true),
+        Some(Rest::Paused { .. }) => match kept {
+            Some(kept) => ("Paused", kept.why(), true),
+            None if tab.pinned() => ("Paused", "pinned, so it stays loaded", true),
+            None if tab.private() => ("Paused", "private, so it stays loaded", true),
+            None => ("Paused", "out of sight", true),
+        },
+        Some(_) => match kept {
+            Some(kept) => ("Kept awake", kept.why(), true),
+            None if performance => ("Running", "out of sight, as Settings say", true),
+            None => ("Running", "pauses if it stays out of sight", true),
+        },
     };
     let line = row()
         .key(format!("state-{}", id.get()))
@@ -984,8 +1025,13 @@ fn tab_state(s: &Shell, tab: &Tab, t: &Theme) -> El {
         .gap(12.0)
         .center_y()
         .child(text(tab.title()).font(LABEL).color(t.text).grow(1.0).min_w(0.0).truncate())
-        .child(text(state).font(LABEL).color(t.muted));
-    if idle { line.child(button("unload", "Unload", t.text, Command::Unload(id), t).h(26.0)) } else { line }
+        .child(text(why).font(SMALL).color(t.muted).max_w(270.0).truncate())
+        .child(text(state).font(LABEL).color(t.text));
+    if idle && kept != Some(Kept::Capturing) {
+        line.child(button("unload", "Unload", t.text, Command::Unload(id), t).h(26.0))
+    } else {
+        line
+    }
 }
 
 fn percent(share: f64) -> String {
