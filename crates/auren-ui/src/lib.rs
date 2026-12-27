@@ -630,6 +630,7 @@ impl Shell {
                 | Command::SelectIndex(_)
                 | Command::SelectLast
                 | Command::NewTab
+                | Command::OpenLink(_)
                 | Command::NewPrivateTab
                 | Command::Open(_)
                 | Command::ShowPage(_)
@@ -658,6 +659,11 @@ impl Shell {
         let front = b.peeked().map_or(active, Tab::id);
         match command {
             Command::NewTab => drop(b.open_tab(Location::default())),
+            Command::OpenLink(location) => {
+                if location.is_web() {
+                    b.open_tab(location);
+                }
+            }
             Command::NewPrivateTab => drop(b.open_private_tab()),
             Command::SelectTab(id) => {
                 self.chosen.clear();

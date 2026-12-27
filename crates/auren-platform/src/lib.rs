@@ -21,6 +21,8 @@ mod power;
 #[cfg(windows)]
 mod screen;
 #[cfg(windows)]
+mod signal;
+#[cfg(windows)]
 mod usage;
 #[cfg(windows)]
 mod webview2;
@@ -32,7 +34,17 @@ use std::path::Path;
 #[cfg(windows)]
 pub use screen::work_area;
 #[cfg(windows)]
+pub use signal::{on_signal, signal};
+#[cfg(windows)]
 pub use window::bring_up;
+
+#[cfg(not(windows))]
+pub fn on_signal(_: impl Fn() + Send + 'static) {}
+
+#[cfg(not(windows))]
+pub fn signal(_: u32) -> bool {
+    false
+}
 
 /// How filter lists are fetched, where that is possible.
 pub fn fetcher() -> Option<auren_shield::Fetch> {

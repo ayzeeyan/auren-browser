@@ -17,6 +17,7 @@ which is part of Windows 11.
 .\scripts\build.ps1          # release build: target\release\auren.exe
 .\scripts\verify.ps1         # formatting, lints and tests
 .\scripts\package.ps1        # a portable folder and zip in artifacts\package
+.\scripts\install.ps1 -From target\release   # installs it for your account; -Uninstall removes it
 .\scripts\benchmark.ps1      # measures the release build; see docs/PERFORMANCE.md
 ```
 

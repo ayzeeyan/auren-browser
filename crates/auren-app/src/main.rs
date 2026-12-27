@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod bench;
+mod links;
 mod profiles;
 mod store;
 
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use auren_core::Browser;
 use auren_shield::Shield;
-use auren_ui::{Opening, Shell};
+use auren_ui::{Command, Opening, Shell};
 
 fn main() {
     // The one build.rs puts in the executable.
@@ -17,6 +18,10 @@ fn main() {
     rune::set_app_icon_resource(1);
     let place = store::root().map(profiles::Profiles::open);
     let dir = place.as_ref().map(profiles::Profiles::dir);
+    let asked = links::asked(std::env::args_os().skip(1));
+    if let Some(error) = dir.as_deref().and_then(|dir| links::leave(dir, &asked).err()) {
+        eprintln!("auren: the links could not be handed over: {error}");
+    }
     // Held until the process ends.
     let (_claim, blocked) = match dir.as_deref().map(claimed) {
         Some(Entry::Ours(claim)) => (Some(claim), None),
@@ -27,6 +32,15 @@ fn main() {
     let dir = dir.filter(|_| blocked.is_none());
     // Opened first, because the profile says where the window goes.
     let (mut browser, store, failed) = profile(dir.as_deref());
+    let inbox = dir.clone();
+    match &inbox {
+        Some(dir) => links::take(dir),
+        None => asked,
+    }
+    .into_iter()
+    .for_each(|link| {
+        browser.open_tab(link);
+    });
     if std::env::var_os("AUREN_BENCH_SOLID").is_some() {
         browser.prefs.solid = true;
     }
@@ -47,6 +61,16 @@ fn main() {
         shell
     };
     let app = auren_ui::app(init, opening, glass);
+    if let Some(dir) = inbox {
+        let handle = app.handle();
+        auren_platform::on_signal(move || {
+            let links = links::take(&dir);
+            if !links.is_empty() {
+                handle
+                    .update(move |shell, tx| links.into_iter().for_each(|link| shell.run(Command::OpenLink(link), tx)));
+            }
+        });
+    }
     let app = match std::env::var_os("AUREN_BENCH") {
         Some(output) => {
             let now = Instant::now();
@@ -71,7 +95,10 @@ fn claimed(dir: &Path) -> Entry {
     loop {
         match profiles::claim(dir) {
             Ok(claim) => return Entry::Ours(claim),
-            Err(Some(process)) if auren_platform::bring_up(process) => return Entry::Shown,
+            Err(Some(process)) if auren_platform::bring_up(process) => {
+                auren_platform::signal(process);
+                return Entry::Shown;
+            }
             Err(_) if profiles::unwritable(dir) => {
                 return Entry::Blocked(format!("Auren cannot write to {}.", dir.display()));
             }

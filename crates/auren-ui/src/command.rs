@@ -49,6 +49,8 @@ pub enum Command {
     // Navigation.
     Open(Location),
     OpenInNewTab(Location),
+    /// A link another program handed over, in a tab in front.
+    OpenLink(Location),
     ShowPage(InternalPage),
     /// Shows an address over the page without opening a tab for it.
     Peek(Location),

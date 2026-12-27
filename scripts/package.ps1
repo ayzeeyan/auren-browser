@@ -10,6 +10,7 @@ if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
 New-Item -ItemType Directory -Force $folder, "$folder\brand" | Out-Null
 Copy-Item 'target\release\auren.exe' $folder
 Copy-Item 'brand\*.svg', 'brand\png' "$folder\brand" -Recurse
+Copy-Item 'scripts\install.ps1' $folder
 Copy-Item 'docs\SHIELD.md' "$folder\SHIELD.txt"
 
 $text = [Text.StringBuilder]::new()
@@ -45,8 +46,10 @@ $commit = git rev-parse --short HEAD
 Auren $version ($commit), a browser in development.
 
 START
-  Unzip the folder anywhere and run auren.exe. Nothing is installed, and Auren does not
-  make itself the default browser.
+  Unzip the folder anywhere and run auren.exe. Nothing is installed that way.
+  To install it for your account, with an entry in Start and in Windows' list of browsers:
+    powershell -ExecutionPolicy Bypass -File install.ps1
+  It never makes itself the default browser; that is yours to choose in Windows' settings.
   This build is not signed, so Windows may ask before starting it.
 
 NEEDS

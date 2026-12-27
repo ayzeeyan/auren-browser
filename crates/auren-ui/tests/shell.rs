@@ -2366,3 +2366,16 @@ fn what_a_frame_costs() {
         );
     }
 }
+
+#[test]
+fn a_link_from_another_program_opens_in_front_and_is_only_ever_a_page() {
+    let mut rt = open(SIZE);
+    let before = rt.state.browser().workspace().tabs().len();
+    let link = |url: &str| Command::OpenLink(Location::from_url(url).unwrap());
+    drive(&mut rt, link("https://a.example/"));
+    let b = rt.state.browser();
+    assert_eq!(b.workspace().tabs().len(), before + 1);
+    assert_eq!(b.tab(b.active()).unwrap().location().url(), "https://a.example/");
+    drive(&mut rt, link("auren://settings"));
+    assert_eq!(rt.state.browser().workspace().tabs().len(), before + 1);
+}
