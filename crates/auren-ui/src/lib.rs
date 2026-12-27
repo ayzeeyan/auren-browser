@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
-    Arrangement, Browser, GroupId, InternalPage, Load, Location, Motion, PageView, Preferences, Step, Tab, TabId,
-    ThemePreference, WindowFrame, WorkspaceId,
+    Arrangement, Browser, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Preferences,
+    Rest as Due, Step, Tab, TabId, ThemePreference, WindowFrame, WorkspaceId, site,
 };
 use rune::tok::motion;
 use rune::{
@@ -84,6 +84,8 @@ struct Page {
     rest: Rest,
     /// What it was last sent to turned out to be a file, so it stays where it was.
     became_file: bool,
+    /// It asked for the camera, the microphone or the screen.
+    capturing: bool,
     /// Not yet put back to how its tab was left.
     fresh: bool,
     /// To be closed once it has said where it was scrolled to.
@@ -112,6 +114,7 @@ impl Page {
             hidden_since: None,
             rest: Rest::Running,
             became_file: false,
+            capturing: false,
             fresh: true,
             leaving: false,
         }
@@ -136,6 +139,8 @@ struct TabDrag {
 #[derive(Default)]
 pub struct Shell {
     browser: Browser,
+    /// The window was opened without glass, and has none until the next start.
+    opaque: bool,
     overlay: Option<Overlay>,
     rename: Option<(Named, TextEdit)>,
     /// What the history and bookmarks pages are filtered by.
@@ -160,6 +165,10 @@ pub struct Shell {
     immersed: Option<TabId>,
     /// When a page is next due to be paused or unloaded.
     rest_wake: f64,
+    /// When memory was last found short.
+    memory_seen: f64,
+    /// Tabs whose pages were unloaded to save memory: when, and how often they were wanted again soon.
+    unloaded: HashMap<TabId, (f64, u32)>,
     icons: HashMap<TabId, Pixels>,
     /// The bookmark being renamed.
     retitle: Option<(String, TextEdit)>,
@@ -173,8 +182,26 @@ pub struct Shell {
 struct Usage {
     /// Each with its share of the whole processor since the last sample.
     processes: Vec<(Process, Option<f64>)>,
+    /// The computer's memory: free, and all of it.
+    memory: Option<(u64, u64)>,
     at: f64,
 }
+
+/// Whether the tab's site has standing leave to use the camera or the microphone. What it does with
+/// that cannot be seen, so its pages are left running.
+fn may_capture(grants: &Option<Vec<Grant>>, tab: &Tab) -> bool {
+    let here = site(tab.location().url());
+    grants.iter().flatten().any(|grant| {
+        grant.allowed
+            && matches!(grant.permission, Permission::Camera | Permission::Microphone)
+            && site(&grant.origin) == here
+    })
+}
+
+/// Seconds between looks at the computer's memory while a page could give some back.
+const LOOK_EVERY: f64 = 30.0;
+/// A page wanted again within this many seconds of being unloaded went too soon.
+const SOON: f64 = 900.0;
 
 /// Seconds between samples.
 const SAMPLE_EVERY: f64 = 2.0;
@@ -394,6 +421,7 @@ impl Shell {
                 }
             }
             Command::SplitWith(id) => drop(b.split_with(id)),
+            Command::SetKeep(id, keep) => drop(b.set_keep(id, keep)),
             Command::ExitSplit => b.exit_split(),
             Command::OtherPane => b.other_pane(),
             Command::SwapPanes => b.swap_panes(),
@@ -652,14 +680,16 @@ impl Shell {
     }
 
     /// Pauses pages that have been off screen for as long as the preference allows, and later
-    /// closes them. A page that plays, downloads or holds something typed is left alone, and a
-    /// pinned tab keeps its page.
+    /// closes them; sooner if the computer runs short of memory. A page that plays, downloads, is in
+    /// a call or holds something typed is left alone, and pinned and kept tabs keep their pages.
     fn rest_pages(&mut self, now: f64, tx: &mut Tx) {
         let shown = self.shown();
         let memory = self.browser.prefs.memory;
         let busy = self.downloading();
-        let (mut pause, mut unload) = (Vec::new(), Vec::new());
+        let here = self.browser.workspace().id();
         let mut next = f64::INFINITY;
+        let (mut pause, mut unload) = (Vec::new(), Vec::new());
+        let mut could = Vec::new();
         for (&id, page) in &mut self.pages {
             if shown.contains(&id) {
                 page.hidden_since = None;
@@ -668,20 +698,48 @@ impl Shell {
                 continue;
             }
             let since = *page.hidden_since.get_or_insert(now);
-            let pinned = self.browser.tab(id).is_some_and(|tab| tab.pinned());
-            let (after, due) = match page.rest {
-                Rest::Running => (memory.pause_after(), &mut pause),
-                Rest::Paused { edited: false } if !pinned => (memory.unload_after(), &mut unload),
+            let paused = match page.rest {
+                Rest::Running => false,
+                Rest::Paused { edited: false } => true,
                 _ => continue,
             };
-            let Some(after) = after else { continue };
+            let Some(tab) = self.browser.tab(id) else { continue };
+            // A pinned page can pause, but stays.
+            if tab.keep || (paused && tab.pinned()) || page.capturing || may_capture(&self.grants, tab) {
+                continue;
+            }
             if page.playing || busy {
-                // Looked at again later.
-                next = next.min(now + after);
-            } else if now - since >= after {
-                due.push(id);
-            } else {
-                next = next.min(since + after);
+                next = next.min(now + LOOK_EVERY);
+                continue;
+            }
+            let elsewhere =
+                self.browser.workspaces().iter().any(|w| w.id() != here && w.tabs().iter().any(|t| t.id() == id));
+            let idle = Idle {
+                hidden: now - since,
+                paused,
+                elsewhere,
+                comebacks: self.unloaded.get(&id).map_or(0, |&(_, times)| times),
+            };
+            could.push((id, idle));
+            match memory.rest(idle) {
+                Due::Pause => pause.push(id),
+                Due::Unload => unload.push(id),
+                Due::Wait(seconds) => next = next.min(now + seconds),
+                Due::Never => {}
+            }
+        }
+        if pause.is_empty() && unload.is_empty() && !could.is_empty() {
+            next = next.min(now + LOOK_EVERY);
+            let free = self.engine.as_ref().and_then(|engine| engine.memory());
+            if now >= self.memory_seen + LOOK_EVERY * 0.9
+                && free.is_some_and(|(free, all)| (free as f64) < all as f64 * memory.reserve())
+            {
+                self.memory_seen = now;
+                let idles: Vec<Idle> = could.iter().map(|(_, idle)| *idle).collect();
+                if let Some(index) = Memory::give_way(&idles) {
+                    let (id, idle) = could[index];
+                    if idle.paused { unload.push(id) } else { pause.push(id) }
+                }
             }
         }
         for id in pause {
@@ -692,6 +750,7 @@ impl Shell {
         }
         for id in unload {
             self.unload(id);
+            self.unloaded.entry(id).or_default().0 = unix_now() as f64;
         }
         // One timer is enough, unless something became due sooner.
         if next.is_finite() && (self.rest_wake <= now || next < self.rest_wake - 0.5) {
@@ -739,6 +798,7 @@ impl Shell {
         };
         self.usage.processes = self.processes().into_iter().map(|p| (p.clone(), share(&p))).collect();
         self.usage.at = now;
+        self.usage.memory = self.engine.as_ref().and_then(|engine| engine.memory());
     }
 
     /// Tabs on screen.
@@ -761,6 +821,11 @@ impl Shell {
 
     /// Sends the engine to the tab's address, making a page for it if there is none.
     fn load(&mut self, id: TabId) {
+        if !self.pages.contains_key(&id)
+            && let Some((at, times)) = self.unloaded.get_mut(&id)
+        {
+            *times = if (unix_now() as f64) - *at < SOON { *times + 1 } else { *times / 2 };
+        }
         let (Some(engine), Some(tab)) = (&mut self.engine, self.browser.tab(id)) else { return };
         let url = tab.location().url().to_owned();
         let page = self.pages.entry(id).or_insert_with(Page::new);
@@ -800,6 +865,7 @@ impl Shell {
             self.pages.remove(&id);
             self.with_engine(|engine| engine.close(id));
         }
+        self.unloaded.retain(|&id, _| self.browser.tab(id).is_some());
         self.icons.retain(|&id, _| self.browser.tab(id).is_some());
         self.with_engine(|engine| engine.set_visible(&shown));
     }
@@ -872,7 +938,12 @@ impl Shell {
                 b.set_load(id, Load::Loading).ok();
                 if let Some(page) = self.pages.get_mut(&id) {
                     page.became_file = false;
+                    page.capturing = false;
                 }
+                if self.grants.is_none() {
+                    self.with_engine(|engine| engine.list_grants());
+                }
+                let b = &mut self.browser;
                 let muted = b.tab(id).is_some_and(|tab| tab.view.muted);
                 if muted && self.pages.get(&id).is_some_and(|page| page.fresh && !page.muted) {
                     self.with_engine(|engine| engine.set_muted(id, true));
@@ -900,6 +971,12 @@ impl Shell {
                 } else if !on && self.immersed == Some(id) {
                     self.immersed = None;
                     tx.set_full_screen(false);
+                }
+                return;
+            }
+            EngineEvent::Capturing => {
+                if let Some(page) = self.pages.get_mut(&id) {
+                    page.capturing = true;
                 }
                 return;
             }
@@ -1176,7 +1253,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
 fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let prefs = &s.browser.prefs;
     let material = s.browser.workspace().material().unwrap_or(prefs.material);
-    let t = Theme::new(prefs.theme.resolve(cx.system_dark()), material, prefs.solid);
+    let t = Theme::new(prefs.theme.resolve(cx.system_dark()), material, prefs.solid || s.opaque);
     cx.focus_ring(1.5, 1.0, t.accent);
     match prefs.motion {
         Motion::System => {}
@@ -1247,7 +1324,10 @@ pub enum Opening {
 }
 
 /// The Auren window, ready to run or to drive headlessly in a test.
-pub fn app(init: impl FnOnce() -> Shell + 'static, opening: Opening) -> App<Shell> {
+///
+/// `glass` opens a window that Windows can show through. It has to wait for the graphics processor
+/// before its first frame, which an opaque window does not.
+pub fn app(init: impl FnOnce() -> Shell + 'static, opening: Opening, glass: bool) -> App<Shell> {
     let size = match opening {
         Opening::At(_) => SIZE,
         Opening::Centered(area) => first_size(area),
@@ -1262,16 +1342,20 @@ pub fn app(init: impl FnOnce() -> Shell + 'static, opening: Opening) -> App<Shel
         on_key: Some(on_key),
         ..AppSpec::new("Auren", size, Shell::default, view)
     })
-    .init(init)
+    .init(move || {
+        let mut shell = init();
+        shell.opaque = !glass;
+        shell
+    })
     // Pages sit under Rune's canvas in the window's own composition target. A transparent window
     // only gets one in the topmost slot; without it pages load but never appear.
-    .window_options(rune::WindowOptions::default().transparent(true).windows(|w| w.composition_topmost(true)))
-    .window_backdrop(rune::WindowBackdrop::Acrylic)
+    .window_options(rune::WindowOptions::default().transparent(glass).windows(|w| w.composition_topmost(glass)))
     .titlebar(Titlebar::new(theme::TOOLBAR_H))
     .on_key_capture(on_key_capture)
     .on_placement(on_placement)
     .on_quit_request_with_reason(on_quit)
     .on_frame_drawn(|rt| rt.state.place_pages(rt.native_views()));
+    let app = if glass { app.window_backdrop(rune::WindowBackdrop::Acrylic) } else { app };
     match opening {
         Opening::At(frame) => app.window_placement(WindowPlacement {
             position: frame.position,

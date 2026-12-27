@@ -6,7 +6,7 @@ updates of its own.
 ## Now: phases 4A to 9B
 Order: 4A glass, 4B type and layout, 4C motion, 5A tab restore, 5B downloads and permissions, 5C groups,
 6A–C resources and benchmarks, 7A–B security and access, 8A features, 8B engine study, 9A–B release and review.
-**Current: 6A.** Done: 4A, 4B's first pass, 4C's travelling selection, 5A, 5B and 5C. The window is real Windows Acrylic with live pages in it;
+**Current: 7A.** Done: 4A, 4B's first pass, 4C's travelling selection, 5A to 6C. The window is real Windows Acrylic with live pages in it;
 five materials, Reduce transparency, Inter, address and pinned tiles in the sidebar, or a top bar.
 - A transparent window needs `composition_topmost(true)`, or pages load without appearing.
 - Debug builds need the 8 MB stack set in `crates/auren-app/build.rs`.
@@ -24,11 +24,15 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
   not remember answers given to `file:` pages. One site's data can be cleared from the palette.
 - `drive.ps1` has `press:NAME` for the engine's own prompts, which posted clicks do not reach.
 - Tab groups: neighbouring tabs with a name and colour that fold, move whole and are saved. The active tab of a folded
-  group stays in sight. `Workspace::tab_place` and `group_place` say where a dragged line lands. Seen in the app, except
-  dragging, which only the core tests cover.
+  group stays in sight. `Workspace::tab_place` and `group_place` say where a dragged line lands. Seen in the app,
+  dragging included.
 - The palette also finds closed tabs, bookmarks and history, and loose spellings (`dwnl`). `finder::rank` orders them.
 - A workspace can have its own material. F6 changes pane, Ctrl Alt Up and Down change workspace.
-- Next: 6A, resources. Later in 4C: workspace switching, closing rows. Internal pages still need
+- When memory runs short, hidden tabs unload sooner, the longest unused first (`core::rest`). Tabs in a call, sharing the
+  screen, or marked "Keep loaded" are left alone. Tested without a window only; memory was never really short.
+- With Reduce transparency on, the window opens opaque and starts about 140 ms sooner. Turning it off needs a restart.
+- `compare.ps1` weighs any installed browser from outside. Results and their limits are in PERFORMANCE.md.
+- Later in 4C: workspace switching, closing rows. Internal pages still need
   their own design pass (new tab, history, bookmarks). `reference.png` stays out of Git.
 
 ## Works, seen in the real app
@@ -42,7 +46,7 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
 - The portable package, run from another folder. No engine processes were left after any run.
 
 ## Tested only without a window
-Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. There are 76 tests.
+Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. There are 101 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.
@@ -62,6 +66,5 @@ Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges
 
 ## Next
 1. Work through "Not checked" by hand.
-2. Memory: unload by pressure as well as by time.
-3. Try Servo behind `Engine` on a branch (ENGINE-OPTIONS.md).
-4. Signing and an update path, before anyone else uses it.
+2. Try Servo behind `Engine` on a branch (ENGINE-OPTIONS.md).
+3. Signing and an update path, before anyone else uses it.

@@ -437,6 +437,10 @@ impl Engine for WebView2 {
         list.into_iter().filter_map(|(id, role)| usage::measure(id, role)).collect()
     }
 
+    fn memory(&self) -> Option<(u64, u64)> {
+        usage::memory()
+    }
+
     fn set_dark(&mut self, dark: Option<bool>) {
         self.dark = dark;
         // The preference belongs to the profile, which every page shares.
@@ -807,6 +811,7 @@ fn start_find(core: &ICoreWebView2, text: &str) -> Result<()> {
 fn connect_extras(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) {
     connect_icon(core, tab, shared).ok();
     connect_sound(core, tab, shared).ok();
+    connect_capture(core, tab, shared).ok();
     connect_full_screen(core, tab, shared).ok();
     connect_downloads(core, tab, shared).ok();
     connect_find(core, tab, shared).ok();
@@ -868,6 +873,35 @@ fn connect_sound(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>)
         core.add_IsDocumentPlayingAudioChanged(&playing, &mut token)?;
         core.add_IsMutedChanged(&muted, &mut token)
     }
+}
+
+/// Notes a page that may be in a call. The runtime does not say when one ends, so this holds until
+/// the page goes elsewhere.
+fn connect_capture(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let mut token = 0;
+    let events = shared.clone();
+    let asked = PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+        // SAFETY: live arguments, written to a local. The runtime's own prompt decides.
+        unsafe { args.PermissionKind(&mut kind)? };
+        if matches!(kind, COREWEBVIEW2_PERMISSION_KIND_CAMERA | COREWEBVIEW2_PERMISSION_KIND_MICROPHONE) {
+            note(&events, |s| s.events.push_back((tab, EngineEvent::Capturing)));
+        }
+        Ok(())
+    }));
+    // SAFETY: a live page on its own thread. COM keeps the handlers.
+    unsafe { core.add_PermissionRequested(&asked, &mut token)? };
+    if let Ok(core) = core.cast::<ICoreWebView2_27>() {
+        let events = shared.clone();
+        let screen = ScreenCaptureStartingEventHandler::create(Box::new(move |_, _| {
+            note(&events, |s| s.events.push_back((tab, EngineEvent::Capturing)));
+            Ok(())
+        }));
+        // SAFETY: as above.
+        unsafe { core.add_ScreenCaptureStarting(&screen, &mut token)? };
+    }
+    Ok(())
 }
 
 fn connect_full_screen(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {

@@ -4,6 +4,7 @@
 #
 # Steps, separated by spaces, with _ for a space inside text:
 #   size:W,H   click:X,Y   middle:X,Y   right:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
+#   drag:X1,Y1,X2,Y2
 #   press:NAME (a button in one of the engine's own prompts)
 #   ctrl:K     shift:K (Ctrl and Shift)   key:VIRTUAL_KEY   wait:SECONDS   minimize   restore
 # K is a capital letter, a digit or the number of a virtual key, such as ctrl:9 for the digit
@@ -81,6 +82,16 @@ public static class Drive {
         PostMessage(main, 0x200, IntPtr.Zero, At(x, y)); Thread.Sleep(80);
         PostMessage(main, down, (IntPtr)held, At(x, y)); Thread.Sleep(60);
         PostMessage(main, down + 1, IntPtr.Zero, At(x, y));
+    }
+
+    public static void Drag(IntPtr main, int x1, int y1, int x2, int y2) {
+        PostMessage(main, 0x200, IntPtr.Zero, At(x1, y1)); Thread.Sleep(80);
+        PostMessage(main, 0x201, (IntPtr)1, At(x1, y1)); Thread.Sleep(60);
+        for (int i = 1; i <= 12; i++) {
+            PostMessage(main, 0x200, (IntPtr)1, At(x1 + (x2 - x1) * i / 12, y1 + (y2 - y1) * i / 12)); Thread.Sleep(30);
+        }
+        Thread.Sleep(150);
+        PostMessage(main, 0x202, IntPtr.Zero, At(x2, y2));
     }
 
     public static void Wheel(IntPtr main, int x, int y, int delta) {
@@ -170,6 +181,7 @@ try {
             'click' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x201, 1) }
             'right' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x204, 2) }
             'middle' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x207, 16) }
+            'drag' { [Drive]::Drag($window, [int]$n[0], [int]$n[1], [int]$n[2], [int]$n[3]) }
             'wheel' { [Drive]::Wheel($window, [int]$n[0], [int]$n[1], [int]$n[2]) }
             'type' { [Drive]::Type($window, $rest.Replace('_', ' ')) }
             'enter' { [Drive]::Key($window, 13, $false, $false) }

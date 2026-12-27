@@ -310,6 +310,12 @@ impl Browser {
         self.workspaces.iter_mut().flat_map(|w| &mut w.tabs).for_each(Tab::forget_trail);
     }
 
+    /// Whether a tab's page may be paused and unloaded.
+    pub fn set_keep(&mut self, id: TabId, keep: bool) -> Result<(), NotFound> {
+        self.tab_mut(id)?.keep = keep;
+        Ok(())
+    }
+
     pub fn set_view(&mut self, id: TabId, view: PageView) -> Result<(), NotFound> {
         self.tab_mut(id)?.view = view;
         Ok(())

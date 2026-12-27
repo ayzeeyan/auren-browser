@@ -147,7 +147,8 @@ fn link_row(key: String, icon: Glyph, title: &str, url: &str, location: Location
 /// A setting: its name, what it does, and its control.
 type Setting = (&'static str, &'static str, El);
 
-fn all_settings(p: &Preferences, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
+fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
+    let p = &s.browser.prefs;
     let danger = |key, label, command| button(key, label, t.danger, command, t);
     vec![
         (
@@ -165,7 +166,12 @@ fn all_settings(p: &Preferences, t: &Theme) -> Vec<(&'static str, Vec<Setting>)>
                 ),
                 (
                     "Reduce transparency",
-                    "Opaque surfaces instead of glass. Windows also turns glass off to save battery.",
+                    if s.opaque && !p.solid {
+                        "Glass comes back when Auren next starts."
+                    } else {
+                        "Opaque surfaces instead of glass. Auren then also starts faster. Windows itself turns glass \
+                         off to save battery."
+                    },
                     toggle("Reduce transparency", p.solid, Command::SetSolid(!p.solid), t),
                 ),
                 (
@@ -218,14 +224,17 @@ fn all_settings(p: &Preferences, t: &Theme) -> Vec<(&'static str, Vec<Setting>)>
             vec![(
                 "Background tabs",
                 match p.memory {
-                    Memory::Performance => "Pages keep running out of sight. Switching back is instant.",
+                    Memory::Performance => {
+                        "Pages keep running out of sight, and switching back is instant. They unload only if this PC has \
+                         almost no memory left."
+                    }
                     Memory::Balanced => {
-                        "Pages pause after 10 minutes out of sight and unload after 2 hours, \
-                         unless they are playing, downloading, pinned or hold something you typed."
+                        "Pages pause after 10 minutes out of sight and unload after 2 hours, sooner if memory is short, \
+                         unless they play, download, may be in a call, are pinned or hold something you typed."
                     }
                     Memory::Saver => {
-                        "Pages pause after 30 seconds out of sight and unload after 15 minutes, \
-                         unless they are playing, downloading, pinned or hold something you typed."
+                        "Pages pause after 30 seconds out of sight and unload after 15 minutes, sooner if memory is short, \
+                         unless they play, download, may be in a call, are pinned or hold something you typed."
                     }
                 },
                 segmented("Background tabs", &Memory::ALL, p.memory, Memory::name, Command::SetMemory, t),
@@ -260,7 +269,7 @@ fn settings(s: &Shell, t: &Theme) -> El {
     page("Settings", |mut column| {
         column = column.child(heading("Settings", t)).child(filter_box(s, "Filter settings", t));
         let mut any = false;
-        for (name, list) in all_settings(&s.browser.prefs, t) {
+        for (name, list) in all_settings(s, t) {
             // A section's own name finds all of it.
             let whole = matches(&query, name, "");
             let mut found =
@@ -676,6 +685,8 @@ fn resources(s: &Shell, t: &Theme) -> El {
         };
         let used = cpu.map_or_else(String::new, |cpu| format!(" · {} of the processor", percent(cpu)));
         let total = format!("{} in {count}{used}", size(memory));
+        let free = s.usage.memory.map(|(free, all)| format!(" · {} of {} free on this PC", size(free), size(all)));
+        let total = total + &free.unwrap_or_default();
         column = column.child(text(total).key("total").font(BODY).color(t.muted).mt(6.0)).child(section("Tabs", t));
         for workspace in s.browser.workspaces() {
             for tab in workspace.tabs().iter().filter(|tab| tab.location().is_web()) {
@@ -723,6 +734,7 @@ fn tab_state(s: &Shell, tab: &Tab, t: &Theme) -> El {
     let (state, idle) = match s.pages.get(&id).map(|page| page.rest) {
         None => ("Not loaded", false),
         Some(_) if shown => ("On screen", false),
+        Some(_) if tab.keep => ("Kept loaded", true),
         Some(Rest::Paused { .. }) => ("Paused", true),
         Some(_) => ("Running out of sight", true),
     };

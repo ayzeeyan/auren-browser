@@ -4,6 +4,7 @@ use auren_ui::Process;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::core::{Interface, Result};
 
@@ -32,6 +33,14 @@ pub fn processes(environment: &ICoreWebView2Environment) -> Result<Vec<(u32, &'s
         }
     }
     Ok(out)
+}
+
+/// The computer's memory: what is free, and all of it.
+pub fn memory() -> Option<(u64, u64)> {
+    let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: writes to a local that states its own size.
+    unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
+    Some((status.ullAvailPhys, status.ullTotalPhys))
 }
 
 /// `None` for a process that has just ended.

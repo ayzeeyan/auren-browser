@@ -54,6 +54,8 @@ struct TabEntry {
     title: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pinned: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    keep: bool,
     /// Index of its group.
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<usize>,
@@ -136,6 +138,7 @@ impl Browser {
                                 url: t.location().clone(),
                                 title: t.page_title().map(str::to_owned),
                                 pinned: t.pinned(),
+                                keep: t.keep,
                                 group: w.groups.iter().position(|g| Some(g.id) == t.group),
                                 before,
                                 after,
@@ -229,6 +232,7 @@ impl Browser {
             let mut tab = Tab::new(TabId(self.next_id), saved.url);
             self.next_id += 1;
             tab.pinned = saved.pinned;
+            tab.keep = saved.keep;
             tab.group = saved.group.and_then(|index| groups.get(index)).map(|group| group.id);
             tab.set_title(saved.title.as_deref().unwrap_or_default());
             tab.restore_kept(saved.before, saved.after, saved.view);

@@ -18,7 +18,7 @@ fn web(url: &str) -> Location {
 
 fn open_with(shell: Shell, size: (f32, f32)) -> Runtime<Shell> {
     let mut rt =
-        app(move || shell, Opening::Centered(None)).headless_runtime(size, Env { system_dark: true, scale: 1.0 });
+        app(move || shell, Opening::Centered(None), true).headless_runtime(size, Env { system_dark: true, scale: 1.0 });
     rt.frame(0.0);
     rest(&mut rt);
     rt
@@ -378,6 +378,8 @@ fn the_frame_fills_every_window_size() {
 #[derive(Default)]
 struct Log {
     orders: Vec<String>,
+    /// The computer's memory, free and in all.
+    memory: Option<(u64, u64)>,
     events: Vec<(TabId, EngineEvent)>,
 }
 
@@ -417,6 +419,9 @@ impl Engine for Fake {
     fn unfocus(&mut self) {}
     fn set_muted(&mut self, tab: TabId, muted: bool) {
         self.note(format!("mute {} {muted}", tab.get()));
+    }
+    fn memory(&self) -> Option<(u64, u64)> {
+        self.0.borrow().memory
     }
     fn pause_download(&mut self, id: u64) {
         self.note(format!("pause-download {id}"));
@@ -929,5 +934,42 @@ fn menus_stay_inside_the_window() {
         rest(&mut rt);
         let [_, top, _, h] = rt.presented("menu").unwrap().0;
         assert!(top >= 0.0 && top + h <= size.1, "{top} + {h} in {size:?}");
+    }
+}
+
+#[test]
+fn short_of_memory_pages_rest_early() {
+    let (mut rt, log, id) = one_page();
+    log.borrow_mut().memory = Some((8 << 30, 16 << 30));
+    hide_page(&mut rt, Memory::Balanced);
+    pass(&mut rt, 200);
+    assert_eq!(count(&log, "pause"), 0, "there is plenty");
+    log.borrow_mut().memory = Some((1 << 30, 16 << 30));
+    pass(&mut rt, 100);
+    assert_eq!(count(&log, "pause"), 1);
+    tell(&mut rt, &log, id, EngineEvent::Paused { paused: true, edited: false, scroll: [0, 0] });
+    pass(&mut rt, 100);
+    assert_eq!(count(&log, "close"), 1);
+}
+
+#[test]
+fn calls_and_kept_tabs_are_never_disturbed() {
+    let grant = |allowed| Grant { origin: "https://a.example".into(), permission: Permission::Microphone, allowed };
+    let protect = [
+        ("asked for the microphone", Some(EngineEvent::Capturing), true),
+        ("may use the microphone", Some(EngineEvent::Grants(vec![grant(true)])), true),
+        ("may not", Some(EngineEvent::Grants(vec![grant(false)])), false),
+        ("kept", None, true),
+    ];
+    for (why, event, spared) in protect {
+        let (mut rt, log, id) = one_page();
+        log.borrow_mut().memory = Some((0, 16 << 30));
+        match event {
+            Some(event) => tell(&mut rt, &log, id, event),
+            None => rt.update(|s, tx| s.run(Command::SetKeep(id, true), tx)),
+        }
+        hide_page(&mut rt, Memory::Saver);
+        pass(&mut rt, 2000);
+        assert_eq!(count(&log, "pause") == 0, spared, "{why}");
     }
 }

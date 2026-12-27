@@ -1,69 +1,130 @@
 # Performance
 
-Measured on 27 December 2026, around commit `f217177`, with `scripts/benchmark.ps1` on a release build, on an ASUS Vivobook S 14
-(Core Ultra 7 255H, 16 GB, Intel graphics, 1920×1200 at 150%, 60 Hz), Windows 11, WebView2
-159.0.4402.78. Other programs were open but nothing heavy was running.
+Measured on 27 December 2026 on the working tree that became the commit adding this text, release
+build, on an ASUS Vivobook S 14 (Core Ultra 7 255H, 16 GB, Intel graphics, 1920×1200 at 150%, 60 Hz),
+Windows 11, WebView2 159.0.4402.78. Other programs were open but nothing heavy was running.
 
-"Private" is private committed memory, summed over every process of Auren's and the engine's. Working
+"Private" is private committed memory, summed over every process of the browser and its engine. Working
 sets are given only for Auren's own process, because adding them up counts shared memory many times.
 
-## Interface alone, no web page (three runs)
+## How to repeat it
 
-| | Runs | Median |
+    .\scripts\benchmark.ps1 -Runs 3          the interface alone; add -Solid for no glass
+    .\scripts\benchmark.ps1 -Tabs 15         tabs loaded, paused, unloaded, closed, opened again
+    .\scripts\compare.ps1 -Browser auren,edge,chrome -Tabs 1,15
+
+The first is Auren measuring itself; the last weighs any browser from outside. All use temporary profiles.
+
+## Interface alone, no web page
+
+| | With glass (4 runs) | Reduce transparency (1 run) |
 |---|---|---|
-| First frame shown, ms after process start | 51.0, 56.2, 466.3 | 56.2 |
-| Working set at rest, MB | 108.6, 109.1, 108.8 | 108.8 |
-| of which private, MB | 49.6, 50.1, 49.8 | 49.8 |
-| Processor at rest over 30 s, % of one core | 0.05, 0.05, 0.00 | 0.05 |
-| Frames drawn in those 30 s | 1, 1, 0 | 1, the clock |
+| First frame, ms after process start | 198, 200, 215; 598 on the first run after building | 62 |
+| Private memory after launch / at rest, MB | 101 / 109 | 109 / 110 |
+| Working set at rest, MB | 107–113 | 114 |
+| Processor at rest over 30 s, % of one core | 0.00–0.05 | 0.00 |
+| Frames drawn in those 30 s | 0 or 1 (the clock) | 0 |
+| Graphics processor at rest: Auren / Windows' compositor | 0.0% / 2.7% | 0.0% / 0.8% |
+| Graphics processor while the sidebar moves: Auren / compositor | 6.0% / 9.1% | 7.8% / 0.7% |
 
-The 466 ms run was the first after building; 408 ms of it passed before Auren's own code began. That
-is probably Windows checking a new file. The same can be expected once after each new build.
+- **Glass costs about 140 ms at start.** A window Windows can see through must wait for the graphics
+  processor. An opaque one draws its first frame on the main processor. So with Reduce transparency on,
+  Auren now opens an opaque window. There are no other quality levels: this
+  is the only visual effect whose cost was measured, and Auren's own drawing is cheap without it.
+- The extra 400 ms once after each build passes before Auren's own code runs. It is probably Windows
+  checking a new file.
 
-A debug build takes about 385 ms to its first frame.
+## Response, from key press (30 presses each)
 
-## Sidebar animation (three runs, 20 folds each, 2,569 frames)
+| ms | Frame submitted: median / 95% | On the display, glass: median / 95% | On the display, opaque: median / 95% |
+|---|---|---|---|
+| Switch tab | 13 / 19 | 57 / 64 | 42 / 61 |
+| Switch workspace | 16 / 21 | 58 / 63 | 40 / 45 |
+| Open the address card | 9 / 11 | 39 / 60 | 20 / 28 |
 
-| | Median | 95% | 99% | Worst |
+These are to the *first* frame of the change, with internal pages. "On the display" is the time DXGI
+reports. Auren's own work is the submitted column; the rest is waiting for Windows' compositor and the
+60 Hz screen. The time until a web page's own picture appears was not measured.
+
+## Sidebar animation (20 folds a run, about 890 frames)
+
+| ms | Median | 95% | 99% | Worst |
 |---|---|---|---|---|
-| Between frames, ms | 16.7 | 17.6 | 33.9 | 35.3 |
-| Processor time per frame, ms | 2.1 | 3.2 | 4.8 | 16.4 |
+| Between frames shown on the display | 16.7 | 16.7–17.0 | 17.5–33.2 | 167 |
+| Between frames submitted | 16.6 | 17.6–17.9 | 22–34 | 188 |
+| Processor time per frame | 2.1–2.4 | 4.0–4.3 | 6.7–7.4 | 14.4 |
 
-(Median is the middle run's; the others are the worst of the three.) A 60 Hz frame is 16.7 ms, so
-between 1% and 5% of frames came one refresh late and none two. These are times of submission. When
-each frame reached the glass was not measured. The spring is fully at rest after 0.71 s.
+Ranges are over four runs with glass. Three runs had no gap longer than two refreshes. One had a single
+167 ms stall, and so did the opaque run (131 ms). The cause was not found; processor time per frame
+stayed under 15 ms, so it was not Auren's drawing. The spring is at rest after 0.72 s.
 
-## Web tabs (one run each)
+## Web tabs in Auren (one run each)
 
-Small local page, each tab shown once so that it loads:
+A small local page, each tab shown once so that it loads. Private MB:
 
-| Tabs | Processes | Private, MB | Processor, % of one core | Paused: processor | One loaded, rest unloaded, MB |
-|---|---|---|---|---|---|
-| 0 | 1 | 105 | – | – | – |
-| 1 | 6 | 284 | 0.2 | 0.3 | 283 |
-| 5 | 10 | 414 | 0.2 | 0.5 | 332 |
-| 15 | 20 | 725 | 3.6 | 0.3 | 439 |
-| 30 | 35 | 1,200 | 5.8 | 1.1 | 591 |
-| 50 | 55 | 1,817 | 6.4 | 0.8 | 789 |
+| Tabs | Processes | Loaded | Paused | One loaded, rest unloaded | All closed | After 30 more opened and closed |
+|---|---|---|---|---|---|---|
+| 0 | 1 | 102 | – | – | – | – |
+| 1 | 6 | 288 | 288 | – | 111 | 111 |
+| 5 | 10 | 410 | 416 | 327 | 110 | 111 |
+| 15 | 20 | 727 | 730 | 439 | 110 | 111 |
+| 30 | 35 | 1,195 | 1,198 | 588 | 111 | 111 |
+| 50 | 55 | 1,841 | 1,839 | 807 | 112 | 113 |
 
-Five public sites (rust-lang.org, Wikipedia, DuckDuckGo, docs.rs, example.com): 644 MB in 10
-processes loaded, 620 MB paused, 460 MB with four unloaded.
-
-What this shows:
-
-- The first web page costs about 180 MB, whatever it is: that is the engine starting. Each further small
-  page costs about 31 MB. Real sites cost more.
+- The first page costs about 180 MB: that is the engine starting. Each further small page costs about 31 MB.
 - **Pausing saves processor time, not memory.** Unloading saves memory.
-- After unloading, the engine's graphics process keeps its buffers: 241 MB after 15 tabs. It is a pool and
-  not a leak. A second round of loading and unloading the same 15 left it at 108 MB.
-- Auren's own process stayed at 105–112 MB with 15 tabs.
+- **Nothing grew.** Closing every page also ends the engine, and Auren returns to about 111 MB.
+- After unloading, the engine's graphics process keeps its buffers: 240 MB after 15 tabs, and still 236 MB
+  two minutes later. Loading and unloading the same 15 again left it at 107 MB, so it is a pool and not a
+  leak. Two things were tried and made no difference, so neither was kept: telling the engine that memory is
+  short, and detaching each hidden page's picture from the window.
+
+Measured from outside, with `compare.ps1`:
+
+| Session as restored at start | Processes | Private, MB | Minimized, MB |
+|---|---|---|---|
+| New tab only | 1 | 108 | 106 |
+| 1 tab | 7 | 289 | 287 |
+| 2 tabs in split view | 8 | 312 | 310 |
+| 3 workspaces of 5 tabs | 7 | 291 | 290 |
+| 15 tabs | 7 | 289 | 287 |
+| 50 tabs | 7 | 293 | 291 |
+
+A restored session loads only the tab in front, so its size hardly matters.
+
+Five public sites (rust-lang.org, Wikipedia, DuckDuckGo, docs.rs, example.com), measured earlier the same
+day before the redesign: 644 MB loaded, 460 MB with four unloaded.
+
+## Beside other browsers (one run each)
+
+The browsers already installed, each with an empty temporary profile and the same local page:
+
+| Private MB | 1 tab | 15 tabs | 15 tabs, minimized |
+|---|---|---|---|
+| Auren, tabs restored but not loaded | 289 | 289 | 287 |
+| Auren, every tab loaded and shown once | 288 | 727 | – |
+| Chrome | 332 | 568 | 566 |
+| Edge | 406 | 663 | 656 |
+| Firefox | 950 | 1,068 | 968 |
+| Zen | 1,390 | 2,592 | 2,471 |
+
+Read this with care. **It does not show that Auren is lighter.**
+
+- With all 15 tabs loaded, Auren used *more* than Chrome and Edge. The comparison is not exact: its tabs had
+  each been shown, theirs were opened behind the first. Auren's advantage is only that it does not
+  load restored tabs until they are wanted. The others can also restore that way; that was not tested.
+- Auren, Chrome and Edge run the same kind of engine. Auren has no sync, extensions, translation or
+  built-in blocking, and a browser that does less should use less.
+- Firefox and Zen share another engine, and were still busy setting up their new profiles when weighed (30–60%
+  of a core). Their settled figures would probably be lower, so do not rank them by this.
+- One small page and one run each say nothing about heavy sites or a used profile.
 
 ## Size
 
-`auren.exe` is 30.1 MB; the portable zip is 13.2 MB. The WebView2 runtime is part of Windows and not
-included. An incremental release build takes about 75 s, a full one took 170 s.
+Before the redesign `auren.exe` was 30.1 MB and the portable zip 13.2 MB. The WebView2 runtime is part of
+Windows and not included. An incremental release build takes about 75 s; a full one took 170 s.
 
 ## Not measured
 
-Graphics processor load, power, time from selecting a tab to its first picture, heavy sites such as
-video, and memory over hours of use.
+Power, time from selecting a tab to its page's first picture, heavy sites such as video, the graphics
+processor's memory apart from what its process commits, and memory over hours of use.

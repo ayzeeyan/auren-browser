@@ -69,6 +69,8 @@ pub struct Tab {
     id: TabId,
     pub(crate) pinned: bool,
     pub(crate) group: Option<GroupId>,
+    /// Its page is never paused or unloaded.
+    pub keep: bool,
     trail: Vec<Location>,
     at: usize,
     title: Option<String>,
@@ -91,6 +93,7 @@ impl Tab {
             id,
             pinned: false,
             group: None,
+            keep: false,
             trail: vec![location],
             at: 0,
             title: None,

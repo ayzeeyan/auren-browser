@@ -113,6 +113,11 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
     if idle {
         items.push(MenuItem::new("Unload", Command::Unload(id)));
     }
+    if tab.location().is_web() {
+        let mut keep = MenuItem::new("Keep loaded", Command::SetKeep(id, !tab.keep));
+        keep.checked = tab.keep;
+        items.push(keep);
+    }
     let own = tab.group();
     let mut group = MenuItem::new("New group", Command::NewGroup(id)).divided();
     if id == b.active() && own.is_none() {

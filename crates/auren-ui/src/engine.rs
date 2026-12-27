@@ -47,6 +47,8 @@ pub enum EngineEvent {
     FullScreen(bool),
     /// A download began or moved on.
     Download(Download),
+    /// It asked for the camera, the microphone or the screen, so it may be in a call.
+    Capturing,
     /// Every remembered answer about permissions.
     Grants(Vec<Grant>),
     /// Whether the page agreed to be paused, and whether someone has typed something into it.
@@ -195,6 +197,9 @@ pub trait Engine {
 
     /// Every process of Auren's, itself first.
     fn processes(&self) -> Vec<Process>;
+
+    /// The computer's memory: what is free, and all of it, in bytes.
+    fn memory(&self) -> Option<(u64, u64)>;
 
     fn cancel_download(&mut self, id: u64);
     fn pause_download(&mut self, id: u64);

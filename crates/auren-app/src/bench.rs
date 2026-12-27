@@ -1,7 +1,8 @@
 //! A scripted self-measurement, run instead of a normal session when `AUREN_BENCH` names an output
 //! file. A normal session attaches none of these hooks and starts none of these threads.
 //!
-//! Script: launch, toggle the sidebar repeatedly, rest, write JSON, quit. With `AUREN_BENCH_TABS`
+//! Script: launch, switch tabs and workspaces, open the address card, toggle the sidebar, rest, write
+//! JSON, quit. With `AUREN_BENCH_SOLID` the window opens without glass. With `AUREN_BENCH_TABS`
 //! set to a count, a space and one or more addresses, it measures that many web tabs instead.
 
 use std::collections::BTreeMap;
@@ -17,13 +18,17 @@ use rune::{App, AppHandle, FrameOutcome, Key, KeyEvent, Mods};
 
 const WARM_UP: Duration = Duration::from_secs(3);
 const TOGGLES: usize = 20;
+const RESPONSES: usize = 30;
 const TOGGLE_GAP: Duration = Duration::from_millis(1000);
 /// Rune releases spare memory after 10 s without a frame, so idle is sampled after that.
 const REST: Duration = Duration::from_secs(15);
 const IDLE: Duration = Duration::from_secs(30);
 
 struct Frame {
+    seq: u64,
     started: Instant,
+    /// When the display showed it, as DXGI reports.
+    shown: Option<Instant>,
     /// UI-thread time to update, lay out, paint and submit.
     cpu_ms: f64,
 }
@@ -38,12 +43,20 @@ pub fn attach(app: App<Shell>, output: PathBuf, process_start: Instant) -> App<S
     let frames: Frames = Arc::default();
     let handle = app.handle();
     let recorded = frames.clone();
+    let presented = frames.clone();
     app.on_frame_encoded(move |frame| {
         if frame.outcome() == FrameOutcome::Drawn {
             lock(&recorded).push(Frame {
+                seq: frame.seq(),
+                shown: None,
                 started: frame.started().unwrap_or(frame.at()),
                 cpu_ms: frame.update_ms().unwrap_or(0.0) + frame.encode_ms().unwrap_or(0.0),
             });
+        }
+    })
+    .on_frame_presented(move |frame| {
+        if let Some(drawn) = lock(&presented).iter_mut().rev().find(|f| f.seq == frame.seq()) {
+            drawn.shown = frame.presented_at();
         }
     })
     .on_ready(move |_| {
@@ -65,6 +78,26 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
     sleep(WARM_UP);
     let launched = procwatch::usage();
     let launch_frames = lock(frames).len();
+
+    // Three workspaces of eight tabs.
+    for workspace in 0..3 {
+        if workspace > 0 {
+            run(handle, |_| Some(Command::NewWorkspace));
+        }
+        for _ in 0..7 {
+            run(handle, |_| Some(Command::NewTab));
+        }
+    }
+    sleep(Duration::from_secs(2));
+    let ctrl = |key| KeyEvent { key, mods: Mods { cmd: true, ..Mods::default() } };
+    let escape = KeyEvent { key: Key::Escape, mods: Mods::default() };
+    let tab_switch = respond(handle, frames, 1, |_| ctrl(Key::Tab));
+    let workspace_switch = respond(handle, frames, 1, |i| KeyEvent {
+        key: Key::Text(format!("{}", i % 3 + 1)),
+        mods: Mods { alt: true, ..Mods::default() },
+    });
+    // Every other press closes it, and is not counted.
+    let address = respond(handle, frames, 2, |i| if i % 2 == 0 { ctrl(Key::Command('l')) } else { escape.clone() });
 
     let mut toggled = Vec::with_capacity(TOGGLES);
     for _ in 0..TOGGLES {
@@ -89,10 +122,13 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
 
     let mut settle_ms = Vec::new();
     let mut gaps_ms = Vec::new();
+    let mut shown_ms = Vec::new();
     let mut cpu_ms = Vec::new();
     for &from in &toggled {
         let run: Vec<&Frame> = frames.iter().filter(|f| f.started >= from && f.started < from + TOGGLE_GAP).collect();
         gaps_ms.extend(run.windows(2).map(|w| ms(w[1].started - w[0].started)));
+        let shown: Vec<Instant> = run.iter().filter_map(|f| f.shown).collect();
+        shown_ms.extend(shown.windows(2).map(|w| ms(w[1].saturating_duration_since(w[0]))));
         cpu_ms.extend(run.iter().map(|f| f.cpu_ms));
         settle_ms.extend(run.last().map(|f| ms(f.started - from)));
     }
@@ -140,8 +176,37 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
     field("animation_settle_ms", summary(&mut settle_ms));
     field("animation_frame_gap_ms", summary(&mut gaps_ms));
     field("animation_frame_cpu_ms", summary(&mut cpu_ms));
+    // Between frames as the display showed them, and from a key press to the first frame shown after it.
+    field("animation_shown_gap_ms", summary(&mut shown_ms));
+    for (name, mut values) in
+        [("tab_switch", tab_switch), ("workspace_switch", workspace_switch), ("address_open", address)]
+    {
+        let [submitted, shown] = &mut values;
+        field(
+            &format!("{name}_ms"),
+            format!("{{\"submitted\": {}, \"shown\": {}}}", summary(submitted), summary(shown)),
+        );
+    }
     out.push_str("\n}\n");
     out
+}
+
+/// Presses keys and times each `every`th to the first frame the display showed after it.
+fn respond(handle: &AppHandle<Shell>, frames: &Frames, every: usize, key: impl Fn(usize) -> KeyEvent) -> [Vec<f64>; 2] {
+    let mut times = [Vec::new(), Vec::new()];
+    for i in 0..RESPONSES * every {
+        let (from, key) = (Instant::now(), key(i));
+        handle.update(move |_, tx| tx.send_key(key));
+        sleep(Duration::from_millis(450));
+        if i % every == 0 {
+            let frames = lock(frames);
+            if let Some(first) = frames.iter().find(|f| f.started >= from) {
+                times[0].push(ms(first.started - from) + first.cpu_ms);
+                times[1].extend(first.shown.map(|at| ms(at.saturating_duration_since(from))));
+            }
+        }
+    }
+    times
 }
 
 /// The private memory of every process of Auren's, and the processor time they have used.
@@ -203,17 +268,19 @@ fn measure_tabs(handle: &AppHandle<Shell>, plan: &str) -> String {
     let loaded = settle(15);
     run(handle, |_| Some(Command::SetMemory(Memory::Saver)));
     let paused = settle(50);
+    // Each is named once: unloading asks the page first, so one asked already still has its page.
     let unload_all = || {
-        for _ in 0..count {
-            run(handle, |shell| {
-                let active = shell.browser().active();
-                let idle = |id: &TabId| *id != active && shell.has_page(*id);
-                shell.browser().all_tabs().map(|tab| tab.id()).find(idle).map(Command::Unload)
-            });
-        }
+        handle.update(|shell, tx| {
+            let active = shell.browser().active();
+            let ids: Vec<TabId> = shell.browser().all_tabs().map(|tab| tab.id()).filter(|id| *id != active).collect();
+            for id in ids.into_iter().filter(|id| shell.has_page(*id)).collect::<Vec<_>>() {
+                shell.run(Command::Unload(id), tx);
+            }
+        });
     };
     unload_all();
     let unloaded = settle(10);
+    let later = settle(40);
     // Around once more: what grows again is lost, what does not is kept for reuse.
     run(handle, |_| Some(Command::SetMemory(Memory::Performance)));
     for _ in 0..count {
@@ -222,6 +289,23 @@ fn measure_tabs(handle: &AppHandle<Shell>, plan: &str) -> String {
     }
     unload_all();
     let again = settle(10);
+    // Tabs that come and go: what stays behind.
+    for _ in 0..count {
+        run(handle, |shell| {
+            let blank = shell.browser().workspace().tabs()[0].id();
+            shell.browser().all_tabs().map(|tab| tab.id()).find(|id| *id != blank).map(Command::CloseTab)
+        });
+    }
+    let closed = settle(10);
+    for page in pages.iter().cycle().take(30) {
+        let page = page.clone();
+        run(handle, move |_| Some(Command::OpenInNewTab(page)));
+        run(handle, |_| Some(Command::SelectLast));
+        sleep(Duration::from_millis(900));
+        run(handle, |_| Some(Command::CloseActiveTab));
+        sleep(Duration::from_millis(100));
+    }
+    let churned = settle(10);
     let line = |name: &str, (sample, cpu): &(Sample, f64)| {
         let roles: Vec<String> =
             sample.roles.iter().map(|(role, bytes)| format!("\"{role}\": {}", mb(Some(*bytes)))).collect();
@@ -238,7 +322,10 @@ fn measure_tabs(handle: &AppHandle<Shell>, plan: &str) -> String {
         line("loaded", &loaded),
         line("paused", &paused),
         line("unloaded_but_one", &unloaded),
+        line("a_minute_later", &later),
         line("reloaded_and_unloaded_again", &again),
+        line("all_closed", &closed),
+        line("after_30_more_opened_and_closed", &churned),
     ];
     format!("{{\n{}\n}}\n", parts.join(",\n"))
 }

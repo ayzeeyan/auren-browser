@@ -10,13 +10,17 @@ use auren_ui::{Opening, Shell};
 
 fn main() {
     // Opened first, because the profile says where the window goes.
-    let (browser, store) = profile();
+    let (mut browser, store) = profile();
+    if std::env::var_os("AUREN_BENCH_SOLID").is_some() {
+        browser.prefs.solid = true;
+    }
+    let glass = !browser.prefs.solid;
     let opening = browser.window.map_or_else(|| Opening::Centered(auren_platform::work_area()), Opening::At);
     let init = move || {
         let engine = store::data_dir().and_then(|dir| auren_platform::engine(&dir.join("WebView2")));
         Shell::new(browser, store, engine)
     };
-    let app = auren_ui::app(init, opening);
+    let app = auren_ui::app(init, opening, glass);
     let app = match std::env::var_os("AUREN_BENCH") {
         Some(output) => {
             let now = Instant::now();

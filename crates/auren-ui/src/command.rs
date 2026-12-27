@@ -49,6 +49,8 @@ pub enum Command {
     CopyAddress(TabId),
     /// Closes the page behind a tab until the tab is next selected.
     Unload(TabId),
+    /// Whether a tab's page is exempt from pausing and unloading.
+    SetKeep(TabId, bool),
     Print,
     // Finding text in the page.
     Find,
