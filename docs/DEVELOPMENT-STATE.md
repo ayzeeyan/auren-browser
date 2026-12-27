@@ -6,7 +6,7 @@ updates of its own.
 ## Now: phases 4A to 9B
 Order: 4A glass, 4B type and layout, 4C motion, 5A tab restore, 5B downloads and permissions, 5C groups,
 6A–C resources and benchmarks, 7A–B security and access, 8A features, 8B engine study, 9A–B release and review.
-**Current: 8A.** Done: 4A, 4B's first pass, 4C's travelling selection, 5A to 7B. The window is real Windows Acrylic with live pages in it;
+**Current: 9A.** Done: 4A to 8B. The window is real Windows Acrylic with live pages in it;
 five materials, Reduce transparency, Inter, address and pinned tiles in the sidebar, or a top bar.
 - A transparent window needs `composition_topmost(true)`, or pages load without appearing.
 - Debug builds need the 8 MB stack set in `crates/auren-app/build.rs`.
@@ -37,8 +37,13 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
 - Windows' text size scales the whole interface, contrast themes replace its colours, and Windows' transparency switch
   makes it opaque. Tested without a window only: seeing them means changing Windows' settings.
 - One test runs 1,500 random commands, events and resizes; no order of them may break an invariant.
-- Later in 4C: workspace switching, closing rows. Internal pages still need
-  their own design pass (new tab, history, bookmarks). `reference.png` stays out of Git.
+- 8A: bookmark folders, import and export of the usual HTML file, a zoom for each site, paste and go, closing duplicate
+  tabs, a folded sidebar that hides until the pointer reaches the edge, and a new tab with favourites and an optional
+  picture. `drive.ps1` takes `-Library` and has `hover:X,Y`.
+- Left out of 8A on purpose: shortcuts you can change, a workspace overview, tab previews and extensions. The palette
+  reaches every command, previews would mean keeping pictures of pages, and ENGINE-OPTIONS.md covers extensions.
+- 8B: ENGINE-OPTIONS.md is the decision. Servo has no sandbox on Windows yet.
+- `reference.png` stays out of Git.
 
 ## Works, seen in the real app
 - Navigation, redirects, search, back, forward, forms, scrolling, zoom, find in page, new-window links.
@@ -51,7 +56,8 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
 - The portable package, run from another folder. No engine processes were left after any run.
 
 ## Tested only without a window
-Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. There are 109 tests.
+Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. Importing
+and exporting bookmarks, folders, paste and go, closing duplicates. There are 120 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.

@@ -4,6 +4,8 @@
 //! Reading is forgiving: a missing field takes its default and a broken reference is repaired, so
 //! a damaged or hand-edited file costs as little as possible and can never break an invariant.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::browser::{Closed, clean_name};
@@ -95,6 +97,8 @@ pub struct LibraryFile {
     pub version: u32,
     bookmarks: Vec<Bookmark>,
     visits: Vec<Visit>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    zooms: BTreeMap<String, u16>,
 }
 
 impl SessionFile {
@@ -177,6 +181,7 @@ impl Browser {
             version: LibraryFile::VERSION,
             bookmarks: self.library.bookmarks.clone(),
             visits: self.library.visits.clone(),
+            zooms: self.library.zooms.clone(),
         }
     }
 
@@ -188,7 +193,7 @@ impl Browser {
             closed: Vec::new(),
             next_id: 1,
             prefs: session.preferences.repaired(),
-            library: Library { bookmarks: library.bookmarks, visits: library.visits }.repaired(),
+            library: Library { bookmarks: library.bookmarks, visits: library.visits, zooms: library.zooms }.repaired(),
             window: session.window.filter(|w| w.scale.is_finite() && w.scale > 0.0),
         };
         let fresh = browser.prefs.startup == Startup::NewTab;

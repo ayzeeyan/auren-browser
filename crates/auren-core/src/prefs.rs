@@ -223,11 +223,15 @@ pub struct Preferences {
     pub startup: Startup,
     pub search: SearchProvider,
     pub clock: bool,
+    /// A picture behind new tabs.
+    pub wallpaper: Option<PathBuf>,
     pub memory: Memory,
     pub tracking: Tracking,
     /// Where downloads go; the runtime's usual folder if unset.
     pub download_folder: Option<PathBuf>,
     pub sidebar_open: bool,
+    /// Folded, the sidebar leaves the window and comes out when the pointer reaches the edge.
+    pub sidebar_hides: bool,
     /// Width of the open sidebar, in points.
     pub sidebar_width: f32,
 }
@@ -243,10 +247,12 @@ impl Default for Preferences {
             startup: Startup::default(),
             search: SearchProvider::default(),
             clock: true,
+            wallpaper: None,
             memory: Memory::default(),
             tracking: Tracking::default(),
             download_folder: None,
             sidebar_open: true,
+            sidebar_hides: false,
             sidebar_width: Self::SIDEBAR_DEFAULT,
         }
     }

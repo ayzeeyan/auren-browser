@@ -3,7 +3,7 @@
 #   .\scripts\drive.ps1 -Name demo -Urls https://example.com -Steps 'size:1500,900 ctrl:F type:example enter esc'
 #
 # Steps, separated by spaces, with _ for a space inside text:
-#   size:W,H   click:X,Y   middle:X,Y   right:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
+#   size:W,H   click:X,Y   middle:X,Y   right:X,Y   hover:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
 #   drag:X1,Y1,X2,Y2
 #   crash (ends the engine's main process, as a crash would)
 #   press:NAME (a button in one of the engine's own prompts)
@@ -16,6 +16,7 @@ param(
     [string[]]$Urls = @('auren://newtab'),
     [string]$Steps = '',
     [string]$Session,   # a session.json to start from, instead of -Urls
+    [string]$Library,   # a library.json with history and bookmarks
     [switch]$Release,
     [string]$Exe,       # another copy of auren.exe, such as a packaged one
     [int]$Pause = 3     # seconds after each step
@@ -85,6 +86,9 @@ public static class Drive {
         PostMessage(main, down + 1, IntPtr.Zero, At(x, y));
     }
 
+    public static void Hover(IntPtr main, int x, int y) {
+        PostMessage(main, 0x200, (IntPtr)0, (IntPtr)((y << 16) | (x & 0xffff)));
+    }
     public static void Drag(IntPtr main, int x1, int y1, int x2, int y2) {
         PostMessage(main, 0x200, IntPtr.Zero, At(x1, y1)); Thread.Sleep(80);
         PostMessage(main, 0x201, (IntPtr)1, At(x1, y1)); Thread.Sleep(60);
@@ -155,6 +159,7 @@ function Press([string]$name) {
 }
 [void][Drive]::SetProcessDpiAwarenessContext([IntPtr](-4))
 
+if ($Library) { Copy-Item $Library "$data\library.json" }
 if ($Session) { Copy-Item $Session "$data\session.json" }
 else {
     $tabs = @($Urls | ForEach-Object { @{ url = $_ } })
@@ -182,6 +187,7 @@ try {
             'click' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x201, 1) }
             'right' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x204, 2) }
             'middle' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x207, 16) }
+            'hover' { [Drive]::Hover($window, [int]$n[0], [int]$n[1]) }
             'drag' { [Drive]::Drag($window, [int]$n[0], [int]$n[1], [int]$n[2], [int]$n[3]) }
             'wheel' { [Drive]::Wheel($window, [int]$n[0], [int]$n[1], [int]$n[2]) }
             'type' { [Drive]::Type($window, $rest.Replace('_', ' ')) }

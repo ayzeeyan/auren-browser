@@ -1,20 +1,20 @@
 //! The pages Auren draws itself.
 
 use auren_core::{
-    InternalPage, Layout, Location, Material, Memory, Motion, Preferences, SearchProvider, Startup, Tab,
-    ThemePreference, Tracking, Visit, display_url,
+    Bookmark, InternalPage, Layout, Location, Material, Memory, Motion, Preferences, SearchProvider, Startup, Tab,
+    ThemePreference, Tracking, Visit, display_url, site,
 };
 use chrono::{DateTime, Local, NaiveDate};
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, el, row, spacer, text};
+use rune::{Align, El, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row, spacer, text};
 
 use crate::command::Command;
 use crate::engine::{Download, DownloadState};
 use crate::finder::matches;
 use crate::glyph::{Glyph, glyph, mark};
 use crate::sidebar::tab_count;
-use crate::theme::{BODY, CLOCK, COLUMN_W, HEADING, INPUT, LABEL, RADIUS, SMALL, TITLE, Theme};
+use crate::theme::{BODY, CLOCK, COLUMN_W, HEADING, INPUT, LABEL, MONOGRAM, RADIUS, SMALL, STRONG, TITLE, Theme};
 use crate::widgets::{button, field, hairline, row_button, runs, segmented, toggle};
-use crate::{Rest, Shell};
+use crate::{Rest, Retitled, Shell};
 
 /// History rows drawn at once. Older visits are still found by typing in the filter.
 const MOST_VISITS: usize = 150;
@@ -97,16 +97,49 @@ fn search_field(s: &Shell, t: &Theme) -> El {
 }
 
 fn new_tab(s: &Shell, t: &Theme) -> El {
-    let search = search_field(s, t);
-    let mut column =
-        col().w_full().max_w(560.0).child(row().w_full().justify_center().child(if s.browser.prefs.clock {
-            text(s.clock.clone()).key("clock").font(CLOCK).color(t.text)
-        } else {
-            mark(56.0, t.text, t.accent)
-        }));
-    column = column.child(search.mt(24.0));
-    let tiles = shortcuts(s);
-    if tiles.is_empty() {
+    let library = &s.browser.library;
+    let mut column = col().w_full().max_w(600.0).items_center();
+    column = column.child(if s.browser.prefs.clock {
+        text(s.clock.clone()).key("clock").font(CLOCK).color(t.text)
+    } else {
+        mark(56.0, t.text, t.accent)
+    });
+    column = column.child(search_field(s, t).fill(t.overlay).mt(24.0));
+
+    let favourites: Vec<El> = library
+        .bookmarks()
+        .iter()
+        .filter_map(|b| Some((b, Location::from_url(&b.url)?)))
+        .take(FAVOURITES)
+        .enumerate()
+        .map(|(i, (b, location))| favourite(i, b, location, t))
+        .collect();
+    let some = !favourites.is_empty();
+    if some {
+        column =
+            column.child(row().key("favourites").w_full().justify_center().gap(12.0).mt(28.0).children(favourites));
+    }
+
+    let mut seen: Vec<&str> = library.bookmarks().iter().map(|b| b.url.as_str()).collect();
+    let mut recent = Vec::new();
+    for visit in library.visits() {
+        if recent.len() == RECENT {
+            break;
+        }
+        if !seen.contains(&visit.url.as_str()) {
+            seen.push(&visit.url);
+            recent.extend(Location::from_url(&visit.url).map(|location| (visit, location)));
+        }
+    }
+    if !recent.is_empty() {
+        let rows = recent
+            .into_iter()
+            .enumerate()
+            .map(|(i, (v, location))| link_row(format!("recent-{i}"), Glyph::History, &v.title, &v.url, location, t));
+        let list = col().key("recent").w_full().mt(24.0).padding(6.0).radius(14.0).children(rows);
+        let list = if s.picture.is_some() { list.fill(t.stage.alpha(0.82)) } else { list };
+        column = column.child(list);
+    } else if !some {
         column = column.child(
             text("Bookmark pages with Ctrl D and they appear here.")
                 .font(LABEL)
@@ -116,31 +149,65 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
                 .w_full()
                 .mt(20.0),
         );
-    } else {
-        let list =
-            tiles.into_iter().enumerate().fold(col().w_full().mt(16.0).gap(1.0), |list, (i, (icon, url, title))| {
-                let Some(location) = Location::from_url(&url) else { return list };
-                list.child(link_row(format!("recent-{i}"), icon, &title, &url, location, t))
-            });
-        column = column.child(list);
     }
-    col().role("document").label("New tab").w_full().center().px(32.0).child(column)
+
+    let page = col().role("document").label("New tab").w_full().center().px(32.0);
+    match &s.picture {
+        // The veil keeps the clock and labels readable over any picture.
+        Some(picture) => {
+            let whole = || el().absolute(0.0, 0.0).w_full().h_full();
+            page.child(whole().key("wallpaper").pixels_fit(picture, SurfaceFit::Fill))
+                .child(whole().key("veil").fill(t.stage.alpha(if t.dark { 0.42 } else { 0.55 })))
+        }
+        // Light from above in the workspace's colour. It is drawn once, not animated.
+        None if t.glows => {
+            let light = t.workspace(s.browser.workspace().accent());
+            let strength = if t.dark { 0.13 } else { 0.16 };
+            let fade = [(0.0, light.alpha(strength)), (0.45, light.alpha(strength * 0.38)), (1.0, light.alpha(0.0))];
+            page.radial_gradient([0.5, -0.05], [820.0, 520.0], fade)
+        }
+        None => page,
+    }
+    .child(column)
 }
 
-/// Bookmarks first, then recent pages that are not bookmarked.
-fn shortcuts(s: &Shell) -> Vec<(Glyph, String, String)> {
-    let library = &s.browser.library;
-    let mut out: Vec<(Glyph, String, String)> =
-        library.bookmarks().iter().take(4).map(|b| (Glyph::Bookmark, b.url.clone(), b.title.clone())).collect();
-    for visit in library.visits() {
-        if out.len() >= 6 {
-            break;
-        }
-        if !out.iter().any(|(_, url, _)| *url == visit.url) {
-            out.push((Glyph::History, visit.url.clone(), visit.title.clone()));
-        }
-    }
-    out
+/// Bookmarks a new tab shows as tiles, and recent pages under them.
+const FAVOURITES: usize = 5;
+const RECENT: usize = 4;
+
+/// A bookmark as a tile: the first letter of its name, in a colour that stays the site's own.
+fn favourite(i: usize, b: &Bookmark, location: Location, t: &Theme) -> El {
+    let here = site(&b.url);
+    let name = here.strip_prefix("www.").unwrap_or(here);
+    let title = if b.title.is_empty() { name } else { &b.title };
+    let letter = title.chars().find(|c| c.is_alphanumeric()).unwrap_or('·').to_uppercase().to_string();
+    let hue = name.bytes().fold(0u8, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte));
+    let letter = el()
+        .size(52.0, 52.0)
+        .center()
+        .radius(15.0)
+        .fill(t.overlay)
+        .border_gradient(1.0, t.edge.0, t.edge.1)
+        .shadow(2.0, 8.0, t.shadow.alpha(0.2))
+        .child(text(letter).font(MONOGRAM).color(t.workspace(hue)));
+    col()
+        .key(format!("favourite-{i}"))
+        .role("link")
+        .label(title.to_owned())
+        .focusable(true)
+        .press_on_return()
+        .w(104.0)
+        .items_center()
+        .gap(8.0)
+        .px(6.0)
+        .py(10.0)
+        .radius(14.0)
+        .hover(t.hover)
+        .press(t.press)
+        .on_middle_press(runs(Command::OpenInNewTab(location.clone())))
+        .on_press(runs(Command::Open(location)))
+        .child(letter)
+        .child(text(title.to_owned()).font(SMALL).color(t.text).align(Align::Center).w_full().truncate())
 }
 
 fn link_row(key: String, icon: Glyph, title: &str, url: &str, location: Location, t: &Theme) -> El {
@@ -215,10 +282,16 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
                     toggle("Show sidebar labels", p.sidebar_open, Command::ToggleSidebar, t),
                 ),
                 (
+                    "Hide the folded sidebar",
+                    "Folded, it leaves the window. Move the pointer to the left edge to bring it out.",
+                    toggle("Hide the folded sidebar", p.sidebar_hides, Command::SetSidebarHides(!p.sidebar_hides), t),
+                ),
+                (
                     "Clock",
                     "Shows the time on new tabs, above the search field.",
                     toggle("Clock", p.clock, Command::SetClock(!p.clock), t),
                 ),
+                ("New tab picture", "One of your own, behind new tabs. It stays where it is.", wallpaper(p, t)),
             ],
         ),
         (
@@ -464,53 +537,127 @@ fn day_name(day: NaiveDate, today: NaiveDate) -> String {
 }
 
 fn bookmarks(s: &Shell, t: &Theme) -> El {
-    let all = s.browser.library.bookmarks();
+    let library = &s.browser.library;
+    let all = library.bookmarks();
     let query = s.filter.text.trim().to_lowercase();
     page("Bookmarks", |mut column| {
-        column = column.child(heading("Bookmarks", t));
+        let mut top = row().w_full().gap(8.0).center_y().child(heading("Bookmarks", t)).child(spacer());
+        top = top.child(button("import", "Import", t.text, Command::ImportBookmarks, t));
+        if !all.is_empty() {
+            top = top.child(button("export", "Export", t.text, Command::ExportBookmarks, t));
+        }
+        column = column.child(top);
+        if !s.outcome.is_empty() {
+            column =
+                column.child(text(s.outcome.clone()).role("status").font(LABEL).color(t.muted).wrap().w_full().mt(8.0));
+        }
         if all.is_empty() {
-            return column.child(empty("Press Ctrl D on a page to keep it here.", t));
+            return column.child(empty(
+                "Press Ctrl D on a page to keep it here, or import a file that another browser exported.",
+                t,
+            ));
         }
         column = column.child(filter_box(s, "Filter bookmarks", t));
         let mut any = false;
-        for (i, b) in all.iter().enumerate().filter(|(_, b)| matches(&query, &b.title, &b.url)) {
-            let Some(location) = Location::from_url(&b.url) else { continue };
-            any = true;
-            if let Some((_, edit)) = s.retitle.as_ref().filter(|(url, _)| *url == b.url) {
-                column = column.child(retitle_row(edit, t));
+        for folder in std::iter::once("").chain(library.folders()) {
+            // A folder's own name finds all of it.
+            let whole = !folder.is_empty() && matches(&query, folder, "");
+            let mut found = all
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.folder == folder && (whole || matches(&query, &b.title, &b.url)))
+                .peekable();
+            if found.peek().is_none() {
                 continue;
             }
-            column = column.child(
-                row()
-                    .key(format!("row-{i}"))
-                    .w_full()
-                    .gap(4.0)
-                    .center_y()
-                    .child(
-                        link_row(format!("bookmark-{i}"), Glyph::Bookmark, &b.title, &b.url, location, t)
-                            .grow(1.0)
-                            .min_w(0.0),
-                    )
-                    .child(row_button(
-                        "rename",
-                        format!("Rename {}", b.title),
-                        Glyph::Edit,
-                        t.muted,
-                        Command::RenameBookmark(b.url.clone()),
-                        t,
-                    ))
-                    .child(row_button(
-                        "remove",
-                        format!("Remove {}", b.title),
-                        Glyph::Close,
-                        t.muted,
-                        Command::RemoveBookmark(b.url.clone()),
-                        t,
-                    )),
-            );
+            any = true;
+            if !folder.is_empty() {
+                column = column.child(folder_row(s, folder, t));
+            }
+            for (i, b) in found {
+                let Some(location) = Location::from_url(&b.url) else { continue };
+                column = column.child(bookmark_row(s, i, b, location, t));
+                if s.filing.as_ref() == Some(&b.url) {
+                    column = column.child(folder_choice(b, &library.folders(), t));
+                }
+            }
         }
         if any { column } else { column.child(empty("No bookmarks match.", t)) }
     })
+}
+
+fn folder_row(s: &Shell, folder: &str, t: &Theme) -> El {
+    let what = Retitled::Folder(folder.to_owned());
+    if let Some((_, edit)) = s.retitle.as_ref().filter(|(renamed, _)| *renamed == what) {
+        return retitle_row(edit, Glyph::Folder, "Folder name", t).mt(18.0);
+    }
+    row()
+        .key(format!("folder-{folder}"))
+        .w_full()
+        .h(38.0)
+        .mt(18.0)
+        .px(12.0)
+        .gap(12.0)
+        .center_y()
+        .child(glyph(Glyph::Folder, t.accent))
+        .child(text(folder.to_owned()).font(STRONG).color(t.text).grow(1.0).min_w(0.0).truncate())
+        .child(row_button(
+            "rename-folder",
+            format!("Rename folder {folder}"),
+            Glyph::Edit,
+            t.muted,
+            Command::RenameFolder(folder.to_owned()),
+            t,
+        ))
+}
+
+fn bookmark_row(s: &Shell, i: usize, b: &Bookmark, location: Location, t: &Theme) -> El {
+    let what = Retitled::Bookmark(b.url.clone());
+    if let Some((_, edit)) = s.retitle.as_ref().filter(|(renamed, _)| *renamed == what) {
+        return retitle_row(edit, Glyph::Bookmark, "Bookmark name", t);
+    }
+    let does =
+        |key, verb: &str, icon, command| row_button(key, format!("{verb} {}", b.title), icon, t.muted, command, t);
+    row()
+        .key(format!("row-{i}"))
+        .w_full()
+        .gap(4.0)
+        .center_y()
+        .child(link_row(format!("bookmark-{i}"), Glyph::Bookmark, &b.title, &b.url, location, t).grow(1.0).min_w(0.0))
+        .child(does("file", "Choose a folder for", Glyph::Folder, Command::ChooseFolder(b.url.clone())))
+        .child(does("rename", "Rename", Glyph::Edit, Command::RenameBookmark(b.url.clone())))
+        .child(does("remove", "Remove", Glyph::Close, Command::RemoveBookmark(b.url.clone())))
+}
+
+/// The folders a bookmark could go to, under its row.
+fn folder_choice(b: &Bookmark, folders: &[&str], t: &Theme) -> El {
+    let to = |folder: &str| Command::FileBookmark(b.url.clone(), folder.to_owned());
+    let mut line = row().key("folders").role("group").label("Folder").w_full().flex_wrap().gap(8.0).px(40.0).py(8.0);
+    if !b.folder.is_empty() {
+        line = line.child(chip("no-folder".to_owned(), "No folder", to(""), t));
+    }
+    for folder in folders.iter().filter(|f| **f != b.folder) {
+        line = line.child(chip(format!("to-{folder}"), folder, to(folder), t));
+    }
+    line.child(chip("new-folder".to_owned(), "New folder", Command::NewFolder(b.url.clone()), t))
+}
+
+fn chip(key: String, label: &str, command: Command, t: &Theme) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .press_on_return()
+        .h(28.0)
+        .px(12.0)
+        .center()
+        .radius(14.0)
+        .fill(t.field)
+        .hover(t.hover)
+        .press(t.press)
+        .on_press(runs(command))
+        .child(text(label.to_owned()).font(LABEL).color(t.text).max_w(200.0).truncate())
 }
 
 // Downloads.
@@ -532,6 +679,18 @@ fn downloads(s: &Shell, t: &Theme) -> El {
         }
         column
     })
+}
+
+fn wallpaper(p: &Preferences, t: &Theme) -> El {
+    let name = p.wallpaper.as_ref().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned());
+    row()
+        .gap(8.0)
+        .center_y()
+        .children(name.map(|name| text(name).font(LABEL).color(t.muted).max_w(180.0).truncate()))
+        .children(
+            p.wallpaper.is_some().then(|| button("wallpaper-reset", "Remove", t.text, Command::ResetWallpaper, t)),
+        )
+        .child(button("wallpaper", "Choose", t.text, Command::ChooseWallpaper, t))
 }
 
 fn download_folder(p: &Preferences, t: &Theme) -> El {
@@ -694,7 +853,7 @@ fn size(bytes: u64) -> String {
     if value < 10.0 { format!("{value:.1} {}", UNITS[unit]) } else { format!("{value:.0} {}", UNITS[unit]) }
 }
 
-fn retitle_row(edit: &TextEdit, t: &Theme) -> El {
+fn retitle_row(edit: &TextEdit, icon: Glyph, label: &str, t: &Theme) -> El {
     row()
         .key("retitle")
         .w_full()
@@ -705,9 +864,9 @@ fn retitle_row(edit: &TextEdit, t: &Theme) -> El {
         .radius(RADIUS)
         .fill(t.well)
         .border(1.0, t.accent)
-        .child(glyph(Glyph::Bookmark, t.muted))
+        .child(glyph(icon, t.muted))
         .child(
-            field(edit, "retitle-input", "Bookmark name", LABEL, t)
+            field(edit, "retitle-input", label, LABEL, t)
                 .grow(1.0)
                 .on_edit_opt(|s: &mut Shell| s.retitle.as_mut().map(|(_, edit)| edit))
                 .on_submit(|s: &mut Shell, tx: &mut Tx| s.finish_retitle(true, tx))

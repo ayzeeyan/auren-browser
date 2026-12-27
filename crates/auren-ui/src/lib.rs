@@ -14,17 +14,17 @@ mod toolbar;
 mod widgets;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
     Arrangement, Browser, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Preferences,
-    Rest as Due, Step, Tab, TabId, ThemePreference, WindowFrame, WorkspaceId, site,
+    Rest as Due, Step, Tab, TabId, ThemePreference, WindowFrame, WorkspaceId, read_html, resolve, site, write_html,
 };
 use rune::tok::motion;
 use rune::{
     App, AppSpec, ColorScheme, Cx, El, FileDialogOptions, Key, KeyEvent, NativeView, NativeViewDraw, Pixels,
-    QuitReason, QuitResponse, TextEdit, Titlebar, Tx, WindowPlacement, col, row,
+    QuitReason, QuitResponse, TextEdit, Titlebar, Tx, WindowPlacement, col, el, row,
 };
 
 pub use command::{Command, ZoomStep};
@@ -76,6 +76,8 @@ struct Page {
     slot: NativeView,
     /// The address the engine is at or was last sent to.
     url: String,
+    /// The site its zoom was last chosen for.
+    site: Option<String>,
     zoom: f64,
     playing: bool,
     muted: bool,
@@ -108,6 +110,7 @@ impl Page {
         Self {
             slot: NativeView::new(),
             url: String::new(),
+            site: None,
             zoom: 1.0,
             playing: false,
             muted: false,
@@ -126,6 +129,14 @@ impl Page {
 enum Named {
     Workspace(WorkspaceId),
     Group(GroupId),
+}
+
+/// What on the bookmarks page has its name being changed.
+#[derive(Clone, Debug, PartialEq)]
+enum Retitled {
+    /// By its address.
+    Bookmark(String),
+    Folder(String),
 }
 
 struct TabDrag {
@@ -172,8 +183,16 @@ pub struct Shell {
     /// Tabs whose pages were unloaded to save memory: when, and how often they were wanted again soon.
     unloaded: HashMap<TabId, (f64, u32)>,
     icons: HashMap<TabId, Pixels>,
-    /// The bookmark being renamed.
-    retitle: Option<(String, TextEdit)>,
+    retitle: Option<(Retitled, TextEdit)>,
+    /// The bookmark whose folder is being chosen.
+    filing: Option<String>,
+    /// What came of the last import or export of bookmarks.
+    outcome: String,
+    /// The picture behind new tabs, and the file it was asked from.
+    picture: Option<Pixels>,
+    picture_from: Option<PathBuf>,
+    /// A hidden sidebar is out, over the page.
+    peek: bool,
     /// Only the page, over the whole screen.
     focus: bool,
     usage: Usage,
@@ -207,6 +226,13 @@ const SOON: f64 = 900.0;
 
 /// Seconds between samples.
 const SAMPLE_EVERY: f64 = 2.0;
+
+/// The longest line of text that is pasted as an address or a search.
+const MOST_PASTED: usize = 4096;
+
+fn bookmarks_count(n: usize) -> String {
+    if n == 1 { "1 bookmark".to_owned() } else { format!("{n} bookmarks") }
+}
 
 impl Drop for Shell {
     fn drop(&mut self) {
@@ -302,6 +328,11 @@ impl Shell {
             Command::Duplicate(id) => drop(b.duplicate_tab(id)),
             Command::SetPinned(id, pinned) => drop(b.set_pinned(id, pinned)),
             Command::ReopenTab => drop(b.reopen_tab()),
+            Command::CloseDuplicates => {
+                for id in b.duplicates() {
+                    b.close_tab(id).ok();
+                }
+            }
             Command::MoveToWorkspace(id, workspace) => drop(b.move_to_workspace(id, workspace)),
             Command::Reopen(index) => drop(b.reopen(index)),
             Command::NewGroup(id) => {
@@ -383,6 +414,13 @@ impl Shell {
                     None => {}
                 }
             }
+            Command::PasteAndGo => tx.read_clipboard(|s: &mut Shell, content, tx| {
+                let line = content.text().trim().lines().next().unwrap_or_default();
+                if let Some(location) = resolve(line, s.browser.prefs.search).filter(|_| line.len() <= MOST_PASTED) {
+                    s.run(Command::Open(location), tx);
+                    s.focus_page();
+                }
+            }),
             Command::Print => self.with_page(active, |engine| engine.print(active)),
             Command::Find => {
                 if self.pages.contains_key(&active) && b.active_tab().location().is_web() {
@@ -439,11 +477,49 @@ impl Shell {
             }
             Command::RenameBookmark(url) => {
                 if let Some(bookmark) = b.library.bookmarks().iter().find(|b| b.url == url) {
-                    let mut edit = TextEdit::new(bookmark.title.as_str());
-                    edit.focused = true;
-                    edit.set_selection(0, bookmark.title.len());
-                    self.retitle = Some((url, edit));
+                    let title = bookmark.title.clone();
+                    self.start_retitle(Retitled::Bookmark(url), &title);
                 }
+            }
+            Command::RenameFolder(name) => self.start_retitle(Retitled::Folder(name.clone()), &name),
+            Command::ChooseFolder(url) => {
+                self.filing = if self.filing.as_ref() == Some(&url) { None } else { Some(url) };
+            }
+            Command::FileBookmark(url, folder) => {
+                b.library.file_bookmark(&url, &folder);
+                self.filing = None;
+            }
+            Command::NewFolder(url) => {
+                let taken = b.library.folders();
+                let name = (1..)
+                    .map(|n| if n == 1 { "New folder".to_owned() } else { format!("New folder {n}") })
+                    .find(|name| !taken.contains(&name.as_str()))
+                    .unwrap_or_default();
+                b.library.file_bookmark(&url, &name);
+                self.filing = None;
+                self.start_retitle(Retitled::Folder(name.clone()), &name);
+            }
+            Command::ImportBookmarks => {
+                let options = FileDialogOptions::new().filter("Bookmarks", &["html", "htm"]).add_to_recent(false);
+                tx.open_file(options, |s: &mut Shell, answer, tx| {
+                    if let Ok(Some(path)) = answer {
+                        s.import_bookmarks(&path);
+                        s.changed(tx);
+                    }
+                });
+            }
+            Command::ExportBookmarks => {
+                let mut options = FileDialogOptions::new().filter("Bookmarks", &["html"]).add_to_recent(false);
+                options.file_name = Some("Auren bookmarks.html".to_owned());
+                tx.save_file(options, |s: &mut Shell, answer, _| {
+                    if let Ok(Some(path)) = answer {
+                        let html = write_html(s.browser.library.bookmarks());
+                        s.outcome = match std::fs::write(&path, html) {
+                            Ok(()) => format!("Saved {}.", bookmarks_count(s.browser.library.bookmarks().len())),
+                            Err(error) => format!("The bookmarks could not be saved. {error}"),
+                        };
+                    }
+                });
             }
             Command::RemoveBookmark(url) => drop(b.library.remove_bookmark(&url)),
             // Tabs do not know when they were where, so either choice clears all of their trails.
@@ -451,6 +527,9 @@ impl Shell {
                 let now = unix_now();
                 let from = if command == Command::ClearHistory { 0 } else { now.saturating_sub(3600) };
                 b.library.forget_since(from);
+                if from == 0 {
+                    b.library.clear_zooms();
+                }
                 b.forget_trails();
                 self.with_engine(|engine| engine.forget_visits(from, now + 1));
                 self.with_engine(|engine| engine.forget_trails());
@@ -500,7 +579,13 @@ impl Shell {
 
             Command::ToggleSidebar => {
                 b.prefs.sidebar_open = !b.prefs.sidebar_open;
+                self.peek = false;
                 // One spring for the whole window, so every edge moves together.
+                tx.motion(motion::GLIDE);
+            }
+            Command::SetSidebarHides(hides) => {
+                b.prefs.sidebar_hides = hides;
+                self.peek = false;
                 tx.motion(motion::GLIDE);
             }
             Command::ResetSidebarWidth => {
@@ -534,6 +619,17 @@ impl Shell {
             Command::SetStartup(startup) => b.prefs.startup = startup,
             Command::SetSearch(search) => b.prefs.search = search,
             Command::SetClock(on) => b.prefs.clock = on,
+            Command::ChooseWallpaper => {
+                let kinds = ["jpg", "jpeg", "png", "bmp", "webp", "heic"];
+                let options = FileDialogOptions::new().filter("Pictures", &kinds).add_to_recent(false);
+                tx.open_file(options, |s: &mut Shell, answer, tx| {
+                    if let Ok(Some(path)) = answer {
+                        s.browser.prefs.wallpaper = Some(path);
+                        s.changed(tx);
+                    }
+                });
+            }
+            Command::ResetWallpaper => b.prefs.wallpaper = None,
             Command::SetMaterial(material) => {
                 b.prefs.material = material;
                 tx.color_motion(motion::REFLOW);
@@ -602,7 +698,11 @@ impl Shell {
         };
         let Some(name) = name.map(str::to_owned) else { return };
         if !self.browser.prefs.sidebar_open {
-            self.browser.prefs.sidebar_open = true;
+            if self.browser.prefs.sidebar_hides {
+                self.peek = true;
+            } else {
+                self.browser.prefs.sidebar_open = true;
+            }
             tx.motion(motion::GLIDE);
         }
         // Focused through the model: a menu that is closing hands focus back to its opener.
@@ -624,13 +724,49 @@ impl Shell {
         }
     }
 
+    fn start_retitle(&mut self, what: Retitled, name: &str) {
+        let mut edit = TextEdit::new(name);
+        edit.focused = true;
+        edit.set_selection(0, name.len());
+        self.retitle = Some((what, edit));
+    }
+
     fn finish_retitle(&mut self, keep: bool, tx: &mut Tx) {
-        if let Some((url, edit)) = self.retitle.take()
+        if let Some((what, edit)) = self.retitle.take()
             && keep
         {
-            self.browser.library.rename_bookmark(&url, &edit.text);
+            match what {
+                Retitled::Bookmark(url) => self.browser.library.rename_bookmark(&url, &edit.text),
+                Retitled::Folder(name) => self.browser.library.rename_folder(&name, &edit.text),
+            }
             self.changed(tx);
         }
+    }
+
+    fn import_bookmarks(&mut self, path: &Path) {
+        // Far more than any real one, and little enough to read at once.
+        const LARGEST: u64 = 64 << 20;
+        let read = std::fs::metadata(path).and_then(|file| {
+            if file.len() > LARGEST {
+                return Err(std::io::ErrorKind::FileTooLarge.into());
+            }
+            std::fs::read(path)
+        });
+        self.outcome = match read {
+            Err(error) => format!("The file could not be read. {error}"),
+            Ok(bytes) => {
+                let found = read_html(&String::from_utf8_lossy(&bytes));
+                let all = found.len();
+                match (all, self.browser.library.add_bookmarks(found)) {
+                    (0, _) => "There are no bookmarks in that file.".to_owned(),
+                    (_, 0) => "Everything in that file was here already.".to_owned(),
+                    (all, new) if all == new => format!("Added {}.", bookmarks_count(new)),
+                    (all, new) => {
+                        format!("Added {}. {} left out, as repeats or over the limit.", bookmarks_count(new), all - new)
+                    }
+                }
+            }
+        };
     }
 
     // Saving.
@@ -846,11 +982,8 @@ impl Shell {
         let page = self.pages.entry(id).or_insert_with(Page::new);
         engine.navigate(id, &page.slot, &url, tab.private());
         page.url = url;
-        if page.fresh && tab.view.zoom != 100 {
-            page.zoom = f64::from(tab.view.zoom) / 100.0;
-            engine.set_zoom(id, page.zoom);
-        }
         self.browser.set_load(id, Load::Loading).ok();
+        self.fit_zoom(id);
     }
 
     /// After moving through a tab's own trail, brings its page to the address it stopped at.
@@ -912,8 +1045,42 @@ impl Shell {
             ZoomStep::Reset => 1.0,
         };
         let zoom = page.zoom;
-        self.keep_view(id, |view| view.zoom = (zoom * 100.0).round() as u16);
-        self.with_engine(|engine| engine.set_zoom(id, zoom));
+        let percent = (zoom * 100.0).round() as u16;
+        let Some(tab) = self.browser.tab(id) else { return };
+        let here = site(tab.location().url()).to_owned();
+        let mut same = vec![id];
+        // What a private tab does stays with it, and files have no site to share a zoom.
+        if !tab.private() && !here.is_empty() {
+            self.browser.library.set_zoom(&here, percent);
+            let tabs = self.browser.workspaces().iter().flat_map(|w| w.tabs());
+            same = tabs.filter(|t| !t.private() && site(t.location().url()) == here).map(Tab::id).collect();
+        }
+        for id in same {
+            self.keep_view(id, |view| view.zoom = percent);
+            if let Some(page) = self.pages.get_mut(&id) {
+                page.zoom = zoom;
+                self.with_engine(|engine| engine.set_zoom(id, zoom));
+            }
+        }
+    }
+
+    /// Draws a page as large as its site was last left, once it has come to another site.
+    fn fit_zoom(&mut self, id: TabId) {
+        let (Some(page), Some(tab)) = (self.pages.get_mut(&id), self.browser.tab(id)) else { return };
+        let here = site(tab.location().url());
+        if page.site.as_deref() == Some(here) {
+            return;
+        }
+        // A page that is back as it was left may be a file, or private.
+        let left = if page.site.is_none() { tab.view.zoom } else { 100 };
+        let percent = self.browser.library.zoom(here).unwrap_or(left);
+        page.site = Some(here.to_owned());
+        let zoom = f64::from(percent) / 100.0;
+        if (page.zoom - zoom).abs() > 0.001 {
+            page.zoom = zoom;
+            self.with_engine(|engine| engine.set_zoom(id, zoom));
+        }
+        self.keep_view(id, |view| view.zoom = percent);
     }
 
     fn keep_view(&mut self, id: TabId, change: impl FnOnce(&mut PageView)) {
@@ -941,6 +1108,7 @@ impl Shell {
                 if let Some(page) = self.pages.get_mut(&id) {
                     page.url = url;
                 }
+                self.fit_zoom(id);
             }
             EngineEvent::Title(title) => {
                 b.set_title(id, &title).ok();
@@ -998,6 +1166,10 @@ impl Shell {
             EngineEvent::Grants(mut grants) => {
                 grants.sort_by(|a, b| a.origin.cmp(&b.origin).then(a.permission.name().cmp(b.permission.name())));
                 self.grants = Some(grants);
+                return;
+            }
+            EngineEvent::Picture(picture) => {
+                self.picture = picture.map(|p| Pixels::from_rgba(p.width, p.height, p.rgba));
                 return;
             }
             EngineEvent::Download(download) => {
@@ -1142,6 +1314,10 @@ fn on_key_capture(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
                 finder.step(step, &s.browser);
                 return true;
             }
+            (Key::Command('v'), _) if event.mods.shift => {
+                s.run(Command::PasteAndGo, tx);
+                return true;
+            }
             (Key::Enter, _) => {
                 if let Some(command) = finder.submit(&s.browser) {
                     s.run(command, tx);
@@ -1228,6 +1404,15 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
             s.with_engine(|engine| engine.set_download_folder(Some(&folder)));
         }
     }
+    // Read only once a new tab needs it, and let go of when it is no longer wanted.
+    if s.picture_from != s.browser.prefs.wallpaper && s.shows(InternalPage::NewTab) {
+        s.picture_from.clone_from(&s.browser.prefs.wallpaper);
+        s.picture = None;
+        if let Some(path) = s.picture_from.clone() {
+            s.with_engine(|engine| engine.read_picture(&path));
+        }
+        changed = true;
+    }
     let grants_shown = s.shows(InternalPage::Permissions);
     if grants_shown && !s.grants_shown {
         s.with_engine(|engine| engine.list_grants());
@@ -1300,8 +1485,10 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         return root.children(overlay::view(s, 0.0, cx.window_size().1, cx.chrome_insets(), &t));
     }
     let sidebar_w = sidebar::width(prefs);
+    let hidden = prefs.sidebar_hides && !prefs.sidebar_open;
+    let side = if hidden { el().key("sidebar").w(sidebar_w).h_full() } else { sidebar::view(s, &t) };
     let stage_w = (cx.window_size().0 - sidebar_w - theme::MARGIN).max(0.0);
-    let mut root = row().w_full().h_full().fill(t.frame).child(sidebar::view(s, &t)).child(
+    let mut root = row().w_full().h_full().fill(t.frame).child(side).child(
         col().key("main").grow(1.0).min_w(0.0).h_full().child(toolbar::view(s, cx.chrome_insets(), &t)).child(
             row()
                 .key("stage-room")
@@ -1315,6 +1502,9 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     );
     if prefs.sidebar_open {
         root = root.child(sidebar::resizer(sidebar_w));
+    }
+    if hidden {
+        root = root.child(sidebar::edge()).children(s.peek.then(|| sidebar::peek(s, &t)));
     }
     match overlay::view(s, sidebar_w, cx.window_size().1, cx.chrome_insets(), &t) {
         Some(overlay) => root.child(overlay),

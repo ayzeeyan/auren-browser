@@ -32,7 +32,9 @@ pub struct Theme {
     pub danger: Color,
     pub shadow: Color,
     pub scrim: Color,
-    dark: bool,
+    pub dark: bool,
+    /// Whether surfaces may be lit with colour.
+    pub glows: bool,
 }
 
 impl Theme {
@@ -73,6 +75,7 @@ impl Theme {
                     shadow: oklcha(0.0, 0.0, 0.0, 0.42),
                     scrim: oklcha(0.05, 0.004, hue, 0.34),
                     dark: true,
+                    glows: true,
                 }
             }
             Appearance::Light => {
@@ -98,6 +101,7 @@ impl Theme {
                     shadow: oklcha(0.20, chroma, hue, 0.16),
                     scrim: oklcha(0.30, chroma, hue, 0.16),
                     dark: false,
+                    glows: true,
                 }
             }
         }
@@ -124,6 +128,7 @@ impl Theme {
             danger: system.text,
             shadow: system.window.alpha(0.0),
             scrim: system.window.alpha(0.6),
+            glows: false,
             ..self
         }
     }
@@ -141,6 +146,8 @@ pub const FONTS: &[&[u8]] = &[include_bytes!("../fonts/Inter.ttf")];
 pub const FAMILIES: (&str, &str) = ("Inter", "Cascadia Mono, Consolas");
 
 pub const CLOCK: TextStyle = TextStyle::new(76.0, 350.0).lh(84.0).tracking(-2.4);
+/// The letter on a favourite's tile.
+pub const MONOGRAM: TextStyle = TextStyle::new(21.0, 600.0).lh(26.0).tracking(-0.3);
 pub const TITLE: TextStyle = TextStyle::new(28.0, 600.0).lh(36.0).tracking(-0.6);
 pub const HEADING: TextStyle = TextStyle::new(15.0, 600.0).lh(22.0).tracking(-0.1);
 pub const WORDMARK: TextStyle = TextStyle::new(15.0, 600.0).tracking(-0.2);

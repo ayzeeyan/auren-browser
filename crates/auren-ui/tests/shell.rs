@@ -1129,3 +1129,117 @@ fn a_contrast_theme_replaces_every_colour_without_trouble() {
     click(&mut rt, "toggle-sidebar");
     assert!(!rt.state.browser().prefs.sidebar_open);
 }
+
+#[test]
+fn bookmarks_can_be_put_in_folders() {
+    let mut b = Browser::default();
+    b.library.toggle_bookmark("https://a.example/", "A page");
+    b.library.toggle_bookmark("https://b.example/", "B page");
+    b.navigate(b.active(), Location::Internal(InternalPage::Bookmarks)).unwrap();
+    let mut rt = open_with(Shell::new(b, None, None), SIZE);
+    click(&mut rt, "row-0/file");
+    click(&mut rt, "new-folder");
+    type_text(&mut rt, "Work");
+    plain(&mut rt, Key::Enter);
+    let folder = |rt: &Runtime<Shell>, i: usize| rt.state.browser().library.bookmarks()[i].folder.clone();
+    assert_eq!(folder(&rt, 0), "Work");
+    click(&mut rt, "row-1/file");
+    click(&mut rt, "to-Work");
+    assert_eq!(folder(&rt, 1), "Work");
+    click(&mut rt, "row-0/file");
+    click(&mut rt, "no-folder");
+    assert_eq!((folder(&rt, 0), folder(&rt, 1)), (String::new(), "Work".to_owned()));
+}
+
+#[test]
+fn bookmarks_go_out_to_a_file_and_come_back() {
+    let path = std::env::temp_dir().join(format!("auren-bookmarks-{}.html", std::process::id()));
+    let mut b = Browser::default();
+    b.library.toggle_bookmark("https://a.example/", "A & B");
+    b.navigate(b.active(), Location::Internal(InternalPage::Bookmarks)).unwrap();
+    let mut rt = open_with(Shell::new(b, None, None), SIZE);
+    click(&mut rt, "export");
+    rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    rt.frame(FRAME);
+    click(&mut rt, "row-0/remove");
+    assert!(rt.state.browser().library.bookmarks().is_empty());
+    click(&mut rt, "import");
+    rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    rt.frame(FRAME);
+    std::fs::remove_file(path).ok();
+    let marks = rt.state.browser().library.bookmarks();
+    assert_eq!((marks.len(), marks[0].title.as_str()), (1, "A & B"));
+}
+
+#[test]
+fn a_hidden_sidebar_comes_out_at_the_edge() {
+    let (mut rt, _) = with_tabs(2);
+    rt.update(|s, tx| s.run(Command::SetSidebarHides(true), tx));
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert_eq!(width(&rt, "sidebar"), 260.0, "an open one stays");
+    ctrl(&mut rt, 'b');
+    assert!((width(&rt, "stage") - (SIZE.0 - 2.0 * MARGIN)).abs() < 0.5, "the page has the window's width");
+    rt.pointer_move(600.0, 400.0);
+    rt.frame(FRAME);
+    assert!(rt.find("peek").is_none());
+    rt.pointer_move(3.0, 400.0);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert!(rt.find("peek").is_some());
+    assert!((width(&rt, "stage") - (SIZE.0 - 2.0 * MARGIN)).abs() < 0.5, "the page does not move");
+    rt.pointer_move(700.0, 400.0);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert!(rt.find("peek").is_none());
+}
+
+#[test]
+fn a_sites_zoom_is_shared_and_kept() {
+    let mut b = Browser::default();
+    let first = b.active();
+    b.navigate(first, web("https://a.example/one")).unwrap();
+    b.open_tab(web("https://a.example/two"));
+    let (mut rt, log) = with_engine(b);
+    rt.update(move |s: &mut Shell, tx| s.run(Command::SelectTab(first), tx));
+    rt.frame(FRAME);
+    log.borrow_mut().orders.clear();
+    ctrl(&mut rt, '=');
+    let zooms = |log: &Rc<RefCell<Log>>| log.borrow().orders.iter().filter(|o| o.starts_with("zoom")).count();
+    assert_eq!(zooms(&log), 2, "both pages of the site");
+    assert!(rt.state.browser().workspace().tabs().iter().all(|tab| tab.view.zoom == 110));
+    log.borrow_mut().events = vec![(first, EngineEvent::Url("https://b.example/".into()))];
+    rt.frame(FRAME);
+    assert_eq!(rt.state.browser().tab(first).unwrap().view.zoom, 100, "another site is not enlarged");
+    rt.update(|s: &mut Shell, tx| s.run(Command::NewTab, tx));
+    rt.update(|s: &mut Shell, tx| s.run(Command::Open(web("https://a.example/three")), tx));
+    rt.frame(FRAME);
+    assert_eq!(rt.state.browser().active_tab().view.zoom, 110);
+    rt.update(|s: &mut Shell, tx| s.run(Command::NewPrivateTab, tx));
+    rt.update(|s: &mut Shell, tx| s.run(Command::Open(web("https://a.example/four")), tx));
+    ctrl(&mut rt, '=');
+    assert_eq!(rt.state.browser().library.zoom("a.example"), Some(110), "a private tab leaves no trace");
+}
+
+#[test]
+fn paste_and_go_opens_only_the_first_line_and_never_a_script() {
+    let mut rt = open(SIZE);
+    for (copied, opened) in [
+        ("  https://a.example/x  \nsecond line", "https://a.example/x"),
+        ("glass browsers", "https://duckduckgo.com/?q=glass+browsers"),
+    ] {
+        rt.update(|s: &mut Shell, tx| s.run(Command::PasteAndGo, tx));
+        let asked = rt.take_clipboard_read_requests();
+        rt.complete_clipboard_read(asked[0].id, rune::ClipboardContent::new(copied));
+        rt.frame(FRAME);
+        assert_eq!(url(&rt), opened);
+    }
+    let before = url(&rt);
+    for copied in ["", "javascript:alert(1)", &"a".repeat(5000)] {
+        rt.update(|s: &mut Shell, tx| s.run(Command::PasteAndGo, tx));
+        let asked = rt.take_clipboard_read_requests();
+        rt.complete_clipboard_read(asked[0].id, rune::ClipboardContent::new(copied));
+        rt.frame(FRAME);
+        assert!(url(&rt) == before || url(&rt).starts_with("https://duckduckgo.com/?q=javascript"));
+    }
+}

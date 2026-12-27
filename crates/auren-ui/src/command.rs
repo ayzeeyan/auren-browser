@@ -23,6 +23,7 @@ pub enum Command {
     Duplicate(TabId),
     SetPinned(TabId, bool),
     ReopenTab,
+    CloseDuplicates,
     MoveToWorkspace(TabId, WorkspaceId),
     /// Brings back one of the closed tabs.
     Reopen(usize),
@@ -48,6 +49,8 @@ pub enum Command {
     Zoom(ZoomStep),
     SetMuted(TabId, bool),
     CopyAddress(TabId),
+    /// Opens the address on the clipboard, or searches for what it says.
+    PasteAndGo,
     /// Closes the page behind a tab until the tab is next selected.
     Unload(TabId),
     /// Whether a tab's page is exempt from pausing and unloading.
@@ -79,6 +82,15 @@ pub enum Command {
     ToggleBookmark,
     RemoveBookmark(String),
     RenameBookmark(String),
+    /// Shows or hides the choice of folders under a bookmark.
+    ChooseFolder(String),
+    /// Puts a bookmark in a folder; no name takes it out.
+    FileBookmark(String, String),
+    /// Puts a bookmark in a folder of its own, and asks for the name.
+    NewFolder(String),
+    RenameFolder(String),
+    ImportBookmarks,
+    ExportBookmarks,
     ClearHistory,
     ClearLastHour,
     RemoveVisit(String, u64),
@@ -99,6 +111,8 @@ pub enum Command {
     ClearDownloads,
     // Window.
     ToggleSidebar,
+    /// Whether a folded sidebar leaves the window altogether.
+    SetSidebarHides(bool),
     ResetSidebarWidth,
     ToggleFullScreen,
     ToggleFocusMode,
@@ -112,6 +126,8 @@ pub enum Command {
     SetStartup(Startup),
     SetSearch(SearchProvider),
     SetClock(bool),
+    ChooseWallpaper,
+    ResetWallpaper,
     SetMemory(Memory),
     SetTracking(Tracking),
     SetMaterial(Material),

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::Location;
@@ -6,6 +8,9 @@ use crate::Location;
 pub struct Bookmark {
     pub url: String,
     pub title: String,
+    /// The folder it is in, or nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,11 +27,14 @@ pub struct Library {
     pub(crate) bookmarks: Vec<Bookmark>,
     /// Oldest first.
     pub(crate) visits: Vec<Visit>,
+    /// How large each site's pages are drawn, in percent, where that is not 100.
+    pub(crate) zooms: BTreeMap<String, u16>,
 }
 
 impl Library {
     pub const MAX_VISITS: usize = 2000;
-    pub const MAX_BOOKMARKS: usize = 1000;
+    pub const MAX_BOOKMARKS: usize = 5000;
+    const MAX_ZOOMS: usize = 500;
     /// Returning to the page just visited within this many seconds is the same visit.
     const SAME_VISIT: u64 = 1800;
 
@@ -51,8 +59,63 @@ impl Library {
         if self.bookmarks.len() >= Self::MAX_BOOKMARKS {
             return false;
         }
-        self.bookmarks.push(Bookmark { url: url.to_owned(), title: title.to_owned() });
+        self.bookmarks.push(Bookmark { url: url.to_owned(), title: title.to_owned(), folder: String::new() });
         true
+    }
+
+    /// Adds bookmarks from elsewhere. Returns how many were new.
+    pub fn add_bookmarks(&mut self, bookmarks: Vec<Bookmark>) -> usize {
+        let before = self.bookmarks.len();
+        let mut known: std::collections::HashSet<String> = self.bookmarks.iter().map(|b| b.url.clone()).collect();
+        for bookmark in bookmarks {
+            if self.bookmarks.len() < Self::MAX_BOOKMARKS && known.insert(bookmark.url.clone()) {
+                self.bookmarks.push(bookmark);
+            }
+        }
+        self.bookmarks.len() - before
+    }
+
+    /// Folders with something in them, in the order they came to be.
+    pub fn folders(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for b in &self.bookmarks {
+            if !b.folder.is_empty() && !out.contains(&b.folder.as_str()) {
+                out.push(&b.folder);
+            }
+        }
+        out
+    }
+
+    /// Puts a bookmark in a folder, which begins to exist if it did not. No name takes it out.
+    pub fn file_bookmark(&mut self, url: &str, folder: &str) {
+        if let Some(bookmark) = self.bookmarks.iter_mut().find(|b| b.url == url) {
+            folder.trim().clone_into(&mut bookmark.folder);
+        }
+    }
+
+    /// Renames a folder. The name of another merges them; no name leaves its bookmarks loose.
+    pub fn rename_folder(&mut self, from: &str, to: &str) {
+        for bookmark in self.bookmarks.iter_mut().filter(|b| b.folder == from && !from.is_empty()) {
+            to.trim().clone_into(&mut bookmark.folder);
+        }
+    }
+
+    /// How large a site's pages are drawn, in percent.
+    pub fn zoom(&self, site: &str) -> Option<u16> {
+        self.zooms.get(site).copied()
+    }
+
+    pub fn set_zoom(&mut self, site: &str, percent: u16) {
+        if percent == 100 {
+            self.zooms.remove(site);
+        } else if !site.is_empty() && (self.zooms.len() < Self::MAX_ZOOMS || self.zooms.contains_key(site)) {
+            self.zooms.insert(site.to_owned(), percent);
+        }
+    }
+
+    /// Forgets them all: the list says which sites were visited.
+    pub fn clear_zooms(&mut self) {
+        self.zooms.clear();
     }
 
     /// An empty title falls back to the address.
@@ -110,6 +173,7 @@ impl Library {
         self.visits.retain(|v| web(&v.url));
         let excess = self.visits.len().saturating_sub(Self::MAX_VISITS);
         self.visits.drain(..excess);
+        self.zooms.retain(|_, zoom| (25..=500).contains(zoom));
         self
     }
 }

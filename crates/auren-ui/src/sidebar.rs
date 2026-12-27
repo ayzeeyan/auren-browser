@@ -11,13 +11,48 @@ use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph, mark};
 use crate::overlay::MenuKind;
 use crate::theme::{
-    GUTTER, LABEL, RADIUS, RAIL_W, ROW_GAP, ROW_H, SMALL, STRONG, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
+    GUTTER, LABEL, MARGIN, RADIUS, RAIL_W, ROW_GAP, ROW_H, SMALL, STRONG, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme,
+    WORDMARK,
 };
-use crate::widgets::{field, glass, row_button, runs};
+use crate::widgets::{field, glass, overlay, row_button, runs};
 use crate::{Named, SELECT, Shell, TabDrag, toolbar};
 
 pub fn width(prefs: &Preferences) -> f32 {
-    if prefs.sidebar_open { prefs.sidebar_width } else { RAIL_W }
+    match (prefs.sidebar_open, prefs.sidebar_hides) {
+        (true, _) => prefs.sidebar_width,
+        (false, false) => RAIL_W,
+        (false, true) => MARGIN,
+    }
+}
+
+/// Along the window's edge, where the pointer calls a hidden sidebar out.
+pub fn edge() -> El {
+    el().key("sidebar-call").absolute(0.0, TOOLBAR_H).w(14.0).h_full().on_hover_change(
+        |s: &mut Shell, over, _: &mut Tx| {
+            if over {
+                s.peek = true;
+            }
+        },
+    )
+}
+
+/// A hidden sidebar, out over the page until the pointer leaves it.
+pub fn peek(s: &Shell, t: &Theme) -> El {
+    let panel = overlay(t).w_full().h_full().pt(GUTTER).clip_rounded(14.0).child(view(s, t));
+    el().key("peek")
+        .absolute(0.0, 0.0)
+        .w(s.browser.prefs.sidebar_width + 2.0 * MARGIN)
+        .h_full()
+        // Under the bar, whose buttons stay in reach.
+        .pt(TOOLBAR_H)
+        .pl(MARGIN)
+        .pr(MARGIN)
+        .pb(MARGIN)
+        .transition(Transition::offset(-24.0, 0.0).combined(Transition::opacity()))
+        .on_hover_change(|s: &mut Shell, over, _: &mut Tx| {
+            s.peek = over || s.rename.is_some() || s.tab_drag.is_some();
+        })
+        .child(panel)
 }
 
 /// Labels fade while the sidebar folds, so the width spring never squeezes text.
@@ -27,7 +62,7 @@ fn shown(open: bool) -> f32 {
 
 pub fn view(s: &Shell, t: &Theme) -> El {
     let b = &s.browser;
-    let open = b.prefs.sidebar_open;
+    let open = b.prefs.sidebar_open || s.peek;
     let workspace = b.workspace();
     let brand = row()
         .key("brand")
@@ -79,12 +114,12 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .key("sidebar")
         .role("navigation")
         .label("Sidebar")
-        .w(width(&b.prefs))
+        .w(if open { b.prefs.sidebar_width } else { RAIL_W })
         .h_full()
         .px(GUTTER)
         .pb(GUTTER)
         .clip_soft(0.0)
-        .child(brand)
+        .children((!s.peek).then_some(brand))
         .children(holds_address.then(|| row().w_full().pb(8.0).child(toolbar::address(b.active_tab(), t))))
         .children(tiles(s, workspace, open, t))
         .child(workspace_row(s, workspace, open, t))

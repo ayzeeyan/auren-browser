@@ -51,6 +51,8 @@ pub enum EngineEvent {
     Capturing,
     /// Every remembered answer about permissions.
     Grants(Vec<Grant>),
+    /// The picture asked for, unless it could not be read.
+    Picture(Option<Icon>),
     /// Whether the page agreed to be paused, and whether someone has typed something into it.
     Paused {
         paused: bool,
@@ -212,6 +214,9 @@ pub trait Engine {
 
     /// Where files are saved from now on.
     fn set_download_folder(&mut self, folder: Option<&Path>);
+
+    /// Reads a picture for [`EngineEvent::Picture`], no larger than a screen needs.
+    fn read_picture(&mut self, _path: &Path) {}
 
     /// Asks for [`EngineEvent::Grants`].
     fn list_grants(&mut self);

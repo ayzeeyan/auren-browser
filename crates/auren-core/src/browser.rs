@@ -185,6 +185,25 @@ impl Browser {
         Ok(())
     }
 
+    /// Tabs of the active workspace that show what an earlier one does, or what the active one
+    /// does. Pinned, grouped and private tabs are where someone put them, so they are not counted.
+    pub fn duplicates(&self) -> Vec<TabId> {
+        let workspace = self.workspace();
+        let active = self.active_tab();
+        let mut seen: Vec<&str> = vec![active.location().url()];
+        let mut out = Vec::new();
+        for tab in workspace.tabs.iter().filter(|tab| tab.location().is_web() && tab.id() != active.id()) {
+            let url = tab.location().url();
+            let put = tab.pinned() || tab.private() || tab.group.is_some() || tab.keep;
+            if seen.contains(&url) && !put && !workspace.split().is_some_and(|split| split.contains(tab.id())) {
+                out.push(tab.id());
+            } else if !tab.private() {
+                seen.push(url);
+            }
+        }
+        out
+    }
+
     /// Closes every unpinned tab after `id`.
     pub fn close_after(&mut self, id: TabId) -> Result<(), NotFound> {
         let (w, index) = self.locate(id)?;

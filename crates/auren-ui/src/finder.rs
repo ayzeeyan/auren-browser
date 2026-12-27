@@ -178,6 +178,12 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
         offer(Glyph::Close, "Close tab", "Ctrl W", Command::CloseActiveTab),
         offer(Glyph::Page, "Duplicate tab", "", Command::Duplicate(active)),
     ];
+    all.push(offer(Glyph::Globe, "Paste and go", "Ctrl Shift V in the address", Command::PasteAndGo));
+    match browser.duplicates().len() {
+        0 => {}
+        1 => all.push(offer(Glyph::Close, "Close 1 duplicate tab", "", Command::CloseDuplicates)),
+        n => all.push(offer(Glyph::Close, &format!("Close {n} duplicate tabs"), "", Command::CloseDuplicates)),
+    }
     if browser.can_reopen() {
         all.push(offer(Glyph::History, "Reopen closed tab", "Ctrl Shift T", Command::ReopenTab));
     }

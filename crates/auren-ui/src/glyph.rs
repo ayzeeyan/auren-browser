@@ -34,6 +34,7 @@ pub enum Glyph {
     Warning,
     /// An eye that is shut out.
     Private,
+    Folder,
 }
 
 const RIBBON: &str = "M4.5 3.5 A1 1 0 0 1 5.5 2.5 H10.5 A1 1 0 0 1 11.5 3.5 V13 L8 10.4 L4.5 13 Z";
@@ -42,6 +43,9 @@ impl Glyph {
     /// Paths on a 16-point grid.
     fn paths(self) -> &'static [&'static str] {
         match self {
+            Self::Folder => &[
+                "M2.5 4.5 A1 1 0 0 1 3.5 3.5 H6.3 L7.8 5 H12.5 A1 1 0 0 1 13.5 6 V11.5 A1 1 0 0 1 12.5 12.5 H3.5 A1 1 0 0 1 2.5 11.5 Z",
+            ],
             Self::Sidebar => &[
                 "M4 3 H12 A1.5 1.5 0 0 1 13.5 4.5 V11.5 A1.5 1.5 0 0 1 12 13 H4 A1.5 1.5 0 0 1 2.5 11.5 V4.5 A1.5 1.5 0 0 1 4 3 Z",
                 "M6.5 3 V13",

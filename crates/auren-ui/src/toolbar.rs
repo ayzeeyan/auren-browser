@@ -4,7 +4,7 @@ use auren_core::{InternalPage, Layout, Load, Location, Tab, display_url};
 use rune::{ChromeInsets, El, el, row, text};
 
 use crate::Shell;
-use crate::command::Command;
+use crate::command::{Command, ZoomStep};
 use crate::engine::DownloadState;
 use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph};
@@ -112,6 +112,17 @@ pub fn address(tab: &Tab, t: &Theme) -> El {
         .on_press(runs(Command::EditAddress))
         .child(glyph(icon, t.muted))
         .child(text(shown).key("address-text").font(LABEL).color(ink).min_w(0.0).grow(1.0).truncate())
+        .children((tab.location().is_web() && tab.view.zoom != 100).then(|| {
+            text(format!("{}%", tab.view.zoom))
+                .key("zoom")
+                .role("button")
+                .label(format!("Zoom {}%. Reset", tab.view.zoom))
+                .focusable(true)
+                .font(LABEL)
+                .color(t.muted)
+                .shrink_by(0.0)
+                .on_press(runs(Command::Zoom(ZoomStep::Reset)))
+        }))
         .children(tab.private().then(|| text("Private").font(LABEL).color(t.accent).shrink_by(0.0)));
     let field = sunken(field, t);
     if tab.load == Load::Loading { field.border(1.0, t.accent) } else { field }

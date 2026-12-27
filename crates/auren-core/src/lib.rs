@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod bookmarks;
 mod browser;
 mod group;
 mod library;
@@ -15,6 +16,7 @@ mod session;
 mod tab;
 mod workspace;
 
+pub use bookmarks::{read_html, write_html};
 pub use browser::{Browser, NotFound};
 pub use group::{Arrangement, Group, GroupId, Row};
 pub use library::{Bookmark, Library, Visit};

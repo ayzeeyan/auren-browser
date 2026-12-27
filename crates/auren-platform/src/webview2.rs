@@ -2,9 +2,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use auren_core::{Location, TabId, Tracking};
-use auren_ui::{Download, DownloadState, Engine, EngineEvent, Grant, Permission, Placed, Process};
+use auren_ui::{Download, DownloadState, Engine, EngineEvent, Grant, Icon, Permission, Placed, Process};
 use rune::{NativeView, Waker};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -27,6 +28,8 @@ pub struct WebView2 {
     /// A page nobody sees, there only to reach the profile when no other page is open.
     errand: Option<Ready>,
     errand_asked: bool,
+    /// Where a picture being read arrives.
+    picture: Option<Receiver<Option<Icon>>>,
     data: PathBuf,
     version: String,
     runtime: Runtime,
@@ -126,6 +129,7 @@ impl WebView2 {
             folder: None,
             errand: None,
             errand_asked: false,
+            picture: None,
         })
     }
 
@@ -641,6 +645,22 @@ impl Engine for WebView2 {
         self.clear(COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE, None);
     }
 
+    fn read_picture(&mut self, path: &Path) {
+        let (sender, receiver) = channel();
+        self.picture = Some(receiver);
+        let (path, waker) = (path.to_owned(), self.shared.borrow().waker.clone());
+        // A photograph takes long enough to decode to hold up the window.
+        let reading = std::thread::Builder::new().name("auren-picture".into()).spawn(move || {
+            sender.send(icon::read(&path).ok()).ok();
+            if let Some(waker) = waker {
+                waker();
+            }
+        });
+        if reading.is_err() {
+            self.picture = None;
+        }
+    }
+
     fn set_download_folder(&mut self, folder: Option<&Path>) {
         // Nothing puts the runtime's own folder back.
         let folder = HSTRING::from(folder.map(Path::as_os_str).unwrap_or_default());
@@ -763,12 +783,20 @@ impl Engine for WebView2 {
 
     fn poll(&mut self) -> Vec<(TabId, EngineEvent)> {
         self.advance();
-        let events = std::mem::take(&mut self.shared.borrow_mut().events);
+        let mut events = std::mem::take(&mut self.shared.borrow_mut().events);
+        match self.picture.as_ref().map(Receiver::try_recv) {
+            None | Some(Err(TryRecvError::Empty)) => {}
+            Some(answer) => {
+                self.picture = None;
+                events.push_back((TabId::NONE, EngineEvent::Picture(answer.ok().flatten())));
+            }
+        }
         events
             .into_iter()
             .filter(|(tab, event)| {
                 // A download outlives the tab it began in.
-                self.tabs.contains_key(tab) || matches!(event, EngineEvent::Download(_) | EngineEvent::Grants(_))
+                self.tabs.contains_key(tab)
+                    || matches!(event, EngineEvent::Download(_) | EngineEvent::Grants(_) | EngineEvent::Picture(_))
             })
             .collect()
     }
