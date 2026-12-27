@@ -28,11 +28,14 @@ pub enum Undo {
     Opened(String, Opened),
     Saved(String),
     Removed(usize, Workset),
+    /// How many tabs were closed at once.
+    Closed(usize),
 }
 
 impl Undo {
     fn says(&self) -> String {
         match self {
+            Self::Closed(count) => format!("Closed {}", tabs(*count)),
             Self::Opened(name, opened) => match (opened.added.len(), opened.already) {
                 (0, _) => format!("{name} was open already"),
                 (n, 0) => format!("Opened {} from {name}", tabs(n)),

@@ -5,9 +5,12 @@ mod engine;
 mod find;
 mod finder;
 mod glyph;
+mod keymap;
 mod overlay;
 mod pages;
 mod peek;
+mod profiles;
+mod shield;
 mod sidebar;
 mod stage;
 mod theme;
@@ -20,20 +23,23 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
-    Arrangement, Browser, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Preferences,
+    Arrangement, Browser, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Preferences, Quality,
     Rest as Due, Reveal, SidebarMode, Signals, Step, Tab, TabId, ThemePreference, WindowFrame, Workset, WorkspaceId,
     clean_link, read_html, resolve, site, write_html,
 };
 use rune::tok::motion;
 use rune::{
     App, AppSpec, ColorScheme, Cx, El, FileDialogOptions, Key, KeyEvent, NativeView, NativeViewDraw, Pixels,
-    QuitReason, QuitResponse, Runtime, TextEdit, Titlebar, Tx, WakeKey, WindowPlacement, col, row,
+    QuitReason, QuitResponse, Runtime, Shape, TextEdit, Titlebar, Tx, WakeKey, WindowPlacement, canvas, col, el, row,
 };
 
 pub use command::{Command, ZoomStep};
-pub use engine::{Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed, Process};
+pub use engine::{
+    Direction, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed, Process,
+};
 use find::Find;
 use finder::{Finder, FinderMode};
+pub use keymap::command as key_command;
 use overlay::{Menu, MenuKind, Overlay};
 use theme::Theme;
 use worksets::{Draft, Undo};
@@ -174,6 +180,18 @@ enum Named {
     Group(GroupId),
 }
 
+/// A walk through the tabs in the order they were used.
+struct Cycle {
+    order: Vec<TabId>,
+    place: usize,
+    at: f64,
+}
+
+/// Seconds after which going to the last used tab starts from the current one again.
+const CYCLE: f64 = 1.2;
+/// Seconds the strip of Immersive mode stays out by itself.
+const ANNOUNCE: f64 = 2.8;
+
 /// What on the bookmarks page has its name being changed.
 #[derive(Clone, Debug, PartialEq)]
 enum Retitled {
@@ -253,13 +271,37 @@ pub struct Shell {
     site_at: std::cell::Cell<f32>,
     /// Whether pages are blurred behind the sidebar as last drawn, and whether it is a dark one.
     frosted: std::cell::Cell<Option<bool>>,
+    /// The strip above the page in Immersive mode, which comes out as the sidebar does.
+    crown: Reveal,
+    /// How the sidebar was when Immersive mode began.
+    before_immersive: Option<SidebarMode>,
+    over_top: bool,
+    over_crown: bool,
+    /// Until when the strip stays out by itself, to say whose page has come or is asking for something.
+    announce: Option<f64>,
+    flyout: sidebar::Flyout,
+    /// A drag with the right button, in physical pixels, and how many of them make a point.
+    dragging: Option<([f32; 2], [f32; 2])>,
+    density: std::cell::Cell<f32>,
     /// Tabs in the order they were last in use, the current one first.
     recent: Vec<TabId>,
+    /// Going through them, which leaves their order alone until it is over.
+    cycle: Option<Cycle>,
+    /// The action that the next keys pressed are for.
+    asking: Option<&'static str>,
+    /// What came of the last keys pressed for one.
+    answer: String,
+    /// Power is being saved, and so are effects.
+    saving: bool,
     /// Esc in a page is Auren's for now.
     escape: bool,
     /// Only the page, over the whole screen.
     focus: bool,
     usage: Usage,
+    /// The note on new tabs, as it is being typed.
+    note: TextEdit,
+    /// The name of the profile that is open.
+    profile: String,
     /// The picture for new tabs could not be read.
     picture_missing: bool,
     /// A workset being put together.
@@ -452,8 +494,12 @@ impl Shell {
         id != workspace.active() && workspace.tabs().iter().any(|tab| tab.id() == id)
     }
 
-    fn note_recent(&mut self) {
+    fn note_recent(&mut self, now: f64) {
         let active = self.browser.active();
+        if self.cycle.as_ref().is_some_and(|c| now - c.at < CYCLE && c.order.get(c.place) == Some(&active)) {
+            return;
+        }
+        self.cycle = None;
         if self.recent.first() != Some(&active) {
             self.recent.retain(|&id| id != active && self.browser.tab(id).is_some());
             self.recent.insert(0, active);
@@ -482,6 +528,8 @@ impl Shell {
         let peeking = self.peeking();
         let command = match command {
             Command::CloseActiveTab if peeking.is_some() => Command::ClosePeek,
+            // A pin is there to stay. Closing it lets its page go.
+            Command::CloseActiveTab if self.browser.active_tab().pinned() => Command::PutAway(self.browser.active()),
             Command::HideSidebar if peeking.is_some() && !self.reveal.shown() => Command::ClosePeek,
             command => command,
         };
@@ -507,6 +555,13 @@ impl Shell {
                 | Command::SplitNew
                 | Command::ToggleFocusMode
         );
+        // Closing many at once can be taken back in one go.
+        let many = matches!(
+            command,
+            Command::CloseOthers(_) | Command::CloseAfter(_) | Command::CloseDuplicates | Command::CloseGroup(_)
+        );
+        let worth = |b: &Browser| b.all_tabs().filter(|tab| !tab.private() && !tab.location().is_new_tab()).count();
+        let before = if many { worth(&self.browser) } else { 0 };
         let b = &mut self.browser;
         let active = b.active();
         // What is done to a page is done to the one on top.
@@ -518,8 +573,62 @@ impl Shell {
             Command::SelectRelative(offset) => b.select_relative(offset),
             Command::SelectIndex(index) => b.select_index(index),
             Command::SelectLast => b.select_last(),
-            Command::CloseTab(id) => drop(b.close_tab(id)),
+            Command::CycleRecent(by) => {
+                let now = tx.clock();
+                let going = self.cycle.take().filter(|c| now - c.at < CYCLE && c.order.get(c.place) == Some(&active));
+                let mut cycle = going.unwrap_or_else(|| {
+                    let here: Vec<TabId> = b.workspace().tabs().iter().map(Tab::id).collect();
+                    let used = self.recent.iter().copied().filter(|id| *id != active && here.contains(id));
+                    let mut order: Vec<TabId> = std::iter::once(active).chain(used).collect();
+                    order.extend(here.into_iter().filter(|id| !self.recent.contains(id) && *id != active));
+                    Cycle { order, place: 0, at: now }
+                });
+                cycle.order.retain(|id| b.tab(*id).is_some());
+                let len = cycle.order.len().max(1) as isize;
+                cycle.place = (cycle.place as isize + by).rem_euclid(len) as usize;
+                cycle.at = now;
+                if let Some(&id) = cycle.order.get(cycle.place) {
+                    b.select_tab(id).ok();
+                }
+                self.cycle = Some(cycle);
+            }
+            Command::CloseTab(id) => {
+                // The card beside a folded sidebar goes on to the tab that takes this one's place, so
+                // that several can be closed without moving the pointer.
+                let tabs = b.workspace().tabs();
+                let next = tabs.iter().position(|tab| tab.id() == id).and_then(|at| {
+                    tabs.get(at + 1).or_else(|| tabs.get(at.checked_sub(1)?)).filter(|tab| !tab.pinned()).map(Tab::id)
+                });
+                if self.flyout.tab == Some(id) {
+                    self.flyout.tab = next;
+                }
+                b.close_tab(id).ok();
+            }
             Command::CloseActiveTab => drop(b.close_tab(active)),
+            Command::PutAway(id) => {
+                if id == active {
+                    let used = self.recent.iter().copied().filter(|other| *other != id);
+                    let next = used
+                        .chain(b.workspace().tabs().iter().map(Tab::id))
+                        .find(|&other| b.workspace().tabs().iter().any(|tab| tab.id() == other && !tab.pinned()));
+                    match next {
+                        Some(next) => drop(b.select_tab(next)),
+                        None => drop(b.open_tab(Location::default())),
+                    }
+                }
+                self.unload(id);
+            }
+            Command::DuplicateActive => drop(b.duplicate_tab(active)),
+            Command::PinActive => {
+                let pinned = b.active_tab().pinned();
+                b.set_pinned(active, !pinned).ok();
+            }
+            Command::MuteActive => {
+                if let Some(muted) = self.pages.get(&active).map(|page| page.muted) {
+                    self.with_engine(|engine| engine.set_muted(active, !muted));
+                }
+            }
+            Command::CopyActive => tx.copy(b.active_tab().location().url()),
             Command::CloseOthers(id) => drop(b.close_others(id)),
             Command::CloseAfter(id) => drop(b.close_after(id)),
             Command::Duplicate(id) => drop(b.duplicate_tab(id)),
@@ -589,8 +698,14 @@ impl Shell {
                 Some(Step::Reopened) => self.unload(front),
                 None => {}
             },
-            Command::Reload => {
-                if let Some(tab) = b.tab(front).filter(|tab| tab.location().is_web()) {
+            Command::Reload | Command::ReloadTab(_) => {
+                let front = if let Command::ReloadTab(id) = command { id } else { front };
+                if !self.pages.contains_key(&front) {
+                    // One that is not loaded is brought up to date by loading it.
+                    if b.tab(front).is_some_and(|tab| tab.location().is_web()) && self.engine.is_some() {
+                        self.load(front);
+                    }
+                } else if let Some(tab) = b.tab(front).filter(|tab| tab.location().is_web()) {
                     let failed = matches!(tab.load, Load::Failed(_));
                     b.set_load(front, Load::Idle).ok();
                     if failed {
@@ -751,6 +866,12 @@ impl Shell {
                         }
                     }
                     Some(Undo::Removed(index, set)) => b.library.restore_workset(index, set),
+                    Some(Undo::Closed(count)) => {
+                        for _ in 0..count {
+                            b.reopen_tab();
+                        }
+                        b.select_tab(active).ok();
+                    }
                     None => {}
                 }
             }
@@ -858,13 +979,16 @@ impl Shell {
             Command::Quit => tx.quit(),
 
             Command::ToggleSidebar => match b.prefs.sidebar() {
-                SidebarMode::Sleek if self.reveal.shown() => self.hide_sidebar(tx),
-                SidebarMode::Sleek => {
+                mode if mode.hides() && self.reveal.shown() => self.hide_sidebar(tx),
+                SidebarMode::Sleek | SidebarMode::Immersive => {
                     self.reveal.call(tx.clock());
                     self.enter_sidebar = true;
                 }
                 SidebarMode::Compact => self.set_sidebar(SidebarMode::Pinned, tx),
-                SidebarMode::Pinned if b.prefs.sidebar_hides => self.set_sidebar(SidebarMode::Sleek, tx),
+                SidebarMode::Pinned if b.prefs.sidebar_hides => {
+                    let immersive = b.prefs.sidebar_immersive;
+                    self.set_sidebar(if immersive { SidebarMode::Immersive } else { SidebarMode::Sleek }, tx);
+                }
                 SidebarMode::Pinned => self.set_sidebar(SidebarMode::Compact, tx),
             },
             Command::SetSidebar(mode) => self.set_sidebar(mode, tx),
@@ -873,6 +997,12 @@ impl Shell {
                     if b.prefs.sidebar() == SidebarMode::Sleek { SidebarMode::Pinned } else { SidebarMode::Sleek };
                 self.set_sidebar(mode, tx);
             }
+            Command::ToggleImmersive => {
+                let leave = b.prefs.sidebar() == SidebarMode::Immersive;
+                let before = self.before_immersive.replace(b.prefs.sidebar()).unwrap_or(SidebarMode::Pinned);
+                self.set_sidebar(if leave { before } else { SidebarMode::Immersive }, tx);
+            }
+            Command::ShowShield => self.show_page(InternalPage::Shield),
             Command::HideSidebar => self.hide_sidebar(tx),
             Command::ShowSite if b.active_tab().location().is_web() => {
                 let at = if toolbar::in_sidebar(self) {
@@ -885,6 +1015,43 @@ impl Shell {
             }
             Command::ShowSite => {}
             Command::SetDwell(dwell) => b.prefs.sidebar_dwell = dwell,
+            Command::SetSense(sense) => b.prefs.sidebar_sense = sense,
+            Command::SetLinger(linger) => b.prefs.sidebar_linger = linger,
+            Command::SetQuality(quality) => {
+                b.prefs.quality = quality;
+                tx.color_motion(motion::REFLOW);
+            }
+            Command::SetPower(power) => b.prefs.power = power,
+            Command::SetHome(home) => b.prefs.home = home,
+            Command::SetDate(on) => b.prefs.date = on,
+            Command::SetNote(on) => b.prefs.note = on,
+            Command::SetPictureLight(light) => b.prefs.picture_light = f32::from(light.min(100)) / 100.0,
+            Command::SetRecentTabs(on) => {
+                b.prefs.recent_tabs = on;
+                self.rekey();
+            }
+            Command::AskKeys(id) => {
+                self.asking = if self.asking == Some(id) { None } else { Some(id) };
+                self.answer.clear();
+            }
+            Command::ClearKeys(id) => {
+                b.prefs.keys.insert(id.to_owned(), Vec::new());
+                self.rekey();
+            }
+            Command::ResetKeys(which) => {
+                match which {
+                    Some(id) => drop(b.prefs.keys.remove(id)),
+                    None => b.prefs.keys.clear(),
+                }
+                self.rekey();
+            }
+            Command::SetGestures(on) => {
+                b.prefs.gestures = on;
+                self.with_engine(|engine| engine.set_gestures(on));
+            }
+            Command::SetGesture(direction, id) => {
+                b.prefs.gesture_actions.insert(direction.to_owned(), id.to_owned());
+            }
             Command::ResetSidebarWidth => {
                 b.prefs.sidebar_width = Preferences::SIDEBAR_DEFAULT;
                 tx.motion(motion::GLIDE);
@@ -957,7 +1124,14 @@ impl Shell {
                 self.rest_wake = 0.0;
             }
         }
+        if many {
+            let gone = before.saturating_sub(worth(&self.browser));
+            if gone > 1 {
+                self.can_undo(Undo::Closed(gone.min(Browser::MAX_CLOSED)), tx);
+            }
+        }
         if self.browser.active() != active {
+            self.asking = None;
             self.filter = TextEdit::default();
             self.show_active(tx);
         }
@@ -980,6 +1154,35 @@ impl Shell {
             self.focus_page();
         }
         self.changed(tx);
+    }
+
+    /// Has the keys go by what the preferences say now.
+    fn rekey(&mut self) {
+        (self.asking, self.answer) = (None, String::new());
+        keymap::install(keymap::Keymap::new(&self.browser.prefs));
+    }
+
+    /// Takes keys pressed for an action, unless they are spoken for.
+    fn answer_keys(&mut self, id: &'static str, event: &KeyEvent, tx: &mut Tx) {
+        if event.key == Key::Escape && event.mods == rune::Mods::NONE {
+            (self.asking, self.answer) = (None, String::new());
+            return;
+        }
+        let Some(chord) = keymap::chord(event) else { return };
+        let spelled = keymap::spelled(&chord);
+        match keymap::check(&self.browser.prefs, id, &chord) {
+            Ok(()) => {
+                self.browser.prefs.keys.insert(id.to_owned(), vec![chord]);
+                self.rekey();
+                self.changed(tx);
+            }
+            Err(keymap::Refused::Reserved) => {
+                self.answer = format!("{spelled} belongs to Windows or to editing text.");
+            }
+            Err(keymap::Refused::Taken(action)) => {
+                self.answer = format!("{spelled} is already used for “{}”.", action.name);
+            }
+        }
     }
 
     fn can_undo(&mut self, undo: Undo, tx: &mut Tx) {
@@ -1012,6 +1215,12 @@ impl Shell {
         self.browser.library.record_visit(&url, &title, unix_now());
     }
 
+    /// What dragging with the right button in a direction does.
+    fn gesture(&self, direction: Direction) -> Option<&'static keymap::Action> {
+        let chosen = self.browser.prefs.gesture_actions.get(direction.id());
+        keymap::find(chosen.map_or(direction.usual(), String::as_str))
+    }
+
     fn set_theme(&mut self, theme: ThemePreference, tx: &mut Tx) {
         self.browser.prefs.theme = theme;
         tx.set_color_scheme(scheme(theme));
@@ -1027,6 +1236,15 @@ impl Shell {
             Some(id) => drop(self.browser.select_tab(id)),
             None if self.browser.active_tab().location().is_new_tab() => self.go(self.browser.active(), location),
             None => drop(self.browser.open_tab(location)),
+        }
+    }
+
+    /// The same menu as a right click opens, for the keyboard.
+    fn open_menu_at_tab(&mut self, id: TabId, tx: &mut Tx) {
+        self.open_menu(MenuKind::Tab(id), [0.0, 0.0], tx);
+        if let Some(Overlay::Menu(menu)) = &mut self.overlay {
+            menu.beside = true;
+            menu.selected = Some(0);
         }
     }
 
@@ -1050,7 +1268,7 @@ impl Shell {
         match self.browser.prefs.sidebar() {
             SidebarMode::Pinned => {}
             SidebarMode::Compact => self.set_sidebar(SidebarMode::Pinned, tx),
-            SidebarMode::Sleek => self.reveal.call(tx.clock()),
+            SidebarMode::Sleek | SidebarMode::Immersive => self.reveal.call(tx.clock()),
         }
         // Focused through the model: a menu that is closing hands focus back to its opener.
         let mut edit = TextEdit::new(name.as_str());
@@ -1075,7 +1293,21 @@ impl Shell {
 
     /// Whether the page has the window's width and the sidebar is out of sight until wanted.
     fn sleek(&self) -> bool {
-        self.browser.prefs.sidebar() == SidebarMode::Sleek
+        self.browser.prefs.sidebar().hides()
+    }
+
+    /// Whether the strip above the page is out of sight as well.
+    fn immersive(&self) -> bool {
+        self.browser.prefs.sidebar() == SidebarMode::Immersive
+    }
+
+    /// Brings the strip of Immersive mode out for a moment. It is Auren's own, so what it says of the
+    /// page can be relied on, and no page can keep it from showing.
+    fn announce(&mut self, tx: &mut Tx) {
+        if self.immersive() {
+            self.crown.call(tx.clock());
+            self.announce = Some(tx.clock() + ANNOUNCE);
+        }
     }
 
     fn set_sidebar(&mut self, mode: SidebarMode, tx: &mut Tx) {
@@ -1085,13 +1317,15 @@ impl Shell {
             return;
         }
         (self.reveal, self.over_panel, self.sizing) = (Reveal::default(), false, false);
-        if mode == SidebarMode::Sleek && was == SidebarMode::Pinned {
+        (self.crown, self.over_crown, self.flyout) = (Reveal::default(), false, sidebar::Flyout::default());
+        self.announce(tx);
+        if mode.hides() && was == SidebarMode::Pinned {
             // The pointer may well be on it, which is not known until it has been drawn there.
             self.over_panel = true;
             // It stays where it was for a moment, over the page now, and is then seen to go.
             self.reveal.release();
         }
-        if mode == SidebarMode::Sleek || was == SidebarMode::Sleek {
+        if mode.hides() || was.hides() {
             // The page is given its new size once, not one for every frame of a spring.
             tx.instant();
         } else {
@@ -1115,6 +1349,7 @@ impl Shell {
     /// Brings the hidden sidebar in line with the pointer, the clock and what is in use.
     fn step_sidebar(&mut self, now: f64, tx: &mut Tx) -> bool {
         const TIMER: WakeKey = WakeKey::new(1);
+        let crowned = self.step_crown(now, tx);
         let before = self.reveal.shown();
         let changed = if self.sleek() && !self.focus && self.immersed.is_none() {
             let busy = self.overlay.is_some() || (self.peeking().is_some() && !before);
@@ -1124,7 +1359,8 @@ impl Shell {
                 held: before && (busy || self.rename.is_some() || self.tab_drag.is_some() || self.sizing),
                 blocked: busy,
             };
-            self.reveal.step(now, signals, self.browser.prefs.sidebar_dwell.seconds())
+            let prefs = &self.browser.prefs;
+            self.reveal.step_with(now, signals, prefs.sidebar_dwell.seconds(), prefs.sidebar_linger.seconds())
         } else {
             std::mem::take(&mut self.reveal) != Reveal::default()
         };
@@ -1151,6 +1387,42 @@ impl Shell {
                 let active = self.browser.active();
                 self.with_engine(|engine| engine.refocus(active));
             }
+        }
+        changed || crowned
+    }
+
+    /// The same for the strip above the page in Immersive mode.
+    fn step_crown(&mut self, now: f64, tx: &mut Tx) -> bool {
+        const TIMER: WakeKey = WakeKey::new(2);
+        let before = self.crown.shown();
+        let changed = if self.immersive() && !self.focus && self.immersed.is_none() {
+            if self.announce.is_some_and(|until| now >= until) {
+                self.announce = None;
+                if !self.over_crown && !self.over_top {
+                    self.crown.dismiss(now);
+                }
+            }
+            let signals = Signals {
+                edge: self.over_top,
+                panel: self.over_crown,
+                held: before && self.overlay.is_some(),
+                blocked: self.overlay.is_some() || self.peeking().is_some(),
+            };
+            let prefs = &self.browser.prefs;
+            self.crown.step_with(now, signals, prefs.sidebar_dwell.seconds(), prefs.sidebar_linger.seconds())
+        } else {
+            self.announce = None;
+            std::mem::take(&mut self.crown) != Reveal::default()
+        };
+        if !self.crown.mounted() {
+            self.over_crown = false;
+        }
+        match self.crown.due().into_iter().chain(self.announce).reduce(f64::min) {
+            Some(due) => tx.wake_at_key(TIMER, due),
+            None => tx.cancel_wake(TIMER),
+        }
+        if self.crown.shown() != before {
+            tx.animated();
         }
         changed
     }
@@ -1468,17 +1740,23 @@ impl Shell {
         self.with_engine(|engine| engine.set_visible(&shown));
     }
 
+    fn quality(&self) -> Quality {
+        self.browser.prefs.quality.resolve(self.saving)
+    }
+
     /// Tells the engine where this frame put its pages.
     fn place_pages(&self, rt: &Runtime<Shell>) {
         let drawn: &[NativeViewDraw] = rt.native_views();
         let Some(engine) = &self.engine else { return };
         let scale = rt.env().scale;
+        self.density.set(scale);
         self.site_at.set(rt.presented("address").map_or(0.0, |(rect, _)| rect[0]));
         let place = |key| rt.presented(key).map(|(rect, _)| rect.map(|v| v * scale));
         let mut watched = Vec::new();
         let peeking = self.peeking();
         if self.sleek() && self.overlay.is_none() && peeking.is_none() {
             watched.extend(place(sidebar::EDGE));
+            watched.extend(place(toolbar::TOP).filter(|_| self.immersive()));
             watched.extend(place(sidebar::FLOATING).filter(|_| self.reveal.shown()));
         }
         let placed: Vec<Placed> = drawn
@@ -1501,7 +1779,8 @@ impl Shell {
         let out = || rt.presented("panel").filter(|_| self.reveal.mounted());
         let glass = self.frosted.get().filter(|_| !placed.is_empty()).and_then(|dark| {
             let (rect, _) = out()?;
-            Some(Glass { rect: rect.map(|v| v * scale), radius: theme::PANEL_RADIUS * scale, dark })
+            let rich = self.quality() == Quality::Fluid;
+            Some(Glass { rect: rect.map(|v| v * scale), radius: theme::PANEL_RADIUS * scale, dark, rich })
         });
         engine.place(&placed, glass);
     }
@@ -1580,6 +1859,7 @@ impl Shell {
                 self.fit_zoom(id);
             }
             EngineEvent::Committed(url) => {
+                let elsewhere = b.tab(id).is_some_and(|tab| site(tab.location().url()) != site(&url));
                 let first = b.tab(id).is_some_and(|tab| tab.trust() == auren_core::Trust::Unknown);
                 b.commit(id, &url).ok();
                 if first && self.peeking() == Some(id) && self.overlay.is_none() {
@@ -1589,6 +1869,9 @@ impl Shell {
                     page.url = url;
                 }
                 self.fit_zoom(id);
+                if (first || elsewhere) && self.browser.active() == id {
+                    self.announce(tx);
+                }
             }
             EngineEvent::Title(title) => {
                 b.set_title(id, &title).ok();
@@ -1644,6 +1927,24 @@ impl Shell {
                 } else if !on && self.immersed == Some(id) {
                     self.immersed = None;
                     tx.set_full_screen(false);
+                }
+                return;
+            }
+            EngineEvent::Asking => {
+                // Whoever is asked something has to see who asks.
+                if self.browser.active() == id || self.peeking() == Some(id) {
+                    self.announce(tx);
+                }
+                return;
+            }
+            EngineEvent::Dragging(drag) => {
+                self.dragging = drag;
+                return;
+            }
+            EngineEvent::Gesture(direction) => {
+                self.dragging = None;
+                if let Some(action) = self.gesture(direction).filter(|_| self.browser.prefs.gestures) {
+                    self.run(action.command.clone(), tx);
                 }
                 return;
             }
@@ -1810,6 +2111,10 @@ fn scheme(theme: ThemePreference) -> ColorScheme {
 
 /// Runs before the focused control sees the key.
 fn on_key_capture(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Some(id) = s.asking {
+        s.answer_keys(id, event, tx);
+        return true;
+    }
     if s.rename.is_some() && event.key == Key::Escape {
         s.finish_rename(false, tx);
         return true;
@@ -1898,7 +2203,7 @@ fn on_key_capture(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
             _ => {}
         }
     }
-    let Some(command) = Command::from_key(event) else { return false };
+    let Some(command) = keymap::command(event) else { return false };
     s.run(command, tx);
     true
 }
@@ -1932,6 +2237,10 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     if !s.started {
         s.started = true;
+        s.rekey();
+        s.note = TextEdit::new(s.browser.prefs.notes.as_str());
+        let gestures = s.browser.prefs.gestures;
+        s.with_engine(|engine| engine.set_gestures(gestures));
         // Caption buttons and native parts follow the saved theme from the first frame.
         let theme = s.browser.prefs.theme;
         tx.set_color_scheme(scheme(theme));
@@ -1966,7 +2275,15 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= s.follow_find();
-    s.note_recent();
+    if s.note.text != s.browser.prefs.notes {
+        if s.note.text.len() > Preferences::MOST_NOTES {
+            let cut = s.note.text.floor_char_boundary(Preferences::MOST_NOTES);
+            s.note = TextEdit::new(&s.note.text[..cut]);
+        }
+        s.browser.prefs.notes.clone_from(&s.note.text);
+        s.changed(tx);
+    }
+    s.note_recent(now);
     if s.note_until.is_some_and(|until| now >= until) {
         s.note_until = None;
         changed = true;
@@ -2006,7 +2323,11 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let prefs = &s.browser.prefs;
     let material = s.browser.workspace().material().unwrap_or(prefs.material);
     let contrast = cx.system_contrast();
-    let solid = prefs.solid || s.opaque || contrast.is_some() || cx.system_reduced_transparency();
+    let solid = prefs.solid
+        || prefs.quality == Quality::Performance
+        || s.opaque
+        || contrast.is_some()
+        || cx.system_reduced_transparency();
     let mut t = Theme::new(prefs.theme.resolve(cx.system_dark()), material, solid);
     if let Some(system) = contrast {
         t = t.contrast(&system);
@@ -2025,7 +2346,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     cx.focus_ring(if contrast.is_some() { 3.0 } else { 1.5 }, 1.0, t.accent);
     match prefs.motion {
         Motion::System => {}
-        Motion::Full => cx.reduced_motion(false),
+        Motion::Full | Motion::Subtle => cx.reduced_motion(false),
         Motion::Reduced => cx.reduced_motion(true),
     }
     if let Some(slot) = s.immersed.filter(|&id| id == s.browser.active()).and_then(|id| s.slot(id)) {
@@ -2042,10 +2363,20 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let sidebar_w = sidebar::width(prefs);
     // In Sleek mode the page goes to the window's edges, and nothing the sidebar does moves it.
     let margin = if sleek { 0.0 } else { theme::MARGIN };
-    let bar = if sleek { toolbar::strip(s, cx.chrome_insets(), &t) } else { toolbar::view(s, cx.chrome_insets(), &t) };
+    let crown = sleek && s.immersive();
+    if crown {
+        // The window's own buttons come and go with the strip they stand on.
+        let out = s.crown.shown();
+        cx.set_titlebar(Titlebar::new(if out { theme::STRIP_H } else { 1.0 } * zoom).controls(out));
+    }
+    let bar = match () {
+        () if crown => None,
+        () if sleek => Some(toolbar::strip(s, cx.chrome_insets(), &t)),
+        () => Some(toolbar::view(s, cx.chrome_insets(), &t)),
+    };
     let stage_w = (cx.window_size().0 - sidebar_w - margin).max(0.0);
     let mut root = row().w_full().h_full().fill(t.frame).children((!sleek).then(|| sidebar::view(s, &t))).child(
-        col().key("main").grow(1.0).min_w(0.0).h_full().child(bar).child(
+        col().key("main").grow(1.0).min_w(0.0).h_full().children(bar).child(
             row()
                 .key("stage-room")
                 .grow(1.0)
@@ -2062,14 +2393,42 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if sleek {
         let height = cx.window_size().1;
         // The edge lies on top, or the panel arriving would take the pointer from it.
-        root = root.children(s.reveal.mounted().then(|| sidebar::floating(s, height, &t))).child(sidebar::edge());
+        root = root.children(s.reveal.mounted().then(|| sidebar::floating(s, height, &t))).child(sidebar::edge(s));
+        if crown {
+            root = root.children(toolbar::crown(s, cx.chrome_insets(), &t)).child(toolbar::top(s));
+        }
     }
+    root = root.children(sidebar::flyout(s, &t)).children(trail(s, cx.window_size(), &t));
     root = root.children(peek::view(s, cx.window_size(), &t));
     root = root.children(worksets::note(s, cx.window_size(), &t));
     match overlay::view(s, sidebar_w, cx.window_size().1, cx.chrome_insets(), &t) {
         Some(overlay) => root.child(overlay),
         None => root,
     }
+}
+
+/// The way of a drag with the right button, and what letting go would do.
+fn trail(s: &Shell, (width, height): (f32, f32), t: &Theme) -> Option<El> {
+    let (from, to) = s.dragging?;
+    let point = |p: [f32; 2]| p.map(|v| v / (s.density.get() * s.zoomed.get()).max(0.1));
+    let ([x, y], [u, v]) = (point(from), point(to));
+    let action = Direction::of(u - x, v - y, 48.0).and_then(|direction| s.gesture(direction));
+    let ink = if action.is_some() { t.accent } else { t.muted };
+    let line = Shape::new().stroke([[x, y], [u, v]].to_vec(), 9.0, ink.alpha(0.18)).stroke(
+        [[x, y], [u, v]].to_vec(),
+        3.0,
+        ink.alpha(0.9),
+    );
+    let label = action.map(|action| {
+        widgets::overlay(t)
+            .key("gesture")
+            .absolute((u + 16.0).min(width - 190.0), (v + 16.0).min(height - 50.0))
+            .px(12.0)
+            .py(7.0)
+            .child(rune::text(action.name).font(theme::LABEL).color(t.text))
+    });
+    let whole = el().key("trail").absolute(0.0, 0.0).w_full().h_full().inert();
+    Some(whole.child(canvas(line).absolute(0.0, 0.0).size(width, height)).children(label))
 }
 
 /// Keeps the window's frame, so it reopens where it was.

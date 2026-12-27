@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Layered light">
+<defs>
+<linearGradient id="a" gradientUnits="userSpaceOnUse" x1="60" y1="230" x2="150" y2="30"><stop offset="0" stop-color="#D9604F" stop-opacity="1"/><stop offset="1" stop-color="#F6A860" stop-opacity="1"/></linearGradient>
+<linearGradient id="b" gradientUnits="userSpaceOnUse" x1="196" y1="230" x2="110" y2="30"><stop offset="0" stop-color="#8FA3C4" stop-opacity="1"/><stop offset="1" stop-color="#F2EEE6" stop-opacity="1"/></linearGradient>
+<linearGradient id="c" gradientUnits="userSpaceOnUse" x1="128" y1="20" x2="128" y2="130"><stop offset="0" stop-color="#FFF3DA" stop-opacity="1"/><stop offset="1" stop-color="#FFD08A" stop-opacity="1"/></linearGradient></defs>
+<path fill="url(#a)" d="M98 38 C104 24 114 18 128 18 L150 18 C164 18 168 28 163 40 L90 218 C84 232 74 238 60 238 L32 238 C18 238 12 228 18 214 Z"/>
+<path fill="url(#b)" d="M158 38 C152 24 142 18 128 18 L106 18 C92 18 88 28 93 40 L166 218 C172 232 182 238 196 238 L224 238 C238 238 244 228 238 214 Z"/>
+<path fill="url(#c)" d="M128 18 L150 18 C164 18 168 28 163 40 L128 125.300 L93 40 C88 28 92 18 106 18 Z"/>
+</svg>

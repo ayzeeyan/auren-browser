@@ -25,6 +25,10 @@ pub struct Theme {
     pub hairline: Color,
     /// Light along the top edge of glass, and what is left of it at the bottom.
     pub edge: (Color, Color),
+    /// A raised piece of glass from its top to its bottom.
+    pub lit: (Color, Color),
+    /// Light that a pane catches at its top, and the shade gathered at its foot.
+    pub sheen: (Color, Color),
     pub hover: Color,
     pub press: Color,
     pub text: Color,
@@ -45,8 +49,8 @@ impl Theme {
     pub fn new(appearance: Appearance, material: Material, solid: bool) -> Self {
         // Hue, strength, and how much of what is behind the window the frame hides.
         let (hue, chroma, cover) = match material {
-            Material::Obsidian => (275.0, 0.004, 0.86),
-            Material::Graphite => (278.0, 0.008, 0.70),
+            Material::Obsidian => (265.0, 0.004, 0.86),
+            Material::Graphite => (258.0, 0.010, 0.68),
             Material::Midnight => (266.0, 0.026, 0.74),
             Material::Espresso => (55.0, 0.014, 0.76),
             Material::Mist => (240.0, 0.010, 0.52),
@@ -55,30 +59,32 @@ impl Theme {
             Appearance::Dark => {
                 let base = match material {
                     Material::Obsidian => 0.135,
-                    Material::Mist => 0.230,
-                    _ => 0.175,
+                    Material::Mist => 0.235,
+                    _ => 0.185,
                 };
                 let tone = |lift: f32| oklch(base + lift, chroma, hue);
                 Self {
                     frame: if solid { tone(0.0) } else { oklcha(base, chroma, hue, cover) },
                     stage: tone(0.020),
                     raised: oklcha(1.0, 0.004, hue, 0.115),
+                    lit: (oklcha(1.0, 0.004, hue, 0.165), oklcha(1.0, 0.004, hue, 0.085)),
+                    sheen: (oklcha(1.0, 0.004, hue, 0.060), oklcha(0.0, 0.0, hue, 0.10)),
                     well: oklcha(1.0, 0.004, hue, 0.060),
                     field: oklcha(1.0, 0.004, hue, 0.055),
                     overlay: tone(0.070),
                     panel: oklcha(base + 0.045, chroma, hue, if solid { 1.0 } else { 0.93 }),
-                    frosted: oklcha(base + 0.030, chroma, hue, 0.58),
+                    frosted: oklcha(base + 0.035, chroma * 1.3, hue, 0.54),
                     hairline: oklcha(1.0, 0.004, hue, 0.085),
-                    edge: (oklcha(1.0, 0.004, hue, 0.20), oklcha(1.0, 0.004, hue, 0.045)),
+                    edge: (oklcha(1.0, 0.004, hue, 0.26), oklcha(1.0, 0.004, hue, 0.050)),
                     hover: oklcha(1.0, 0.004, hue, 0.060),
                     press: oklcha(1.0, 0.004, hue, 0.100),
                     text: oklch(0.962, 0.004, hue),
-                    muted: oklch(0.770, 0.010, hue),
+                    muted: oklch(0.790, 0.010, hue),
                     disabled: oklch(0.560, 0.010, hue),
                     accent: oklch(0.850, 0.070, 82.0),
                     selection: oklcha(0.850, 0.070, 82.0, 0.28),
                     danger: oklch(0.740, 0.125, 25.0),
-                    shadow: oklcha(0.0, 0.0, 0.0, 0.42),
+                    shadow: oklcha(0.0, 0.0, 0.0, 0.38),
                     scrim: oklcha(0.05, 0.004, hue, 0.34),
                     dark: true,
                     glows: true,
@@ -91,6 +97,8 @@ impl Theme {
                     frame: if solid { oklch(0.925, tint, hue) } else { oklcha(0.955, tint, hue, 0.80 + cover * 0.14) },
                     stage: oklch(0.985, tint * 0.4, hue),
                     raised: oklcha(1.0, 0.0, hue, 0.86),
+                    lit: (oklcha(1.0, 0.0, hue, 0.94), oklcha(1.0, 0.0, hue, 0.74)),
+                    sheen: (oklcha(1.0, 0.0, hue, 0.34), oklcha(0.4, 0.0, hue, 0.045)),
                     well: ink(0.060),
                     field: ink(0.045),
                     overlay: oklch(0.990, tint * 0.4, hue),
@@ -128,6 +136,8 @@ impl Theme {
             frosted: system.window,
             hairline: system.text,
             edge: (system.highlight, system.highlight),
+            lit: (system.window, system.window),
+            sheen: (system.window.alpha(0.0), system.window.alpha(0.0)),
             hover: system.highlight.alpha(0.35),
             press: system.highlight.alpha(0.5),
             text: system.text,
@@ -156,17 +166,23 @@ pub const FONTS: &[&[u8]] = &[include_bytes!("../fonts/Inter.ttf")];
 pub const FAMILIES: (&str, &str) = ("Inter", "Cascadia Mono, Consolas");
 
 pub const CLOCK: TextStyle = TextStyle::new(76.0, 350.0).lh(84.0).tracking(-2.4);
+pub const CLOCK_LARGE: TextStyle = TextStyle::new(124.0, 300.0).lh(132.0).tracking(-5.0);
 /// The letter on a favourite's tile.
 pub const MONOGRAM: TextStyle = TextStyle::new(21.0, 600.0).lh(26.0).tracking(-0.3);
 pub const TITLE: TextStyle = TextStyle::new(28.0, 600.0).lh(36.0).tracking(-0.6);
 pub const HEADING: TextStyle = TextStyle::new(15.0, 600.0).lh(22.0).tracking(-0.1);
-pub const WORDMARK: TextStyle = TextStyle::new(15.0, 600.0).tracking(-0.2);
+pub const WORDMARK: TextStyle = TextStyle::new(16.5, 600.0).lh(20.0).tracking(-0.32);
 pub const BODY: TextStyle = TextStyle::new(14.0, 450.0).lh(21.0);
 pub const INPUT: TextStyle = TextStyle::new(17.0, 450.0).lh(24.0).tracking(-0.2);
 pub const LABEL: TextStyle = TextStyle::new(13.5, 450.0).lh(18.0);
-/// The selected tab and the workspace.
-pub const STRONG: TextStyle = TextStyle::new(13.5, 550.0).lh(18.0);
-pub const SMALL: TextStyle = TextStyle::new(12.0, 450.0).lh(16.0);
+/// The workspace.
+pub const STRONG: TextStyle = TextStyle::new(13.75, 550.0).lh(18.0).tracking(-0.08);
+pub const GROUP: TextStyle = TextStyle::new(13.0, 500.0).lh(18.0).tracking(-0.04);
+/// A tab, and the selected one.
+pub const TAB: TextStyle = TextStyle::new(13.5, 425.0).lh(18.0).tracking(-0.05);
+pub const TAB_ON: TextStyle = TextStyle::new(13.5, 500.0).lh(18.0).tracking(-0.05);
+pub const ADDRESS: TextStyle = TextStyle::new(13.5, 450.0).lh(18.0).tracking(-0.05);
+pub const SMALL: TextStyle = TextStyle::new(12.0, 425.0).lh(16.0);
 
 pub const TOOLBAR_H: f32 = 44.0;
 /// The strip above the page in Sleek mode: the window's own buttons, and whose page it is.
@@ -176,8 +192,6 @@ pub const INSET: f32 = 10.0;
 pub const PANEL_RADIUS: f32 = 20.0;
 /// Where a floating sidebar begins: under the strip, which stays whole and in reach.
 pub const PANEL_TOP: f32 = STRIP_H + 8.0;
-/// How near the window's left edge the pointer calls a hidden sidebar.
-pub const BAND: f32 = 4.0;
 /// How far past a floating sidebar the pointer may stray.
 pub const REACH: f32 = 12.0;
 pub const ROW_H: f32 = 34.0;

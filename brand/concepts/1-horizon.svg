@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Horizon">
+<defs>
+<linearGradient id="a" gradientUnits="userSpaceOnUse" x1="128" y1="14" x2="128" y2="150"><stop offset="0" stop-color="#FFDDA1" stop-opacity="1"/><stop offset="0.45" stop-color="#F6A860" stop-opacity="1"/><stop offset="1" stop-color="#D9604F" stop-opacity="1"/></linearGradient>
+<linearGradient id="b" gradientUnits="userSpaceOnUse" x1="128" y1="150" x2="128" y2="244"><stop offset="0" stop-color="#8FA3C4" stop-opacity="1"/><stop offset="1" stop-color="#4A5B80" stop-opacity="1"/></linearGradient></defs>
+<path fill="url(#a)" d="M14 132 A114 114 0 0 1 242 132 C206 118 168 112 128 112 C88 112 50 118 14 132 Z"/>
+<path fill="url(#b)" d="M16 158 C52 142 88 136 128 136 C168 136 204 142 240 158 A116 116 0 0 1 218 200 C190 188 160 182 128 182 C96 182 66 188 38 200 A116 116 0 0 1 16 158 Z"/>
+<path fill="#4A5B80" d="M58 220 C80 211 104 206 128 206 C152 206 176 211 198 220 A116 116 0 0 1 58 220 Z"/>
+</svg>

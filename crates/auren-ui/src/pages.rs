@@ -1,21 +1,25 @@
 //! The pages Auren draws itself.
 
 use auren_core::{
-    Bookmark, Dwell, InternalPage, Layout, Location, Material, Memory, Motion, Preferences, SearchProvider,
-    SidebarMode, Startup, Tab, ThemePreference, Tracking, Visit, display_url, site,
+    Bookmark, Dwell, Home, InternalPage, Layout, Linger, Location, Material, Memory, Motion, Power, Preferences,
+    Quality, SearchProvider, Sense, SidebarMode, Startup, Tab, ThemePreference, Tracking, Visit, display_url, site,
 };
 use chrono::{DateTime, Local, NaiveDate};
-use rune::{Align, El, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row, spacer, text};
+use rune::{Align, El, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row, spacer, text, text_input};
 
 use crate::command::Command;
-use crate::engine::{Download, DownloadState};
+use crate::engine::{Direction, Download, DownloadState};
 use crate::finder::matches;
 use crate::glyph::{Glyph, glyph, mark};
+use crate::keymap::{self, ACTIONS, Action};
 use crate::sidebar::tab_count;
-use crate::theme::{BODY, CLOCK, COLUMN_W, HEADING, INPUT, LABEL, MONOGRAM, RADIUS, SMALL, STRONG, TITLE, Theme};
-use crate::widgets::{button, field, hairline, row_button, runs, segmented, toggle};
-use crate::worksets;
+use crate::theme::{
+    BODY, CLOCK, CLOCK_LARGE, COLUMN_W, HEADING, INPUT, LABEL, MONOGRAM, PANEL_RADIUS, RADIUS, SMALL, STRONG, TITLE,
+    Theme,
+};
+use crate::widgets::{button, field, glass, hairline, rim, row_button, runs, segmented, toggle};
 use crate::{Kept, Rest, Retitled, Shell, SiteIcon};
+use crate::{profiles, shield, worksets};
 
 /// History rows drawn at once. Older visits are still found by typing in the filter.
 const MOST_VISITS: usize = 150;
@@ -32,6 +36,10 @@ pub fn view(page: InternalPage, private: bool, s: &Shell, t: &Theme) -> El {
         InternalPage::Permissions => permissions(s, t),
         InternalPage::Resources => resources(s, t),
         InternalPage::About => about(s, t),
+        InternalPage::Appearance => appearance(s, t),
+        InternalPage::Keyboard => keyboard(s, t),
+        InternalPage::Shield => shield::page(s, t),
+        InternalPage::Profiles => profiles::page(s, t),
     }
 }
 
@@ -95,33 +103,65 @@ fn search_field(s: &Shell, t: &Theme) -> El {
 }
 
 fn new_tab(s: &Shell, t: &Theme) -> El {
-    let library = &s.browser.library;
-    let mut column = col().w_full().max_w(600.0).items_center();
-    column = column.child(if s.browser.prefs.clock {
-        text(s.clock.clone()).key("clock").font(CLOCK).color(t.text)
-    } else {
-        mark(56.0, t.text, t.accent)
+    let home = s.browser.prefs.home;
+    let ambient = home == Home::Ambient;
+    let time = s.browser.prefs.clock.then(|| {
+        let clock = text(s.clock.clone()).key("clock").font(if ambient { CLOCK_LARGE } else { CLOCK }).color(t.text);
+        let date = s.browser.prefs.date.then(|| text(date()).key("date").font(BODY).color(t.text.alpha(0.82)));
+        col().items_center().child(clock).children(date)
     });
-    column = column.child(search_field(s, t).fill(t.overlay).mt(24.0));
+    let mut column = col().w_full().max_w(600.0).items_center();
+    column = column.child(time.unwrap_or_else(|| mark(56.0, t)));
+    column = column.child(search_field(s, t).fill(t.overlay).mt(if ambient { 40.0 } else { 26.0 }));
+    if home == Home::Productivity {
+        column = column.children(offers(s, t));
+    }
+    let page = col().role("document").label("New tab").w_full().center().px(32.0);
+    match &s.picture {
+        // The veil keeps the clock and labels readable over any picture.
+        Some(picture) => {
+            let whole = || el().absolute(0.0, 0.0).w_full().h_full();
+            let least = if t.dark { 0.24 } else { 0.34 };
+            let veil = least + (1.0 - s.browser.prefs.picture_light) * (0.94 - least);
+            page.child(whole().key("wallpaper").pixels_fit(picture, SurfaceFit::Fill))
+                .child(whole().key("veil").fill(t.stage.alpha(veil)))
+        }
+        // Light from above in the workspace's colour. It is drawn once, not animated.
+        // Light themes go without: so pale a slope shows as rings.
+        None if t.glows && t.dark => {
+            let light = t.workspace(s.browser.workspace().accent());
+            let strength = if ambient { 2.0 } else { 1.0 };
+            let fade =
+                [(0.0, light.alpha(0.13 * strength)), (0.45, light.alpha(0.05 * strength)), (1.0, light.alpha(0.0))];
+            page.radial_gradient([0.5, -0.05], if ambient { [1100.0, 760.0] } else { [820.0, 520.0] }, fade)
+        }
+        None => page,
+    }
+    .child(column)
+}
 
+/// What a new tab offers to go on with: favourites, recent pages, worksets and a note.
+fn offers(s: &Shell, t: &Theme) -> Vec<El> {
+    let library = &s.browser.library;
+    let shortcuts = s.browser.prefs.shortcuts;
+    let mut parts = Vec::new();
     let favourites: Vec<El> = library
         .bookmarks()
         .iter()
         .filter_map(|b| Some((b, Location::from_url(&b.url)?)))
-        .take(if s.browser.prefs.shortcuts { FAVOURITES } else { 0 })
+        .take(if shortcuts { FAVOURITES } else { 0 })
         .enumerate()
         .map(|(i, (b, location))| favourite(i, b, location, s.site_icon(&b.url), t))
         .collect();
     let some = !favourites.is_empty();
     if some {
-        column =
-            column.child(row().key("favourites").w_full().justify_center().gap(12.0).mt(28.0).children(favourites));
+        parts.push(row().key("favourites").w_full().justify_center().gap(12.0).mt(28.0).children(favourites));
     }
 
     let mut seen: Vec<&str> = library.bookmarks().iter().map(|b| b.url.as_str()).collect();
     let mut recent = Vec::new();
     for visit in library.visits() {
-        if recent.len() == RECENT || !s.browser.prefs.shortcuts {
+        if recent.len() == RECENT || !shortcuts {
             break;
         }
         if !seen.contains(&visit.url.as_str()) {
@@ -129,15 +169,14 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
             recent.extend(Location::from_url(&visit.url).map(|location| (visit, location)));
         }
     }
+    let over = |list: El| if s.picture.is_some() { list.fill(t.stage.alpha(0.82)) } else { list };
     if !recent.is_empty() {
         let rows = recent.into_iter().enumerate().map(|(i, (v, location))| {
             link_row(format!("recent-{i}"), site_mark(s, &v.url, Glyph::History, t), &v.title, &v.url, location, t)
         });
-        let list = col().key("recent").w_full().mt(24.0).padding(6.0).radius(14.0).children(rows);
-        let list = if s.picture.is_some() { list.fill(t.stage.alpha(0.82)) } else { list };
-        column = column.child(list);
-    } else if !some && s.browser.prefs.shortcuts {
-        column = column.child(
+        parts.push(over(col().key("recent").w_full().mt(20.0).padding(6.0).radius(14.0).children(rows)));
+    } else if !some && shortcuts {
+        parts.push(
             text("Bookmark pages with Ctrl D and they appear here.")
                 .font(LABEL)
                 .color(t.muted)
@@ -147,25 +186,36 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
                 .mt(20.0),
         );
     }
-
-    let page = col().role("document").label("New tab").w_full().center().px(32.0);
-    match &s.picture {
-        // The veil keeps the clock and labels readable over any picture.
-        Some(picture) => {
-            let whole = || el().absolute(0.0, 0.0).w_full().h_full();
-            page.child(whole().key("wallpaper").pixels_fit(picture, SurfaceFit::Fill))
-                .child(whole().key("veil").fill(t.stage.alpha(if t.dark { 0.42 } else { 0.55 })))
-        }
-        // Light from above in the workspace's colour. It is drawn once, not animated.
-        // Light themes go without: so pale a slope shows as rings.
-        None if t.glows && t.dark => {
-            let light = t.workspace(s.browser.workspace().accent());
-            let fade = [(0.0, light.alpha(0.13)), (0.45, light.alpha(0.05)), (1.0, light.alpha(0.0))];
-            page.radial_gradient([0.5, -0.05], [820.0, 520.0], fade)
-        }
-        None => page,
+    let sets = library.worksets();
+    if shortcuts && !sets.is_empty() {
+        let chips = sets
+            .iter()
+            .enumerate()
+            .take(4)
+            .map(|(i, set)| chip(format!("home-set-{i}"), set.name(), Command::OpenWorkset(i, false), t));
+        parts.push(row().key("home-sets").w_full().justify_center().gap(8.0).mt(14.0).children(chips));
     }
-    .child(column)
+    if s.browser.prefs.note {
+        let note = text_input(&s.note, LABEL)
+            .key("note")
+            .label("Note")
+            .color(t.text)
+            .caret_color(t.accent)
+            .selection_color(t.selection)
+            .no_focus_ring()
+            .w_full()
+            .min_h(54.0)
+            .max_h(140.0)
+            .placeholder("A note to yourself. It stays on this PC.", t.muted)
+            .on_edit(|s: &mut Shell| &mut s.note);
+        let card = col().key("note-card").w_full().mt(16.0).px(16.0).py(12.0).radius(14.0).border(1.0, t.hairline);
+        parts.push(over(card.fill(t.field)).child(note));
+    }
+    parts
+}
+
+fn date() -> String {
+    Local::now().format("%A, %-d %B").to_string()
 }
 
 /// Bookmarks a new tab shows as tiles, and recent pages under them.
@@ -285,8 +335,18 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
                     segmented("Navigation", &Layout::ALL, p.layout, Layout::name, Command::SetLayout, t),
                 ),
                 (
+                    "Glass",
+                    match p.quality {
+                        Quality::Performance => "Opaque surfaces, which cost the graphics processor nothing.",
+                        Quality::Balanced => "A short blur behind a floating sidebar.",
+                        Quality::Fluid => "A deep blur and richer colour behind a floating sidebar.",
+                        Quality::Adaptive => "Fluid, and Balanced while power is being saved.",
+                    },
+                    segmented("Glass", &Quality::ALL, p.quality, Quality::name, Command::SetQuality, t),
+                ),
+                (
                     "Animation",
-                    "Reduced replaces movement with short fades.",
+                    "Subtle keeps movement short. Reduced replaces it with fades.",
                     segmented("Animation", &Motion::ALL, p.motion, Motion::name, Command::SetMotion, t),
                 ),
                 (
@@ -298,6 +358,10 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
                             "The page has the whole window. Rest the pointer at the left edge, or press Ctrl B, and the \
                              sidebar comes out over it."
                         }
+                        SidebarMode::Immersive => {
+                            "Only the page. The sidebar comes out at the left edge, and the address and window buttons at \
+                             the top one. They also show by themselves when a page asks for something."
+                        }
                     },
                     segmented("Sidebar", &SidebarMode::ALL, p.sidebar(), SidebarMode::name, Command::SetSidebar, t),
                 ),
@@ -307,9 +371,34 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
                     segmented("Sleek reveal", &Dwell::ALL, p.sidebar_dwell, Dwell::name, Command::SetDwell, t),
                 ),
                 (
+                    "Edge width",
+                    "How near the window’s edge the pointer has to come.",
+                    segmented("Edge width", &Sense::ALL, p.sidebar_sense, Sense::name, Command::SetSense, t),
+                ),
+                (
+                    "Sleek dismissal",
+                    "How long a sidebar stays once the pointer has left it.",
+                    segmented("Sleek dismissal", &Linger::ALL, p.sidebar_linger, Linger::name, Command::SetLinger, t),
+                ),
+                (
+                    "New tab",
+                    match p.home {
+                        Home::Minimal => "The time and a field to type in.",
+                        Home::Productivity => "Favourites, recent pages, worksets and a note as well.",
+                        Home::Ambient => "Large time over your picture, or over the workspace’s colour.",
+                    },
+                    segmented("New tab", &Home::ALL, p.home, Home::name, Command::SetHome, t),
+                ),
+                (
                     "Clock",
                     "Shows the time on new tabs, above the search field.",
                     toggle("Clock", p.clock, Command::SetClock(!p.clock), t),
+                ),
+                ("Date", "Shows the date under the clock.", toggle("Date", p.date, Command::SetDate(!p.date), t)),
+                (
+                    "Note",
+                    "A place on new tabs to write something down. It is kept in Auren’s own folder.",
+                    toggle("Note", p.note, Command::SetNote(!p.note), t),
                 ),
                 (
                     "Shortcuts",
@@ -324,6 +413,23 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
                         "One of your own, behind new tabs. It stays where it is."
                     },
                     wallpaper(p, t),
+                ),
+                (
+                    "Picture brightness",
+                    "How much of the picture shows through.",
+                    segmented(
+                        "Picture brightness",
+                        &[30, 60, 80, 100],
+                        (p.picture_light * 100.0).round() as u8,
+                        |light| match light {
+                            30 => "Faint",
+                            60 => "Soft",
+                            80 => "Clear",
+                            _ => "Full",
+                        },
+                        Command::SetPictureLight,
+                        t,
+                    ),
                 ),
             ],
         ),
@@ -349,31 +455,71 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
                 ),
             ],
         ),
+        (
+            "Keyboard and mouse",
+            vec![
+                (
+                    "Shortcuts and gestures",
+                    "See and change the keys, and what dragging with the right button does.",
+                    button("keyboard", "Open", t.text, Command::ShowPage(InternalPage::Keyboard), t),
+                ),
+                (
+                    "Ctrl Tab goes to the last used tab",
+                    "Press it again soon to go further back. Off, it goes down the list.",
+                    toggle(
+                        "Ctrl Tab goes to the last used tab",
+                        p.recent_tabs,
+                        Command::SetRecentTabs(!p.recent_tabs),
+                        t,
+                    ),
+                ),
+            ],
+        ),
         ("Downloads", vec![("Save files to", "Auren never opens a downloaded file by itself.", download_folder(p, t))]),
         (
-            "Memory",
-            vec![(
-                "Background tabs",
-                match p.memory {
-                    Memory::Performance => {
-                        "Pages keep running out of sight, and switching back is instant. They unload only if this PC has \
+            "Memory and power",
+            vec![
+                (
+                    "Background tabs",
+                    match p.memory {
+                        Memory::Performance => {
+                            "Pages keep running out of sight, and switching back is instant. They unload only if this PC has \
                          almost no memory left."
-                    }
-                    Memory::Balanced => {
-                        "Pages pause after 10 minutes out of sight and unload after 2 hours, sooner if memory is short, \
+                        }
+                        Memory::Balanced => {
+                            "Pages pause after 10 minutes out of sight and unload after 2 hours, sooner if memory is short, \
                          unless they play, download, may be in a call, are pinned or hold something you typed."
-                    }
-                    Memory::Saver => {
-                        "Pages pause after 30 seconds out of sight and unload after 15 minutes, sooner if memory is short, \
+                        }
+                        Memory::Saver => {
+                            "Pages pause after 30 seconds out of sight and unload after 15 minutes, sooner if memory is short, \
                          unless they play, download, may be in a call, are pinned or hold something you typed."
-                    }
-                },
-                segmented("Background tabs", &Memory::ALL, p.memory, Memory::name, Command::SetMemory, t),
-            )],
+                        }
+                    },
+                    segmented("Background tabs", &Memory::ALL, p.memory, Memory::name, Command::SetMemory, t),
+                ),
+                (
+                    "Save power",
+                    match p.power {
+                        Power::Off => "On its battery, Auren does the same as on mains.",
+                        Power::Auto => {
+                            "While Windows saves power, glass is simpler and pages out of sight pause within a minute."
+                        }
+                        Power::Battery => {
+                            "On the battery, glass is simpler and pages out of sight pause within a minute."
+                        }
+                    },
+                    segmented("Save power", &Power::ALL, p.power, Power::name, Command::SetPower, t),
+                ),
+            ],
         ),
         (
             "Privacy",
             vec![
+                (
+                    "Auren Shield",
+                    "Blocks advertisements and trackers by lists you choose.",
+                    button("shield", "Open", t.text, Command::ShowPage(InternalPage::Shield), t),
+                ),
                 (
                     "Tracking prevention",
                     match p.tracking {
@@ -444,7 +590,7 @@ pub fn section(title: &str, t: &Theme) -> El {
     text(title.to_owned()).font(HEADING).color(t.text).mt(30.0).mb(4.0)
 }
 
-fn setting(title: &str, about: &str, control: El, t: &Theme) -> El {
+pub fn setting(title: &str, about: &str, control: El, t: &Theme) -> El {
     col()
         .w_full()
         .child(
@@ -467,7 +613,7 @@ fn setting(title: &str, about: &str, control: El, t: &Theme) -> El {
 
 // Library.
 
-fn filter_box(s: &Shell, label: &'static str, t: &Theme) -> El {
+pub fn filter_box(s: &Shell, label: &'static str, t: &Theme) -> El {
     row()
         .key("filter-box")
         .w_full()
@@ -687,7 +833,7 @@ fn folder_choice(b: &Bookmark, folders: &[&str], t: &Theme) -> El {
     line.child(chip("new-folder".to_owned(), "New folder", Command::NewFolder(b.url.clone()), t))
 }
 
-fn chip(key: String, label: &str, command: Command, t: &Theme) -> El {
+pub fn chip(key: String, label: &str, command: Command, t: &Theme) -> El {
     row()
         .key(key)
         .role("button")
@@ -1050,7 +1196,7 @@ fn about(s: &Shell, t: &Theme) -> El {
     page("About Auren", |column| {
         let column = column
             .child(
-                row().w_full().gap(16.0).center_y().child(mark(48.0, t.text, t.accent)).child(
+                row().w_full().gap(16.0).center_y().child(mark(52.0, t)).child(
                     col()
                         .child(heading("Auren", t))
                         .child(text("An independent browser, in early development.").font(BODY).color(t.muted)),
@@ -1061,18 +1207,243 @@ fn about(s: &Shell, t: &Theme) -> El {
             .child(fact("Interface", "Rune, drawn natively in Rust".to_owned()))
             .child(fact("Web engine", engine))
             .child(fact("Open now", tab_count(s)))
-            .child(section("Keyboard", t));
-        Command::SHORTCUTS.iter().fold(column, |column, (keys, label)| {
-            column.child(
-                row()
-                    .w_full()
-                    .h(32.0)
-                    .center_y()
-                    .child(text(*label).font(LABEL).color(t.text).grow(1.0))
-                    .child(text(*keys).font(LABEL).color(t.muted)),
-            )
-        })
+            .child(fact("Profile", s.profile.clone()));
+        column.child(
+            row()
+                .gap(8.0)
+                .mt(18.0)
+                .child(button(
+                    "keyboard",
+                    "Keyboard and gestures",
+                    t.text,
+                    Command::ShowPage(InternalPage::Keyboard),
+                    t,
+                ))
+                .child(button("settings", "Settings", t.text, Command::ShowPage(InternalPage::Settings), t)),
+        )
     })
+}
+
+// Appearance.
+
+/// What Auren looks like, with each choice shown as it would be.
+fn appearance(s: &Shell, t: &Theme) -> El {
+    let p = &s.browser.prefs;
+    page("Appearance", |column| {
+        let mut column = column.child(heading("Appearance", t)).child(preview(s, t));
+        column = column.child(section("Material", t)).child(
+            row().key("materials").role("radiogroup").label("Material").w_full().gap(10.0).py(8.0).children(
+                Material::ALL.into_iter().map(|material| {
+                    let look = Theme::new(if t.dark { DARK } else { LIGHT }, material, false);
+                    let chosen = p.material == material;
+                    let tile = col()
+                        .key(material.name())
+                        .role("radio")
+                        .label(material.name())
+                        .checked(chosen)
+                        .focusable(true)
+                        .press_on_return()
+                        .grow(1.0)
+                        .flex_basis(0.0)
+                        .h(76.0)
+                        .padding(8.0)
+                        .gap(5.0)
+                        .radius(12.0)
+                        .fill(look.panel.alpha(1.0))
+                        .on_press(runs(Command::SetMaterial(material)))
+                        .child(glass(el().w_full().h(16.0).radius(5.0), &look))
+                        .child(el().w_full().h(6.0).radius(3.0).fill(look.hover))
+                        .child(spacer())
+                        .child(text(material.name()).font(SMALL).color(look.text).truncate());
+                    if chosen { tile.border(1.5, t.accent) } else { rim(tile, 0.7, t) }
+                }),
+            ),
+        );
+        for (name, list) in all_settings(s, t).into_iter().take(1) {
+            column = column.child(section(name, t));
+            for (title, about, control) in list.into_iter().filter(|(title, ..)| *title != "Material") {
+                column = column.child(setting(title, about, control, t));
+            }
+        }
+        column
+    })
+}
+
+const DARK: auren_core::Appearance = auren_core::Appearance::Dark;
+const LIGHT: auren_core::Appearance = auren_core::Appearance::Light;
+
+/// A window in small, in the colours now chosen.
+fn preview(s: &Shell, t: &Theme) -> El {
+    let accent = t.workspace(s.browser.workspace().accent());
+    let bar = |share: f32, ink| el().w(share).h(5.0).radius(2.5).fill(ink);
+    let line = |share: f32| {
+        row()
+            .h(20.0)
+            .px(7.0)
+            .gap(7.0)
+            .center_y()
+            .child(el().size(8.0, 8.0).radius(2.5).fill(t.muted.alpha(0.6)))
+            .child(bar(share, t.text.alpha(0.45)))
+    };
+    let side = col()
+        .w(168.0)
+        .h_full()
+        .padding(9.0)
+        .gap(4.0)
+        .radius(PANEL_RADIUS * 0.7)
+        .fill(t.panel.alpha(1.0))
+        .child(row().h(22.0).gap(6.0).center_y().child(mark(14.0, t)).child(bar(38.0, t.text.alpha(0.7))))
+        .child(row().h(20.0).px(7.0).center_y().radius(7.0).fill(t.well).child(bar(74.0, t.muted.alpha(0.6))))
+        .child(line(64.0))
+        .child(
+            glass(row().h(22.0).px(7.0).gap(7.0).center_y().radius(7.0), t)
+                .child(el().size(8.0, 8.0).radius(2.5).fill(accent))
+                .child(bar(82.0, t.text.alpha(0.85))),
+        )
+        .child(line(56.0))
+        .child(line(72.0));
+    let light = [(0.0, accent.alpha(0.30)), (1.0, accent.alpha(0.0))];
+    row()
+        .key("preview")
+        .role("img")
+        .label("A window in the chosen colours")
+        .w_full()
+        .h(190.0)
+        .mt(18.0)
+        .padding(9.0)
+        .radius(16.0)
+        .fill(t.stage)
+        .border(1.0, t.hairline)
+        .child(rim(side, 1.0, t).shadow(6.0, 20.0, t.shadow))
+        .child(el().key("light").grow(1.0).h_full().radius(12.0).radial_gradient([0.6, 0.0], [420.0, 220.0], light))
+}
+
+// Keyboard.
+
+fn keyboard(s: &Shell, t: &Theme) -> El {
+    let prefs = &s.browser.prefs;
+    let query = s.filter.text.trim().to_lowercase();
+    page("Keyboard and gestures", |column| {
+        let mut top = row().w_full().gap(8.0).center_y().child(heading("Keyboard and gestures", t)).child(spacer());
+        if !prefs.keys.is_empty() {
+            top = top.child(button("reset-keys", "Restore all", t.text, Command::ResetKeys(None), t));
+        }
+        let mut column = column.child(top).child(
+            text("Press a shortcut to change it. Keys that belong to Windows or to editing text can’t be taken.")
+                .font(LABEL)
+                .color(t.muted)
+                .wrap()
+                .mt(8.0),
+        );
+        column = column.child(filter_box(s, "Filter shortcuts", t));
+        let mut last = "";
+        let mut any = false;
+        for action in ACTIONS {
+            let keys: Vec<String> = keymap::keys_of(prefs, action).iter().map(|key| keymap::spelled(key)).collect();
+            if !matches(&query, action.name, &keys.join(" ")) && !matches(&query, action.section, "") {
+                continue;
+            }
+            any = true;
+            if action.section != last {
+                last = action.section;
+                column = column.child(section(last, t));
+            }
+            column = column.child(shortcut_row(s, action, &keys, t));
+        }
+        if !any {
+            column = column.child(empty("No shortcuts match.", t));
+        }
+        if !query.is_empty() {
+            return column;
+        }
+        column = column.child(section("Mouse gestures", t)).child(setting(
+            "Drag with the right button",
+            "Over a page, press the right button, move and let go. A right click without moving still opens the menu.",
+            toggle("Mouse gestures", prefs.gestures, Command::SetGestures(!prefs.gestures), t),
+            t,
+        ));
+        if prefs.gestures {
+            for (direction, name) in Direction::ALL.into_iter().zip(["Left", "Right", "Up", "Down"]) {
+                let now = prefs.gesture_actions.get(direction.id()).map_or(direction.usual(), String::as_str);
+                column = column.child(
+                    row()
+                        .key(format!("gesture-{}", direction.id()))
+                        .role("radiogroup")
+                        .label(format!("Drag {}", name.to_lowercase()))
+                        .w_full()
+                        .py(8.0)
+                        .gap(6.0)
+                        .center_y()
+                        .child(text(name).font(BODY).color(t.text).w(72.0))
+                        .children(GESTURES.iter().map(|&(id, label)| {
+                            let item = chip(format!("does-{id}"), label, Command::SetGesture(direction.id(), id), t)
+                                .role("radio")
+                                .checked(id == now);
+                            if id == now { item.border(1.0, t.accent) } else { item }
+                        })),
+                );
+            }
+        }
+        column
+    })
+}
+
+/// What a gesture can do, by the action's id.
+const GESTURES: [(&str, &str); 7] = [
+    ("back", "Back"),
+    ("forward", "Forward"),
+    ("tab.new", "New tab"),
+    ("tab.close", "Close tab"),
+    ("tab.switch", "Quick switch"),
+    ("reload", "Reload"),
+    ("", "Nothing"),
+];
+
+fn shortcut_row(s: &Shell, action: &'static Action, keys: &[String], t: &Theme) -> El {
+    let asking = s.asking == Some(action.id);
+    let changed = s.browser.prefs.keys.contains_key(action.id);
+    let shown = match keys {
+        _ if asking => "Press keys, or Esc".to_owned(),
+        [] => "None".to_owned(),
+        keys => keys.join("  or  "),
+    };
+    let field = row()
+        .key("keys")
+        .role("button")
+        .label(format!("{}: {shown}. Change", action.name))
+        .focusable(true)
+        .press_on_return()
+        .h(28.0)
+        .min_w(108.0)
+        .px(12.0)
+        .center()
+        .radius(8.0)
+        .fill(t.field)
+        .hover(t.hover)
+        .press(t.press)
+        .on_press(runs(Command::AskKeys(action.id)))
+        .child(text(shown).font(LABEL).color(if keys.is_empty() && !asking { t.muted } else { t.text }));
+    let field = if asking { field.border(1.5, t.accent) } else { field.border(1.0, t.hairline) };
+    let clear = (!keys.is_empty()).then(|| {
+        let label = format!("Remove the keys of {}", action.name);
+        row_button("clear", label, Glyph::Close, t.muted, Command::ClearKeys(action.id), t)
+    });
+    let reset = changed.then(|| {
+        let label = format!("Restore the keys of {}", action.name);
+        row_button("restore", label, Glyph::Reload, t.muted, Command::ResetKeys(Some(action.id)), t)
+    });
+    let line = row()
+        .w_full()
+        .h(40.0)
+        .gap(6.0)
+        .center_y()
+        .child(text(action.name).font(LABEL).color(t.text).grow(1.0).min_w(0.0).truncate())
+        .children(reset)
+        .child(field)
+        .child(el().size(24.0, 24.0).children(clear));
+    let says = (asking && !s.answer.is_empty())
+        .then(|| text(s.answer.clone()).role("status").font(SMALL).color(t.danger).pb(8.0));
+    col().key(format!("action-{}", action.id)).w_full().child(line).children(says)
 }
 
 fn build() -> &'static str {

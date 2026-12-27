@@ -30,8 +30,9 @@ use windows::Win32::System::WinRT::{
 use windows::core::{GUID, HSTRING, Interface, PCWSTR, Result, h, implement};
 use windows_numerics::{Vector2, Vector3};
 
-/// How far the blur reaches, in pixels at 100%.
-const REACH: f32 = 22.0;
+/// How far the blur reaches, in pixels at 100%, and how rich what is behind stays: usually, and at its best.
+const PLAIN: (f32, f32) = (14.0, 1.0);
+const RICH: (f32, f32) = (26.0, 1.22);
 
 /// The composition tree under the window's own.
 pub struct Scene {
@@ -46,7 +47,8 @@ pub struct Scene {
     /// Not a geometry: Windows leaves the corners square while a visual cut by one of those moves.
     outline: RectangleClip,
     /// For light and dark surfaces, made when first wanted.
-    brushes: RefCell<[Option<CompositionBrush>; 2]>,
+    brushes: RefCell<[Option<CompositionBrush>; 4]>,
+    scale: f32,
     shown: Cell<Option<Glass>>,
     asked: Cell<Option<Glass>>,
     changed: Rc<Cell<bool>>,
@@ -116,19 +118,30 @@ impl Scene {
             pane,
             outline,
             brushes: RefCell::default(),
+            scale,
             shown: Cell::new(None),
             asked: Cell::new(None),
             changed: Rc::new(Cell::new(true)),
         };
         // Whether this PC can do it is better known now than when a sidebar is on its way.
-        let brush = scene.frost(true, REACH * scale)?;
-        *scene.brushes.borrow_mut() = [Some(scene.frost(false, REACH * scale)?), Some(brush)];
+        scene.brush(true, true)?;
         Ok(scene)
+    }
+
+    fn brush(&self, dark: bool, rich: bool) -> Result<CompositionBrush> {
+        let place = usize::from(dark) + 2 * usize::from(rich);
+        if let Some(brush) = &self.brushes.borrow()[place] {
+            return Ok(brush.clone());
+        }
+        let (reach, colour) = if rich { RICH } else { PLAIN };
+        let brush = self.frost(dark, reach * self.scale, colour)?;
+        self.brushes.borrow_mut()[place] = Some(brush.clone());
+        Ok(brush)
     }
 
     /// A brush that blurs what is behind it and draws it towards the surface's own tone, so that
     /// words on it can be read over a white page as well as a black one.
-    fn frost(&self, dark: bool, reach: f32) -> Result<CompositionBrush> {
+    fn frost(&self, dark: bool, reach: f32, rich: f32) -> Result<CompositionBrush> {
         let behind: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(h!("behind"))?.cast()?;
         let blur: IGraphicsEffect = Effect {
             id: CLSID_D2D1GaussianBlur,
@@ -136,9 +149,10 @@ impl Scene {
             source: behind,
         }
         .into();
-        // Richer in colour, and squeezed into the darker or lighter part of the range.
-        let (rich, squeeze) = (1.5, 0.46);
-        let lift = if dark { 0.0 } else { 1.0 - squeeze };
+        // Squeezed into the darker or lighter part of the range. Dark glass is lifted off black a little,
+        // more in blue than in red, or it turns to mud over warm pages.
+        let squeeze = if dark { 0.40 } else { 0.46 };
+        let lift = if dark { [0.030, 0.036, 0.046] } else { [1.0 - squeeze; 3] };
         let [r, g, b] = [0.2126, 0.7152, 0.0722].map(|luma: f32| luma * (1.0 - rich) * squeeze);
         let own = rich * squeeze;
         #[rustfmt::skip]
@@ -147,7 +161,7 @@ impl Scene {
             g,       g + own, g,       0.0,
             b,       b,       b + own, 0.0,
             0.0,     0.0,     0.0,     1.0,
-            lift,    lift,    lift,    0.0,
+            lift[0], lift[1], lift[2], 0.0,
         ];
         let toned: IGraphicsEffect = Effect {
             id: CLSID_D2D1ColorMatrix,
@@ -216,7 +230,9 @@ impl Scene {
     pub fn glass(&self, glass: Option<Glass>) {
         let last = self.asked.replace(glass);
         let glass = match (last, glass) {
-            (Some(last), Some(now)) if now.rect[0] > last.rect[0] + 1.0 => Some(Glass { dark: now.dark, ..last }),
+            (Some(last), Some(now)) if now.rect[0] > last.rect[0] + 1.0 => {
+                Some(Glass { dark: now.dark, rich: now.rich, ..last })
+            }
             (None, Some(_)) => None,
             _ => glass,
         };
@@ -228,8 +244,8 @@ impl Scene {
         let apply = || -> Result<()> {
             let Some(glass) = glass else { return self.pane.SetIsVisible(false) };
             let [x, y, w, h] = glass.rect;
-            if before.is_none_or(|b| b.dark != glass.dark) {
-                self.pane.SetBrush(self.brushes.borrow()[usize::from(glass.dark)].as_ref())?;
+            if before.is_none_or(|b| (b.dark, b.rich) != (glass.dark, glass.rich)) {
+                self.pane.SetBrush(&self.brush(glass.dark, glass.rich)?)?;
             }
             self.pane.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })?;
             self.pane.SetSize(Vector2 { X: w, Y: h })?;

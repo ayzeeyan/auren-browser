@@ -13,10 +13,14 @@ pub enum InternalPage {
     Permissions,
     Resources,
     About,
+    Appearance,
+    Keyboard,
+    Shield,
+    Profiles,
 }
 
 impl InternalPage {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 13] = [
         Self::NewTab,
         Self::Settings,
         Self::History,
@@ -26,6 +30,10 @@ impl InternalPage {
         Self::Permissions,
         Self::Resources,
         Self::About,
+        Self::Appearance,
+        Self::Keyboard,
+        Self::Shield,
+        Self::Profiles,
     ];
 
     pub fn url(self) -> &'static str {
@@ -39,6 +47,10 @@ impl InternalPage {
             Self::Permissions => "auren://permissions",
             Self::Resources => "auren://resources",
             Self::About => "auren://about",
+            Self::Appearance => "auren://appearance",
+            Self::Keyboard => "auren://keyboard",
+            Self::Shield => "auren://shield",
+            Self::Profiles => "auren://profiles",
         }
     }
 
@@ -53,6 +65,10 @@ impl InternalPage {
             Self::Permissions => "Site permissions",
             Self::Resources => "Resources",
             Self::About => "About Auren",
+            Self::Appearance => "Appearance",
+            Self::Keyboard => "Keyboard and gestures",
+            Self::Shield => "Auren Shield",
+            Self::Profiles => "Profiles",
         }
     }
 

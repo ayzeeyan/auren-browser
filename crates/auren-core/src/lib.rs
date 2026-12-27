@@ -24,8 +24,8 @@ pub use group::{Arrangement, Group, GroupId, Row};
 pub use library::{Bookmark, Library, Visit};
 pub use location::{InternalPage, Location, SearchProvider, clean_link, display_url, resolve, site};
 pub use prefs::{
-    Appearance, Dwell, Layout, Material, Memory, Motion, Preferences, SidebarMode, Startup, ThemePreference, Tracking,
-    WindowFrame,
+    Appearance, Dwell, Home, Layout, Linger, Material, Memory, Motion, Power, Preferences, Quality, Sense, SidebarMode,
+    Startup, ThemePreference, Tracking, WindowFrame,
 };
 pub use rest::{Idle, Rest};
 pub use reveal::{Phase, Reveal, Signals};

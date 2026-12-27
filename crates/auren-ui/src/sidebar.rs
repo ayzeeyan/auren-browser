@@ -1,9 +1,13 @@
 //! Workspaces and tabs.
 
-use auren_core::{Group, GroupId, InternalPage, Load, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace};
+use std::time::Duration;
+
+use auren_core::{
+    Group, GroupId, InternalPage, Load, Motion, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace, site,
+};
 use rune::{
-    Color, Cursor, Drag, El, Phase, PointerPress, ScrollSpec, Side, Spring, SurfaceFit, TextEdit, Transition, Tx, col,
-    el, row, spacer, text,
+    Align, Color, Cursor, Drag, El, Key, KeyEvent, Mods, Phase, PointerPress, ScrollSpec, Side, Spring, SurfaceFit,
+    TextEdit, Transition, Tx, col, el, row, spacer, text,
 };
 
 use crate::command::Command;
@@ -11,17 +15,17 @@ use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph, mark};
 use crate::overlay::MenuKind;
 use crate::theme::{
-    BAND, GUTTER, INSET, LABEL, PANEL_RADIUS, PANEL_TOP, RADIUS, RAIL_W, REACH, ROW_GAP, ROW_H, SMALL, STRIP_H, STRONG,
-    TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
+    GROUP, GUTTER, INSET, LABEL, PANEL_RADIUS, PANEL_TOP, RADIUS, RAIL_W, REACH, ROW_GAP, ROW_H, SMALL, STRIP_H,
+    STRONG, TAB, TAB_ON, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
 };
-use crate::widgets::{field, glass, hairline, icon_button, panel, row_button, runs};
+use crate::widgets::{field, glass, hairline, icon_button, overlay, panel, row_button, runs, sheen};
 use crate::{Named, SELECT, Shell, TabDrag, toolbar};
 
 pub fn width(prefs: &Preferences) -> f32 {
     match prefs.sidebar() {
         SidebarMode::Pinned => prefs.sidebar_width,
         SidebarMode::Compact => RAIL_W,
-        SidebarMode::Sleek => 0.0,
+        SidebarMode::Sleek | SidebarMode::Immersive => 0.0,
     }
 }
 
@@ -31,10 +35,13 @@ pub fn origin(s: &Shell) -> [f32; 2] {
 }
 
 /// Along the window's edge, where the pointer calls a hidden sidebar out.
-pub fn edge() -> El {
-    el().key(EDGE).absolute(0.0, STRIP_H).w(BAND).h_full().on_hover_change(|s: &mut Shell, over, _: &mut Tx| {
-        s.over_edge = over;
-    })
+pub fn edge(s: &Shell) -> El {
+    let top = if s.immersive() { 0.0 } else { STRIP_H };
+    el().key(EDGE).absolute(0.0, top).w(s.browser.prefs.sidebar_sense.points()).h_full().on_hover_change(
+        |s: &mut Shell, over, _: &mut Tx| {
+            s.over_edge = over;
+        },
+    )
 }
 
 pub const EDGE: &str = "sidebar-call";
@@ -58,6 +65,8 @@ pub fn floating(s: &Shell, height: f32, t: &Theme) -> El {
         // before the first web page has brought the glass.
         _ => panel(el(), t).fill(t.panel.alpha(1.0)),
     };
+    let subtle = s.browser.prefs.motion == Motion::Subtle;
+    let (away, faint) = if subtle { (24.0, 0.0) } else { (width + 3.0 * INSET, 0.6) };
     let panel = surface
         .key("panel")
         // Whole, so that the strip under it does not move the window through it.
@@ -66,10 +75,11 @@ pub fn floating(s: &Shell, height: f32, t: &Theme) -> El {
         .w(width)
         .h(height - PANEL_TOP - INSET)
         .clip_rounded(PANEL_RADIUS)
-        .offset(if out { 0.0 } else { -(width + 3.0 * INSET) }, 0.0)
+        .offset(if out { 0.0 } else { -away }, 0.0)
         .offset_motion(motion)
-        .opacity(if out { 1.0 } else { 0.6 })
+        .opacity(if out { 1.0 } else { faint })
         .opacity_motion(motion)
+        .child(sheen(t))
         .child(view(s, t))
         .child(resizer(width - GRIP));
     let place = el()
@@ -116,8 +126,9 @@ fn row_under(tops: &[f32], from: usize, by: f32) -> usize {
 
 /// How far a group's tabs stand in from its edges.
 const INDENT: f32 = 5.0;
-/// Strength of the names of tabs that are not selected.
-const QUIET: f32 = 0.84;
+/// Strength of the names of tabs that are not selected, and of those whose pages are not loaded.
+const QUIET: f32 = 0.86;
+const ASLEEP: f32 = 0.62;
 
 /// Labels fade while the sidebar folds, so the width spring never squeezes text.
 fn shown(open: bool) -> f32 {
@@ -135,7 +146,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .px(8.0)
         .gap(10.0)
         .center_y()
-        .child(mark(20.0, t.text, t.accent))
+        .child(mark(22.0, t))
         .child(text("Auren").key("wordmark").font(WORDMARK).color(t.text).opacity(shown(open)));
     let holds_address = toolbar::in_sidebar(s);
     // Windows takes the pointer over a part that moves the window, and would seem to have left the panel.
@@ -318,7 +329,7 @@ fn group_row(s: &Shell, group: &Group, workspace: &Workspace, open: bool, t: &Th
         .focus_ring(1.5, -1.5, t.accent)
         .transition(Transition::opacity())
         .child(chip)
-        .child(text(group.name()).key("name").font(STRONG).color(t.text).grow(1.0).truncate().opacity(shown(open)));
+        .child(text(group.name()).key("name").font(GROUP).color(t.text).grow(1.0).truncate().opacity(shown(open)));
     if !open {
         return row.help(group.name()).help_side(Side::Right);
     }
@@ -400,8 +411,6 @@ fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         .role("tab")
         .label(if tab.private() { format!("{}, private", tab.title()) } else { tab.title().to_owned() })
         .a11y_selected(active)
-        .help(tab.title())
-        .help_side(if open { Side::Bottom } else { Side::Right })
         .focusable(true)
         .press_on_return()
         .grow(1.0)
@@ -417,9 +426,139 @@ fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         .on_secondary_press(move |s: &mut Shell, at: PointerPress, tx: &mut Tx| {
             s.open_menu(MenuKind::Tab(id), [at.x, at.y], tx);
         })
+        // Only its page goes. A pin is taken off by its menu, not by a stray press.
+        .on_middle_press(runs(Command::PutAway(id)))
         .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_tab(s, id, d, tx))
+        .on_key(move |s: &mut Shell, key: &KeyEvent, tx: &mut Tx| tab_key(s, id, key, tx))
         .child(site_icon(tab, s, active, t));
+    let tile = if open {
+        // Its own target in the corner, which leaves the rest of the tile to selecting.
+        let sound = sound_button(tab, s, t)
+            .map(|sound| row().absolute(0.0, 0.0).w_full().justify_end().padding(2.0).child(sound.size(20.0, 20.0)));
+        tile.help(tab.title()).help_side(Side::Bottom).children(sound)
+    } else {
+        flown(tile, id).children(sound_sign(tab, s, t))
+    };
     if active { glass(tile, t) } else { tile.fill(t.well) }
+}
+
+/// Mutes a tab that is heard, or lets it be heard again.
+fn sound_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
+    let page = s.pages.get(&tab.id()).filter(|p| p.playing || p.muted)?;
+    let (label, icon) = if page.muted { ("Unmute", Glyph::Muted) } else { ("Mute", Glyph::Sound) };
+    let command = Command::SetMuted(tab.id(), !page.muted);
+    Some(row_button("sound", format!("{label} {}", tab.title()), icon, t.accent, command, t).help(label))
+}
+
+/// Shows on a bare icon that its page is heard or muted. The control for it is on the card beside it.
+fn sound_sign(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
+    let page = s.pages.get(&tab.id()).filter(|p| p.playing || p.muted)?;
+    let ink = if page.muted { t.muted } else { t.accent };
+    let dot = el().size(7.0, 7.0).radius(3.5).fill(ink).border(1.0, t.stage);
+    Some(row().key("sound-sign").absolute(0.0, 0.0).w_full().justify_end().padding(5.0).child(dot).inert())
+}
+
+/// Closes a tab, or lets a pinned one's page go. Rows and cards have it in the same place for every tab.
+fn close_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
+    let id = tab.id();
+    if tab.pinned() {
+        let label = format!("Unload {}", tab.title());
+        let button = row_button("close", label, Glyph::Moon, t.muted, Command::PutAway(id), t);
+        return s.pages.contains_key(&id).then(|| button.help("Unload. The pin stays"));
+    }
+    let label = format!("Close {}", tab.title());
+    Some(row_button("close", label, Glyph::Close, t.muted, Command::CloseTab(id), t))
+}
+
+/// What the keyboard can do to a tab it is on.
+fn tab_key(s: &mut Shell, id: TabId, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let pinned = s.browser.tab(id).is_some_and(Tab::pinned);
+    match event.key {
+        Key::Delete if event.mods == Mods::NONE => {
+            s.run(if pinned { Command::PutAway(id) } else { Command::CloseTab(id) }, tx);
+        }
+        Key::ContextMenu => s.open_menu_at_tab(id, tx),
+        Key::Function(10) if event.mods.shift => s.open_menu_at_tab(id, tx),
+        Key::Up | Key::Down if event.mods.alt && event.mods.shift && !pinned => {
+            let rows = s.browser.workspace().rows();
+            let Some(at) = rows.iter().position(|row| matches!(row, Row::Tab(tab) if tab.id() == id)) else {
+                return false;
+            };
+            let to = if event.key == Key::Up { at.saturating_sub(1) } else { (at + 1).min(rows.len() - 1) };
+            let (index, group) = s.browser.workspace().tab_place(id, to);
+            s.browser.place_tab(id, index, group).ok();
+            s.changed(tx);
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// The folded sidebar's icon under the pointer, which shows a card beside it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Flyout {
+    pub tab: Option<TabId>,
+    /// Whether the pointer is on the icon, and whether it is on the card.
+    pub row: bool,
+    pub card: bool,
+}
+
+/// Has an icon of the folded sidebar bring out its card.
+fn flown(el: El, id: TabId) -> El {
+    el.hover_delays(Duration::from_millis(90), Duration::from_millis(180)).on_hover_change(
+        move |s: &mut Shell, over, _: &mut Tx| {
+            if over {
+                s.flyout = Flyout { tab: Some(id), row: true, card: false };
+            } else if s.flyout.tab == Some(id) {
+                s.flyout.row = false;
+                if !s.flyout.card {
+                    s.flyout.tab = None;
+                }
+            }
+        },
+    )
+}
+
+/// Everything a row has room for and an icon has not: the name, its site, sound and closing. The
+/// sidebar keeps its width, and the page its place.
+pub fn flyout(s: &Shell, t: &Theme) -> Option<El> {
+    let compact = s.browser.prefs.sidebar() == SidebarMode::Compact && s.overlay.is_none() && s.tab_drag.is_none();
+    let tab = s.flyout.tab.filter(|_| compact).and_then(|id| s.browser.tab(id))?;
+    let id = tab.id();
+    let host = if tab.location().is_web() { site(tab.location().url()) } else { "" };
+    let about = if tab.location().is_web() && !s.pages.contains_key(&id) {
+        format!("{host} · not loaded").trim_start_matches(" · ").to_owned()
+    } else {
+        host.to_owned()
+    };
+    let names = col()
+        .min_w(0.0)
+        .max_w(230.0)
+        .child(text(tab.title().to_owned()).font(TAB_ON).color(t.text).truncate())
+        .children((!about.is_empty()).then(|| text(about).font(SMALL).color(t.muted).truncate()));
+    let sound = sound_button(tab, s, t).or_else(|| {
+        let page = s.pages.get(&id).filter(|_| tab.location().is_web())?;
+        let command = Command::SetMuted(id, !page.muted);
+        Some(row_button("sound", format!("Mute {}", tab.title()), Glyph::Sound, t.muted, command, t).help("Mute"))
+    });
+    // Touches the sidebar, so that nothing lies between an icon and its card.
+    let card = overlay(t).radius(12.0).min_h(44.0).pl(14.0).pr(8.0).py(7.0).justify_center().child(
+        row().gap(6.0).center_y().child(names).child(el().w(4.0)).children(sound).children(close_button(tab, s, t)),
+    );
+    let place = el()
+        .key("tab-card")
+        .role("group")
+        .label(format!("Tab: {}", tab.title()))
+        .pl(GUTTER - 2.0)
+        .hover_delays(Duration::ZERO, Duration::from_millis(180))
+        .on_hover_change(|s: &mut Shell, over, _: &mut Tx| {
+            s.flyout.card = over;
+            if !over && !s.flyout.row {
+                s.flyout.tab = None;
+            }
+        })
+        .anchored(format!("tab-{}", id.get()), Side::Right, Align::Center, 0.0);
+    Some(place.child(card))
 }
 
 fn row_of_icons(icons: impl Iterator<Item = El>) -> El {
@@ -427,6 +566,10 @@ fn row_of_icons(icons: impl Iterator<Item = El>) -> El {
 }
 
 pub fn site_icon(tab: &Tab, s: &Shell, active: bool, t: &Theme) -> El {
+    if tab.load == Load::Loading && tab.location().is_web() {
+        // Stands still: a slow site must not keep the window drawing.
+        return glyph(Glyph::Wait, t.accent);
+    }
     if tab.private() {
         return glyph(Glyph::Private, if active { t.text } else { t.muted });
     }
@@ -442,10 +585,12 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     let active = id == workspace.active();
     let grouped = tab.group().is_some();
     let beside = !active && workspace.split().is_some_and(|split| split.contains(id));
+    let asleep = tab.location().is_web() && s.has_engine() && !s.pages.contains_key(&id);
+    let ink = t.text.alpha(if asleep { ASLEEP } else { QUIET });
     let title = text(tab.title())
         .key("title")
-        .font(if active { STRONG } else { LABEL })
-        .color(if active { t.text } else { t.text.alpha(QUIET) })
+        .font(if active { TAB_ON } else { TAB })
+        .color(if active || !t.glows { t.text } else { ink })
         .grow(1.0)
         .truncate()
         .opacity(shown(open));
@@ -471,6 +616,7 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
             s.open_menu(MenuKind::Tab(id), [at.x, at.y], tx);
         })
         .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_tab(s, id, d, tx))
+        .on_key(move |s: &mut Shell, key: &KeyEvent, tx: &mut Tx| tab_key(s, id, key, tx))
         .hover_group()
         // Inside, since the list cuts off what reaches out of it.
         .focus_ring(1.5, -1.5, t.accent)
@@ -487,16 +633,12 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         item = item.border(1.0, t.hairline);
     }
     if !open {
-        return item.help(tab.title()).help_side(Side::Right);
+        return flown(item, id).children(sound_sign(tab, s, t));
     }
-    if let Some(page) = s.pages.get(&id).filter(|p| p.playing || p.muted) {
-        let (label, icon) = if page.muted { ("Unmute", Glyph::Muted) } else { ("Mute", Glyph::Sound) };
-        let command = Command::SetMuted(id, !page.muted);
-        item = item.child(row_button("sound", format!("{label} {}", tab.title()), icon, t.accent, command, t));
-    }
-    // Only the selected row and the one under the pointer show it.
-    let close = row_button("close", format!("Close {}", tab.title()), Glyph::Close, t.muted, Command::CloseTab(id), t);
-    item.child(close.mr(-4.0).group_opacity(shown(active), 1.0))
+    // Each has a place of its own. Closing is there whatever the page does: on the selected row and the
+    // one under the pointer it is seen, and elsewhere its place is kept, so that nothing jumps.
+    let end = row().key("controls").gap(2.0).mr(-4.0).shrink_by(0.0).center_y().children(sound_button(tab, s, t));
+    item.child(end.children(close_button(tab, s, t).map(|close| close.group_opacity(shown(active), 1.0))))
 }
 
 /// Rows trade places as the pointer passes them; Escape puts the tab back.

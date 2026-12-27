@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Negative space A">
+<defs>
+<linearGradient id="a" gradientUnits="userSpaceOnUse" x1="70" y1="10" x2="190" y2="250"><stop offset="0" stop-color="#FFDDA1" stop-opacity="1"/><stop offset="0.45" stop-color="#F6A860" stop-opacity="1"/><stop offset="1" stop-color="#D9604F" stop-opacity="1"/></linearGradient></defs>
+<path fill="url(#a)" fill-rule="evenodd" d="M128 10 A118 118 0 0 1 206 216.500 L190 180 C172 172 152 168 128 168 C104 168 84 172 66 180 L50 216.500 A118 118 0 0 1 128 10 Z M116 70 L86 138 C98 134 112 132 128 132 C144 132 158 134 170 138 L140 70 C135 59 121 59 116 70 Z"/>
+</svg>

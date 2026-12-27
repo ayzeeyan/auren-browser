@@ -746,6 +746,10 @@ impl Engine for WebView2 {
         }
     }
 
+    fn set_gestures(&mut self, on: bool) {
+        input::set_gestures(on);
+    }
+
     fn claim_escape(&mut self, claim: bool) {
         self.shared.borrow_mut().escape = claim;
     }
@@ -813,7 +817,9 @@ impl Engine for WebView2 {
                 _ => note(&self.shared, |_| {}),
             }
             let (shared, tab) = (self.shared.clone(), placed.tab);
+            let drags = shared.clone();
             targets.push(Target {
+                dragged: Rc::new(move |event| note(&drags, |s| s.events.push_back((tab, event)))),
                 tab,
                 rect,
                 live: placed.live,
@@ -1199,6 +1205,7 @@ fn connect_capture(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>
         let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
         // SAFETY: live arguments, written to a local. The runtime's own prompt decides.
         unsafe { args.PermissionKind(&mut kind)? };
+        note(&events, |s| s.events.push_back((tab, EngineEvent::Asking)));
         if matches!(kind, COREWEBVIEW2_PERMISSION_KIND_CAMERA | COREWEBVIEW2_PERMISSION_KIND_MICROPHONE) {
             note(&events, |s| s.events.push_back((tab, EngineEvent::Capturing)));
         }

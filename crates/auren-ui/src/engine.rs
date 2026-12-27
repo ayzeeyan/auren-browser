@@ -57,6 +57,13 @@ pub enum EngineEvent {
     Download(Download),
     /// It asked for the camera, the microphone or the screen, so it may be in a call.
     Capturing,
+    /// It is asking for something, and Windows or the runtime is showing the question.
+    Asking,
+    /// The right button is being dragged from one place in the window to another, in physical pixels, or
+    /// no longer.
+    Dragging(Option<([f32; 2], [f32; 2])>),
+    /// The right button was dragged this way over the page.
+    Gesture(Direction),
     /// Every remembered answer about permissions.
     Grants(Vec<Grant>),
     /// The picture asked for, unless it could not be read.
@@ -72,6 +79,52 @@ pub enum EngineEvent {
         current: usize,
         count: usize,
     },
+}
+
+/// Where a drag with the right button went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Direction {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Up, Self::Down];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Up => "up",
+            Self::Down => "down",
+        }
+    }
+
+    /// The action it runs unless another is chosen, by its id.
+    pub fn usual(self) -> &'static str {
+        match self {
+            Self::Left => "back",
+            Self::Right => "forward",
+            Self::Up => "tab.switch",
+            Self::Down => "tab.new",
+        }
+    }
+
+    /// Which way a drag went, once it is long enough and plainly one of the four.
+    pub fn of(dx: f32, dy: f32, least: f32) -> Option<Self> {
+        let (across, along) = (dx.abs(), dy.abs());
+        if across.max(along) < least || across.max(along) < 1.8 * across.min(along) {
+            return None;
+        }
+        Some(match (across > along, dx > 0.0, dy > 0.0) {
+            (true, true, _) => Self::Right,
+            (true, false, _) => Self::Left,
+            (false, _, true) => Self::Down,
+            (false, _, false) => Self::Up,
+        })
+    }
 }
 
 /// Straight RGBA pixels, rows from the top.
@@ -188,6 +241,8 @@ pub struct Glass {
     pub radius: f32,
     /// Whether what lies on it is light on dark.
     pub dark: bool,
+    /// Blurred further and richer in colour, which costs more.
+    pub rich: bool,
 }
 
 pub trait Engine {
@@ -279,6 +334,9 @@ pub trait Engine {
 
     /// Whether Esc in a page is Auren's for now, as [`Command::HideSidebar`].
     fn claim_escape(&mut self, _claim: bool) {}
+
+    /// Whether dragging over a page with the right button is told as [`EngineEvent::Gesture`].
+    fn set_gestures(&mut self, _on: bool) {}
 
     /// Takes the keyboard back from whichever page has it.
     fn unfocus(&mut self);

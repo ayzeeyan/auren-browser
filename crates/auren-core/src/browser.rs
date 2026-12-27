@@ -71,7 +71,7 @@ impl Default for Browser {
 
 impl Browser {
     /// How many closed tabs can be reopened.
-    pub const MAX_CLOSED: usize = 25;
+    pub const MAX_CLOSED: usize = 200;
 
     // Reading.
 

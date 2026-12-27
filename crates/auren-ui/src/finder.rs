@@ -8,6 +8,7 @@ use rune::TextEdit;
 
 use crate::command::Command;
 use crate::glyph::Glyph;
+use crate::keymap::shown_for;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinderMode {
@@ -216,9 +217,9 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
         command,
     };
     let mut all = vec![
-        offer(Glyph::Plus, "New tab", "Ctrl T", Command::NewTab),
-        offer(Glyph::Private, "New private tab", "Ctrl Shift N", Command::NewPrivateTab),
-        offer(Glyph::Close, "Close tab", "Ctrl W", Command::CloseActiveTab),
+        offer(Glyph::Plus, "New tab", "", Command::NewTab),
+        offer(Glyph::Private, "New private tab", "", Command::NewPrivateTab),
+        offer(Glyph::Close, "Close tab", "", Command::CloseActiveTab),
         offer(Glyph::Page, "Duplicate tab", "", Command::Duplicate(active)),
     ];
     all.push(offer(Glyph::Globe, "Paste and go", "Ctrl Shift V in the address", Command::PasteAndGo));
@@ -227,9 +228,9 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
         1 => all.push(offer(Glyph::Close, "Close 1 duplicate tab", "", Command::CloseDuplicates)),
         n => all.push(offer(Glyph::Close, &format!("Close {n} duplicate tabs"), "", Command::CloseDuplicates)),
     }
-    all.push(offer(Glyph::Page, "Quick switch", "Ctrl Shift A", Command::QuickSwitch));
+    all.push(offer(Glyph::Page, "Quick switch", "", Command::QuickSwitch));
     if browser.can_reopen() {
-        all.push(offer(Glyph::History, "Reopen closed tab", "Ctrl Shift T", Command::ReopenTab));
+        all.push(offer(Glyph::History, "Reopen closed tab", "", Command::ReopenTab));
     }
     all.push(match browser.active_tab().pinned() {
         true => offer(Glyph::Pin, "Unpin tab", "", Command::SetPinned(active, false)),
@@ -237,13 +238,13 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
     });
     all.push(match workspace.split() {
         Some(_) => offer(Glyph::Split, "Leave split view", "", Command::ExitSplit),
-        None => offer(Glyph::Split, "Split view", "Ctrl Shift S", Command::SplitNew),
+        None => offer(Glyph::Split, "Split view", "", Command::SplitNew),
     });
     if browser.active_tab().location().is_web() {
-        all.push(offer(Glyph::Bookmark, "Bookmark this page", "Ctrl D", Command::ToggleBookmark));
-        all.push(offer(Glyph::Reload, "Reload page", "Ctrl R", Command::Reload));
-        all.push(offer(Glyph::Search, "Find in page", "Ctrl F", Command::Find));
-        all.push(offer(Glyph::Page, "Print", "Ctrl P", Command::Print));
+        all.push(offer(Glyph::Bookmark, "Bookmark this page", "", Command::ToggleBookmark));
+        all.push(offer(Glyph::Reload, "Reload page", "", Command::Reload));
+        all.push(offer(Glyph::Search, "Find in page", "", Command::Find));
+        all.push(offer(Glyph::Page, "Print", "", Command::Print));
         all.push(offer(Glyph::Page, "Copy address", "", Command::CopyAddress(active)));
         if !site(browser.active_tab().location().url()).is_empty() {
             all.push(offer(Glyph::Lock, "Clear this site’s data", "", Command::ClearThisSite));
@@ -252,13 +253,16 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
     for page in InternalPage::ALL.into_iter().filter(|&p| p != InternalPage::NewTab) {
         all.push(offer(page_glyph(page), page.title(), "Page", Command::ShowPage(page)));
     }
-    all.push(offer(Glyph::Sidebar, "Toggle sidebar", "Ctrl B", Command::ToggleSidebar));
+    all.push(offer(Glyph::Sidebar, "Toggle sidebar", "", Command::ToggleSidebar));
+    let immersive =
+        if browser.prefs.sidebar() == SidebarMode::Immersive { "Leave Immersive mode" } else { "Immersive mode" };
+    all.push(offer(Glyph::Sidebar, immersive, "", Command::ToggleImmersive));
     let sleek = if browser.prefs.sidebar() == SidebarMode::Sleek { "Leave Sleek mode" } else { "Sleek mode" };
-    all.push(offer(Glyph::Sidebar, sleek, "Ctrl Shift E", Command::ToggleSleek));
-    all.push(offer(Glyph::Sidebar, "Toggle full screen", "F11", Command::ToggleFullScreen));
-    all.push(offer(Glyph::Page, "Focus mode", "Ctrl Shift F", Command::ToggleFocusMode));
+    all.push(offer(Glyph::Sidebar, sleek, "", Command::ToggleSleek));
+    all.push(offer(Glyph::Sidebar, "Toggle full screen", "", Command::ToggleFullScreen));
+    all.push(offer(Glyph::Page, "Focus mode", "", Command::ToggleFocusMode));
     if browser.workset_tabs().next().is_some() {
-        all.push(offer(Glyph::Stack, "Save tabs as a workset", "Ctrl Shift W", Command::NewWorkset));
+        all.push(offer(Glyph::Stack, "Save tabs as a workset", "", Command::NewWorkset));
     }
     for (index, set) in browser.library.worksets().iter().enumerate() {
         all.push(offer(Glyph::Stack, &format!("Open {}", set.name()), "Workset", Command::OpenWorkset(index, false)));
@@ -276,13 +280,16 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
         all.push(offer(Glyph::Chevron, &format!("{name} {}", g.name()), "Group", Command::SetCollapsed(g.id(), fold)));
     }
     if workspace.split().is_some() {
-        all.push(offer(Glyph::Split, "Go to other pane", "F6", Command::OtherPane));
+        all.push(offer(Glyph::Split, "Go to other pane", "", Command::OtherPane));
         all.push(offer(Glyph::Split, "Swap panes", "", Command::SwapPanes));
         all.push(offer(Glyph::Split, "Even panes", "", Command::EvenPanes));
     }
     let grouped = browser.active_tab().group().is_some();
     let name = if grouped { "Remove tab from group" } else { "Group this tab" };
-    all.push(offer(Glyph::More, name, "Ctrl Shift G", Command::GroupActive));
+    all.push(offer(Glyph::More, name, "", Command::GroupActive));
+    for o in all.iter_mut().filter(|o| o.detail.is_empty()) {
+        o.detail = shown_for(&browser.prefs, &o.command);
+    }
     all.retain_mut(|o| {
         let fit = rank(query, &o.title, "");
         o.rank = fit.unwrap_or_default();
@@ -331,6 +338,10 @@ fn page_glyph(page: InternalPage) -> Glyph {
         InternalPage::Permissions => Glyph::Lock,
         InternalPage::Resources => Glyph::Gauge,
         InternalPage::About => Glyph::Info,
+        InternalPage::Appearance => Glyph::Theme,
+        InternalPage::Keyboard => Glyph::Keyboard,
+        InternalPage::Shield => Glyph::Shield,
+        InternalPage::Profiles => Glyph::Person,
     }
 }
 

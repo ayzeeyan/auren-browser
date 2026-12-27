@@ -144,7 +144,7 @@ fn tabs_open_select_and_close_with_the_pointer() {
     let (mut rt, t) = with_tabs(2);
     click(&mut rt, &format!("tab-{}", t[0].get()));
     assert_eq!(rt.state.browser().active(), t[0]);
-    click(&mut rt, &format!("tab-{}/close", t[0].get()));
+    click(&mut rt, &format!("tab-{}/controls/close", t[0].get()));
     assert_eq!(rt.state.browser().active(), t[1]);
     click(&mut rt, "New tab");
     assert_eq!(rt.state.browser().workspace().tabs().len(), 2);
@@ -716,7 +716,7 @@ fn focus_mode_leaves_only_the_page() {
 #[test]
 fn a_page_that_plays_can_be_muted_from_its_tab() {
     let (mut rt, log, id) = one_page();
-    let key = format!("tab-{}/sound", id.get());
+    let key = format!("tab-{}/controls/sound", id.get());
     assert!(rt.find(&key).is_none());
     tell(&mut rt, &log, id, EngineEvent::Sound { playing: true, muted: false });
     click(&mut rt, &key);
@@ -1777,4 +1777,218 @@ fn every_surface_passes_the_accessibility_audit() {
         look(&mut rt, page.url());
     }
     assert!(wrong.is_empty(), "{} found:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+fn drive(rt: &mut Runtime<Shell>, command: Command) {
+    rt.update(move |s: &mut Shell, tx| s.run(command, tx));
+    rt.frame(FRAME);
+    rest(rt);
+}
+
+/// Every state a tab can be in keeps its close button, beside the sound button and never under it.
+#[test]
+fn a_tab_that_plays_can_still_be_closed() {
+    let (mut rt, log) = with_engine({
+        let mut b = Browser::default();
+        b.navigate(b.active(), web("https://a.example")).unwrap();
+        b.open_tab(web("https://b.example"));
+        b
+    });
+    let ids: Vec<TabId> = rt.state.browser().workspace().tabs().iter().map(|t| t.id()).collect();
+    let controls = format!("tab-{}/controls", ids[0].get());
+    click(&mut rt, &format!("tab-{}", ids[0].get()));
+    click(&mut rt, &format!("tab-{}", ids[1].get()));
+    for (playing, muted) in [(true, false), (true, true), (false, true), (false, false)] {
+        tell(&mut rt, &log, ids[0], EngineEvent::Sound { playing, muted });
+        let (close, _) = rt.presented(&format!("{controls}/close")).expect("close is always there");
+        assert!(close[2] >= 20.0, "wide enough to hit");
+        if let Some((sound, _)) = rt.presented(&format!("{controls}/sound")) {
+            assert!(sound[0] + sound[2] <= close[0], "{sound:?} overlaps {close:?}");
+        }
+    }
+    tell(&mut rt, &log, ids[0], EngineEvent::Sound { playing: true, muted: false });
+    log.borrow_mut().orders.clear();
+    click(&mut rt, &format!("{controls}/close"));
+    assert_eq!(rt.state.browser().active(), ids[1], "closing a tab behind does not choose it");
+    assert!(rt.state.browser().tab(ids[0]).is_none());
+    assert_eq!(log.borrow().orders, [format!("close {}", ids[0].get())], "and mutes nothing");
+}
+
+#[test]
+fn close_buttons_come_to_the_pointer_when_tabs_close_in_a_row() {
+    let (mut rt, t) = with_tabs(5);
+    let place = rt.find(&format!("tab-{}/controls/close", t[1].get())).unwrap();
+    for _ in 0..3 {
+        rt.pointer_move(place.0, place.1);
+        rt.frame(FRAME);
+        rest(&mut rt);
+        rt.pointer_down(place.0, place.1);
+        rt.pointer_up(place.0, place.1);
+        rt.frame(FRAME);
+        rest(&mut rt);
+    }
+    let left: Vec<TabId> = rt.state.browser().workspace().tabs().iter().map(|t| t.id()).collect();
+    assert_eq!(left, [t[0], t[4]]);
+    assert_eq!(rt.state.browser().active(), t[4]);
+}
+
+#[test]
+fn a_press_on_close_or_mute_never_drags_the_tab() {
+    let (mut rt, t) = with_tabs(3);
+    let (x, y) = rt.find(&format!("tab-{}/controls/close", t[0].get())).unwrap();
+    rt.pointer_down(x, y);
+    for dy in [20.0, 50.0, 80.0] {
+        rt.pointer_move(x, y + dy);
+        rt.frame(FRAME);
+    }
+    rt.pointer_up(x, y + 80.0);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    let order: Vec<TabId> = rt.state.browser().workspace().tabs().iter().map(|t| t.id()).collect();
+    assert_eq!(order, t, "nothing moved and nothing closed");
+}
+
+#[test]
+fn folded_tabs_can_be_closed_from_their_card() {
+    let (mut rt, t) = with_tabs(3);
+    drive(&mut rt, Command::SetSidebar(SidebarMode::Compact));
+    let before = width(&rt, "sidebar");
+    let (x, y) = rt.find(&format!("tab-{}", t[0].get())).unwrap();
+    rt.pointer_move(x, y);
+    moment(&mut rt, 0.6);
+    let (cx, cy) = rt.find("tab-card/close").expect("the card has a close button");
+    // The way there leaves the icon.
+    rt.pointer_move((x + cx) / 2.0, (y + cy) / 2.0);
+    moment(&mut rt, 0.05);
+    rt.pointer_move(cx, cy);
+    moment(&mut rt, 0.3);
+    assert_eq!(width(&rt, "sidebar"), before, "the sidebar stays folded");
+    click(&mut rt, "tab-card/close");
+    assert!(rt.state.browser().tab(t[0]).is_none());
+    assert_eq!(rt.state.browser().active(), t[2]);
+}
+
+#[test]
+fn a_pinned_tab_is_not_lost_by_closing_it() {
+    let (mut rt, log, id) = one_page();
+    drive(&mut rt, Command::SetPinned(id, true));
+    tell(&mut rt, &log, id, EngineEvent::Finished);
+    log.borrow_mut().orders.clear();
+    ctrl(&mut rt, 'w');
+    assert!(rt.state.browser().tab(id).is_some(), "it keeps its place");
+    assert_eq!(log.borrow().orders, [format!("close {}", id.get())], "and gives up its page");
+    click(&mut rt, &format!("tab-{}", id.get()));
+    assert_eq!(rt.state.browser().active(), id);
+}
+
+fn focus(rt: &mut Runtime<Shell>, key: &str) {
+    let key = key.to_owned();
+    rt.update(move |_: &mut Shell, tx| tx.focus(key, true));
+    rt.frame(FRAME);
+}
+
+#[test]
+fn tabs_answer_to_the_keyboard() {
+    let (mut rt, t) = with_tabs(3);
+    let key = format!("tab-{}", t[1].get());
+    click(&mut rt, &key);
+    let alt_shift = Mods { alt: true, shift: true, ..Mods::NONE };
+    focus(&mut rt, &key);
+    press(&mut rt, Key::Up, alt_shift);
+    assert_eq!(rt.state.browser().workspace().tabs()[0].id(), t[1]);
+    focus(&mut rt, &key);
+    press(&mut rt, Key::Function(10), Mods { shift: true, ..Mods::NONE });
+    assert!(rt.find("menu-0").is_some(), "Shift F10 opens the menu");
+    plain(&mut rt, Key::Escape);
+    focus(&mut rt, &key);
+    plain(&mut rt, Key::Delete);
+    assert!(rt.state.browser().tab(t[1]).is_none());
+}
+
+#[test]
+fn ctrl_tab_goes_back_through_the_last_used() {
+    let (mut rt, t) = with_tabs(4);
+    for i in [0, 2, 1] {
+        click(&mut rt, &format!("tab-{}", t[i].get()));
+    }
+    let next = |rt: &mut Runtime<Shell>| press(rt, Key::Tab, Mods { cmd: true, ..Mods::NONE });
+    next(&mut rt);
+    assert_eq!(rt.state.browser().active(), t[2]);
+    next(&mut rt);
+    assert_eq!(rt.state.browser().active(), t[0], "again soon goes further back");
+    moment(&mut rt, 1.5);
+    next(&mut rt);
+    assert_eq!(rt.state.browser().active(), t[1], "later it is the one the walk began from");
+}
+
+#[test]
+fn shortcuts_can_be_changed_cleared_and_restored() {
+    let (mut rt, t) = with_tabs(3);
+    let alt = Mods { alt: true, ..Mods::NONE };
+    drive(&mut rt, Command::AskKeys("tab.close"));
+    ctrl(&mut rt, 't');
+    assert_eq!(rt.state.browser().workspace().tabs().len(), 3, "keys being asked for do nothing");
+    plain(&mut rt, Key::Escape);
+    drive(&mut rt, Command::AskKeys("tab.close"));
+    press(&mut rt, Key::Text("q".into()), alt);
+    press(&mut rt, Key::Text("q".into()), alt);
+    assert!(rt.state.browser().tab(t[2]).is_none(), "the new keys close a tab");
+    ctrl(&mut rt, 'w');
+    assert_eq!(rt.state.browser().workspace().tabs().len(), 2, "the old ones no longer do");
+    drive(&mut rt, Command::ResetKeys(None));
+    ctrl(&mut rt, 'w');
+    assert_eq!(rt.state.browser().workspace().tabs().len(), 1);
+}
+
+#[test]
+fn gestures_do_what_they_are_set_to() {
+    let (mut rt, log, id) = one_page();
+    let drag = EngineEvent::Gesture(auren_ui::Direction::Down);
+    tell(&mut rt, &log, id, drag.clone());
+    assert_eq!(rt.state.browser().workspace().tabs().len(), 2, "off until asked for");
+    drive(&mut rt, Command::SetGestures(true));
+    tell(&mut rt, &log, id, EngineEvent::Dragging(Some(([600.0, 300.0], [604.0, 420.0]))));
+    assert!(rt.find("gesture").is_some(), "says what letting go does");
+    tell(&mut rt, &log, id, EngineEvent::Dragging(None));
+    assert!(rt.find("trail").is_none());
+    tell(&mut rt, &log, id, drag.clone());
+    assert_eq!(rt.state.browser().workspace().tabs().len(), 3);
+    drive(&mut rt, Command::SetGesture("down", ""));
+    drive(&mut rt, Command::SelectTab(id));
+    tell(&mut rt, &log, id, drag);
+    assert_eq!(rt.state.browser().workspace().tabs().len(), 3);
+}
+
+#[test]
+fn immersive_leaves_only_the_page_and_brings_the_address_on_demand() {
+    let (mut rt, log, _) = sleek();
+    drive(&mut rt, Command::ToggleImmersive);
+    moment(&mut rt, 4.0);
+    whole_page(&rt);
+    assert!(rt.find("crown").is_none(), "nothing is over the page");
+    let id = rt.state.browser().active();
+    tell(&mut rt, &log, id, EngineEvent::Asking);
+    moment(&mut rt, 0.5);
+    assert!(rt.find("crown").is_some(), "a page that asks for something is named");
+    whole_page(&rt);
+    moment(&mut rt, 4.0);
+    assert!(rt.find("crown").is_none());
+    rt.pointer_move(640.0, 1.0);
+    moment(&mut rt, 0.8);
+    assert!(rt.find("crown").is_some(), "the top edge brings it");
+    rt.pointer_move(640.0, 500.0);
+    moment(&mut rt, 1.5);
+    assert!(rt.find("crown").is_none());
+    assert_eq!(rt.state.browser().prefs.sidebar(), SidebarMode::Immersive);
+    drive(&mut rt, Command::ToggleImmersive);
+    assert_eq!(rt.state.browser().prefs.sidebar(), SidebarMode::Sleek);
+}
+
+#[test]
+fn closing_many_tabs_can_be_undone() {
+    let (mut rt, t) = with_tabs(6);
+    drive(&mut rt, Command::CloseOthers(t[5]));
+    assert_eq!(rt.state.browser().workspace().tabs().len(), 1);
+    click(&mut rt, "note-undo");
+    assert_eq!(rt.state.browser().workspace().tabs().len(), 6);
 }

@@ -1,10 +1,11 @@
 //! Which Auren command a key means while a page has the keyboard.
 
-use auren_ui::Command;
+use auren_ui::{Command, key_command};
 use rune::{Key, KeyEvent, Mods};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_F5, VK_F6, VK_F11, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT,
-    VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB, VK_UP,
+    GetKeyState, VIRTUAL_KEY, VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_DOWN, VK_END, VK_F1, VK_F24, VK_HOME,
+    VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_PRIOR, VK_RIGHT,
+    VK_RWIN, VK_SHIFT, VK_TAB, VK_UP,
 };
 
 pub fn command(virtual_key: u32) -> Option<Command> {
@@ -19,7 +20,7 @@ pub fn command(virtual_key: u32) -> Option<Command> {
         logo: down(VK_LWIN) || down(VK_RWIN),
         ..Mods::default()
     };
-    Command::from_key(&KeyEvent { key: key(virtual_key, mods)?, mods })
+    key_command(&KeyEvent { key: key(virtual_key, mods)?, mods })
 }
 
 fn key(virtual_key: u32, mods: Mods) -> Option<Key> {
@@ -32,9 +33,12 @@ fn key(virtual_key: u32, mods: Mods) -> Option<Key> {
         VK_TAB => Key::Tab,
         VK_PRIOR => Key::PageUp,
         VK_NEXT => Key::PageDown,
-        VK_F5 => Key::Function(5),
-        VK_F6 => Key::Function(6),
-        VK_F11 => Key::Function(11),
+        VK_HOME => Key::Home,
+        VK_END => Key::End,
+        VK_BROWSER_BACK => Key::BrowserBack,
+        VK_BROWSER_FORWARD => Key::BrowserForward,
+        VIRTUAL_KEY(n) if (VK_F1.0..=VK_F24.0).contains(&n) => Key::Function((n - VK_F1.0 + 1) as u8),
+        VK_OEM_PERIOD => Key::Command('.'),
         VK_OEM_PLUS => Key::Command('='),
         VK_OEM_MINUS => Key::Command('-'),
         VK_OEM_COMMA => Key::Command(','),

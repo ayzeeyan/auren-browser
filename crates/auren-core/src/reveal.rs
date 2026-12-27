@@ -105,6 +105,11 @@ impl Reveal {
     /// Moves on to what `signals` and the time call for. `dwell` is how long the pointer has to
     /// rest at the edge. Returns whether the phase changed.
     pub fn step(&mut self, now: f64, signals: Signals, dwell: f64) -> bool {
+        self.step_with(now, signals, dwell, Self::GRACE)
+    }
+
+    /// The same, with `grace` seconds for the pointer to come back in.
+    pub fn step_with(&mut self, now: f64, signals: Signals, dwell: f64, grace: f64) -> bool {
         let before = self.phase;
         let over = signals.edge || signals.panel;
         if !over {
@@ -122,7 +127,7 @@ impl Reveal {
             Phase::Hidden if signals.edge && !signals.blocked && !self.spent => Phase::Pending(now + dwell),
             Phase::Pending(_) if !self.called && (!signals.edge || signals.blocked) => Phase::Hidden,
             Phase::Pending(at) if now >= at => Phase::Opening(now + Self::IN),
-            Phase::Opening(_) | Phase::Open if !wanted => Phase::Leaving(now + Self::GRACE),
+            Phase::Opening(_) | Phase::Open if !wanted => Phase::Leaving(now + grace),
             Phase::Opening(at) if now >= at => Phase::Open,
             Phase::Leaving(_) if wanted => Phase::Open,
             Phase::Leaving(at) if now >= at => Phase::Closing(now + Self::OUT),

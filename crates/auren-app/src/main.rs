@@ -17,7 +17,7 @@ fn main() {
     if std::env::var_os("AUREN_BENCH_SOLID").is_some() {
         browser.prefs.solid = true;
     }
-    let glass = !browser.prefs.solid;
+    let glass = !browser.prefs.solid && browser.prefs.quality != auren_core::Quality::Performance;
     let opening = browser.window.map_or_else(|| Opening::Centered(auren_platform::work_area()), Opening::At);
     let init = move || {
         let engine = store::data_dir().and_then(|dir| auren_platform::engine(&dir.join("WebView2")));

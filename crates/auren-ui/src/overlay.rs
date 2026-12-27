@@ -6,6 +6,7 @@ use rune::{Align, ChromeInsets, El, ScrollSpec, Side, TextEdit, Tx, col, el, row
 use crate::command::{Command, ZoomStep};
 use crate::finder::{Finder, FinderMode};
 use crate::glyph::{Glyph, glyph};
+use crate::keymap::shown;
 use crate::theme::{BODY, GUTTER, HEADING, INPUT, LABEL, RADIUS, SMALL, STRONG, TOOLBAR_H, Theme};
 use crate::widgets::{button, field, hairline, keys, overlay, row_button, runs};
 use crate::{Shell, sidebar, toolbar};
@@ -27,6 +28,8 @@ pub struct Menu {
     pub muted: Option<bool>,
     /// Whether the tab has a page that could be unloaded.
     pub idle: bool,
+    /// Opens beside the tab itself, for the keyboard.
+    pub beside: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +43,7 @@ pub enum MenuKind {
 
 pub struct MenuItem {
     label: String,
-    detail: &'static str,
+    detail: String,
     /// A workspace's colour in place of an icon.
     accent: Option<u8>,
     checked: bool,
@@ -56,7 +59,7 @@ impl MenuItem {
     fn new(label: impl Into<String>, command: Command) -> Self {
         Self {
             label: label.into(),
-            detail: "",
+            detail: String::new(),
             accent: None,
             checked: false,
             danger: false,
@@ -66,8 +69,9 @@ impl MenuItem {
         }
     }
 
-    fn keys(mut self, keys: &'static str) -> Self {
-        self.detail = keys;
+    /// Shows the keys that do the same, by their action's id.
+    fn keys(mut self, b: &Browser, action: &str) -> Self {
+        self.detail = shown(&b.prefs, action);
         self
     }
 
@@ -79,7 +83,7 @@ impl MenuItem {
 
 impl Menu {
     pub fn new(kind: MenuKind, at: [f32; 2]) -> Self {
-        Self { kind, at, selected: None, muted: None, idle: false }
+        Self { kind, at, selected: None, muted: None, idle: false, beside: false }
     }
 
     pub fn items(&self, b: &Browser) -> Vec<MenuItem> {
@@ -103,12 +107,13 @@ impl Menu {
 fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<MenuItem> {
     let Some(tab) = b.tab(id) else { return Vec::new() };
     let mut items = vec![
-        MenuItem::new("New tab", Command::NewTab).keys("Ctrl T"),
-        MenuItem::new("New private tab", Command::NewPrivateTab).keys("Ctrl Shift N"),
+        MenuItem::new("New tab", Command::NewTab).keys(b, "tab.new"),
+        MenuItem::new("New private tab", Command::NewPrivateTab).keys(b, "tab.private"),
         MenuItem::new("Duplicate", Command::Duplicate(id)),
         MenuItem::new(if tab.pinned() { "Unpin" } else { "Pin" }, Command::SetPinned(id, !tab.pinned())),
     ];
     if tab.location().is_web() {
+        items.insert(2, MenuItem::new("Reload", Command::ReloadTab(id)));
         items.push(MenuItem::new("Copy address", Command::CopyAddress(id)));
         items.extend(clean_item(id, tab.location().url()));
     }
@@ -116,7 +121,7 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
         items.push(MenuItem::new(if muted { "Unmute" } else { "Mute" }, Command::SetMuted(id, !muted)));
     }
     if idle {
-        items.push(MenuItem::new("Unload", Command::Unload(id)));
+        items.push(MenuItem::new("Unload", if tab.pinned() { Command::PutAway(id) } else { Command::Unload(id) }));
     }
     if tab.location().is_web() {
         let mut keep = MenuItem::new("Keep loaded", Command::SetKeep(id, !tab.keep));
@@ -127,7 +132,7 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
     let own = tab.group();
     let mut group = MenuItem::new("New group", Command::NewGroup(id)).divided();
     if id == b.active() && own.is_none() {
-        group = group.keys("Ctrl Shift G");
+        group = group.keys(b, "tab.group");
     }
     items.push(group);
     for group in b.workspace().groups().iter().filter(|group| own != Some(group.id())) {
@@ -144,7 +149,7 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
         items.push(MenuItem::new("Even panes", Command::EvenPanes));
         items.push(MenuItem::new("Leave split view", Command::ExitSplit));
     } else if id == b.active() {
-        items.push(MenuItem::new("Split view", Command::SplitNew).keys("Ctrl Shift S"));
+        items.push(MenuItem::new("Split view", Command::SplitNew).keys(b, "split"));
     } else {
         items.push(MenuItem::new("Open beside current tab", Command::SplitWith(id)));
     }
@@ -154,7 +159,12 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
         item.divided = i == 0;
         items.push(item);
     }
-    items.push(MenuItem::new("Close", Command::CloseTab(id)).keys("Ctrl W").divided());
+    if tab.pinned() {
+        // Closing by the usual keys only lets its page go, so what takes the tab away says so.
+        items.push(MenuItem::new("Close and unpin", Command::CloseTab(id)).divided());
+    } else {
+        items.push(MenuItem::new("Close", Command::CloseTab(id)).keys(b, "tab.close").divided());
+    }
     let tabs = b.workspace().tabs();
     let at = tabs.iter().position(|t| t.id() == id).unwrap_or(0);
     if tabs.iter().any(|t| !t.pinned() && t.id() != id) {
@@ -164,7 +174,7 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
         items.push(MenuItem::new("Close tabs below", Command::CloseAfter(id)));
     }
     if b.can_reopen() {
-        items.push(MenuItem::new("Reopen closed tab", Command::ReopenTab).keys("Ctrl Shift T"));
+        items.push(MenuItem::new("Reopen closed tab", Command::ReopenTab).keys(b, "tab.reopen"));
     }
     items
 }
@@ -250,11 +260,14 @@ fn workspace_items(b: &Browser) -> Vec<MenuItem> {
         })
         .collect();
     items.push(MenuItem::new("New workspace", Command::NewWorkspace).divided());
-    let mut sleek = MenuItem::new("Sleek mode", Command::ToggleSleek).keys("Ctrl Shift E");
+    let mut sleek = MenuItem::new("Sleek mode", Command::ToggleSleek).keys(b, "sleek");
     sleek.checked = b.prefs.sidebar() == SidebarMode::Sleek;
     items.push(sleek);
+    let mut immersive = MenuItem::new("Immersive mode", Command::ToggleImmersive).keys(b, "immersive");
+    immersive.checked = b.prefs.sidebar() == SidebarMode::Immersive;
+    items.push(immersive);
     if b.workset_tabs().next().is_some() {
-        items.push(MenuItem::new("Save tabs as a workset", Command::NewWorkset).keys("Ctrl Shift W"));
+        items.push(MenuItem::new("Save tabs as a workset", Command::NewWorkset).keys(b, "workset"));
     }
     items.push(MenuItem::new("Rename", Command::RenameWorkspace(id)).divided());
     let (next, shown) = next_material(current.material());
@@ -490,8 +503,11 @@ fn menu_card(menu: &Menu, height: f32, b: &Browser, t: &Theme) -> El {
         .padding(5.0)
         .max_h(height - 14.0)
         .scroll(ScrollSpec::default())
-        .anchored_rect([menu.at[0], top, 0.0, 0.0], Side::Bottom, Align::Start, 2.0)
         .modal_tx(true, dismiss);
+    let card = match menu.kind {
+        MenuKind::Tab(id) if menu.beside => card.anchored(format!("tab-{}", id.get()), Side::Bottom, Align::Start, 2.0),
+        _ => card.anchored_rect([menu.at[0], top, 0.0, 0.0], Side::Bottom, Align::Start, 2.0),
+    };
     let card = if menu.kind == MenuKind::Site {
         let tab = b.active_tab();
         let here = site(tab.location().url());
@@ -544,7 +560,7 @@ fn menu_card(menu: &Menu, height: f32, b: &Browser, t: &Theme) -> El {
         if item.checked {
             line = line.child(glyph(Glyph::Check, t.accent));
         } else if !item.detail.is_empty() {
-            line = line.child(keys(item.detail, t));
+            line = line.child(keys(&item.detail, t));
         }
         line = if menu.selected == Some(i) { line.fill(t.press) } else { line.hover(t.hover) };
         card.child(line)
@@ -628,8 +644,8 @@ fn delete_text(id: WorkspaceId, b: &Browser) -> (String, String, &'static str) {
     let workspace = b.workspaces().iter().find(|w| w.id() == id);
     let name = workspace.map_or("workspace", |w| w.name());
     let body = match workspace.map_or(0, |w| w.tabs().len()) {
-        1 => "Its tab closes too. Reopen it with Ctrl Shift T.".to_owned(),
-        n => format!("Its {n} tabs close too. Reopen recent ones with Ctrl Shift T."),
+        1 => "Its tab closes too. It can be reopened.".to_owned(),
+        n => format!("Its {n} tabs close too. Recent ones can be reopened."),
     };
     (format!("Delete “{name}”?"), body, "Delete")
 }

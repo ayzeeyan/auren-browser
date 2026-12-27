@@ -1,5 +1,7 @@
 //! The few controls every surface shares.
 
+use std::f32::consts::PI;
+
 use rune::tok::TextStyle;
 use rune::{Color, El, TextEdit, Transition, Tx, el, row, text, text_input};
 
@@ -140,9 +142,29 @@ pub fn field(edit: &TextEdit, key: &'static str, label: &str, style: TextStyle, 
         .no_focus_ring()
 }
 
-/// A raised piece of glass: light on its upper edge, and a short shadow under it.
+/// A raised piece of glass: lit from above, with light on its edge and a soft shadow where it touches.
 pub fn glass(el: El, t: &Theme) -> El {
-    el.fill(t.raised).border_gradient(1.0, t.edge.0, t.edge.1).shadow(1.0, 4.0, t.shadow.alpha(0.18))
+    let el = if t.glows { el.linear_gradient(PI, [(0.0, t.lit.0), (1.0, t.lit.1)]) } else { el.fill(t.raised) };
+    rim(el, 1.0, t).shadow(1.0, 2.0, t.shadow.alpha(0.16)).shadow(3.0, 10.0, t.shadow.alpha(0.14))
+}
+
+/// The edge of glass, brightest where light from the upper left meets it and caught again at the far
+/// corner.
+pub fn rim(el: El, strength: f32, t: &Theme) -> El {
+    let (high, low) = t.edge;
+    if !t.glows {
+        return el.border(1.0, high);
+    }
+    let of = |ink: Color, share: f32| ink.alpha(ink.a * share * strength);
+    let stops = [(0.0, of(high, 1.0)), (0.32, of(high, 0.42)), (0.72, of(low, 1.0)), (1.0, of(high, 0.36))];
+    el.border_linear_gradient(1.0, PI * 0.86, stops)
+}
+
+/// What a tall pane shows of the light on it. Lies under the pane's own contents.
+pub fn sheen(t: &Theme) -> El {
+    let (light, shade) = t.sheen;
+    let stops = [(0.0, light), (0.16, light.alpha(light.a * 0.35)), (0.42, light.alpha(0.0)), (1.0, shade)];
+    el().key("sheen").absolute(0.0, 0.0).w_full().h_full().linear_gradient(PI, stops).inert()
 }
 
 /// A field pressed into the glass.
@@ -152,20 +174,21 @@ pub fn sunken(el: El, t: &Theme) -> El {
 
 /// A floating surface.
 pub fn overlay(t: &Theme) -> El {
-    rune::col()
+    let card = rune::col()
         .fill(t.overlay)
         .radius(14.0)
-        .border_gradient(1.0, t.edge.0, t.edge.1)
         .shadow(16.0, 44.0, t.shadow)
-        .transition(Transition::opacity())
+        .shadow(2.0, 6.0, t.shadow.alpha(0.2))
+        .transition(Transition::opacity());
+    rim(card, 0.8, t)
 }
 
 /// The sidebar's surface when it floats over a page.
 pub fn panel(el: El, t: &Theme) -> El {
-    el.fill(t.panel).radius(PANEL_RADIUS).border_gradient(1.0, t.edge.0, t.edge.1).shadow(12.0, 40.0, t.shadow).shadow(
-        1.0,
-        4.0,
-        t.shadow.alpha(0.24),
+    rim(el.fill(t.panel).radius(PANEL_RADIUS), 1.0, t).shadow(14.0, 48.0, t.shadow.alpha(t.shadow.a * 0.8)).shadow(
+        2.0,
+        8.0,
+        t.shadow.alpha(t.shadow.a * 0.45),
     )
 }
 

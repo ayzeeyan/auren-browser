@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use auren_core::TabId;
+use auren_ui::{Direction, EngineEvent};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOUSE_EVENT_KIND, COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS,
     COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
@@ -15,6 +16,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, ReleaseCapture, SetCapture, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -40,7 +42,21 @@ pub struct Target {
     pub page: ICoreWebView2CompositionController,
     /// Told when the page is pressed.
     pub pressed: std::rc::Rc<dyn Fn()>,
+    /// Told how a drag with the right button goes.
+    pub dragged: std::rc::Rc<dyn Fn(EngineEvent)>,
 }
+
+/// The right button is down over a page, which is not told until it is known to be a plain click.
+struct Drag {
+    target: Target,
+    from: POINT,
+    keys: usize,
+    moved: bool,
+}
+
+/// How far, in pixels at 100%, the pointer may stray in a click, and has to go to mean something.
+const STRAY: f32 = 10.0;
+const MEANT: f32 = 48.0;
 
 #[derive(Default)]
 struct Mouse {
@@ -51,6 +67,8 @@ struct Mouse {
     held: Option<Target>,
     /// A press landed on a watched part, which then stays the page's until the pointer has left it.
     pressed_watched: bool,
+    gestures: bool,
+    drag: Option<Drag>,
     /// When a page was last pressed with Shift down and Ctrl up.
     shifted: Option<Instant>,
 }
@@ -86,6 +104,79 @@ pub fn set_targets(targets: Vec<Target>) {
     });
     if let Some(target) = left {
         leave(&target);
+    }
+}
+
+pub fn set_gestures(on: bool) {
+    MOUSE.with_borrow_mut(|mouse| mouse.gestures = on);
+}
+
+/// Follows a drag with the right button. Returns whether the message was part of one.
+fn drag(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
+    // SAFETY: `window` is a live window of this thread.
+    let scale = unsafe { GetDpiForWindow(window) }.max(96) as f32 / 96.0;
+    let far = |from: POINT| ((point.x - from.x) as f32, (point.y - from.y) as f32);
+    let place = |p: POINT| [p.x as f32, p.y as f32];
+    if message == WM_RBUTTONDOWN {
+        let free = MOUSE.with_borrow(|mouse| mouse.gestures && mouse.held.is_none() && mouse.drag.is_none());
+        let Some(target) = target_at(point).filter(|_| free && w.0 & BUTTONS == 0x02) else { return false };
+        // SAFETY: as above.
+        unsafe { SetCapture(window) };
+        let drag = Drag { target, from: point, keys: w.0, moved: false };
+        MOUSE.with_borrow_mut(|mouse| mouse.drag = Some(drag));
+        return true;
+    }
+    if MOUSE.with_borrow(|mouse| mouse.drag.is_none()) {
+        return false;
+    }
+    match message {
+        WM_MOUSEMOVE => {
+            let told = MOUSE.with_borrow_mut(|mouse| {
+                let drag = mouse.drag.as_mut()?;
+                let (dx, dy) = far(drag.from);
+                drag.moved |= dx.hypot(dy) > STRAY * scale;
+                drag.moved.then(|| (drag.target.dragged.clone(), drag.from))
+            });
+            if let Some((tell, from)) = told {
+                tell(EngineEvent::Dragging(Some((place(from), place(point)))));
+            }
+        }
+        WM_RBUTTONUP => {
+            let Some(drag) = MOUSE.with_borrow_mut(|mouse| mouse.drag.take()) else { return true };
+            // SAFETY: releases the capture taken on the press.
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            if drag.moved {
+                (drag.target.dragged)(EngineEvent::Dragging(None));
+                let (dx, dy) = far(drag.from);
+                if let Some(direction) = Direction::of(dx, dy, MEANT * scale) {
+                    (drag.target.dragged)(EngineEvent::Gesture(direction));
+                }
+            } else {
+                // A plain click after all, so the page gets it whole.
+                (drag.target.pressed)();
+                focus_page(&drag.target);
+                send(&drag.target, WM_RBUTTONDOWN, drag.keys, 0, drag.from);
+                send(&drag.target, WM_RBUTTONUP, w.0, 0, drag.from);
+            }
+        }
+        // Any other button calls it off.
+        _ => cancel_drag(),
+    }
+    true
+}
+
+fn cancel_drag() {
+    if let Some(drag) = MOUSE.with_borrow_mut(|mouse| mouse.drag.take()) {
+        (drag.target.dragged)(EngineEvent::Dragging(None));
+    }
+}
+
+fn focus_page(target: &Target) {
+    if let Ok(controller) = target.page.cast::<ICoreWebView2Controller>() {
+        // SAFETY: a live controller on its own thread.
+        unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC).ok() };
     }
 }
 
@@ -173,7 +264,7 @@ extern "system" fn route(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: us
 fn handle(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> bool {
     match message {
         WM_MOUSEMOVE | WM_LBUTTONDOWN..=WM_MBUTTONDOWN_LAST | WM_XBUTTONDOWN..=WM_XBUTTONDBLCLK => {
-            button_or_move(window, message, w, at(l))
+            drag(window, message, w, at(l)) || button_or_move(window, message, w, at(l))
         }
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
             let mut point = at(l);
@@ -195,6 +286,7 @@ fn handle(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> bool {
             false
         }
         WM_CAPTURECHANGED => {
+            cancel_drag();
             MOUSE.with_borrow_mut(|mouse| mouse.held = None);
             false
         }
@@ -282,10 +374,7 @@ fn button_or_move(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
         let shifted = message == WM_LBUTTONDOWN && w.0 & (SHIFT | CONTROL) == SHIFT;
         MOUSE.with_borrow_mut(|mouse| mouse.shifted = shifted.then(Instant::now));
         (target.pressed)();
-        if let Ok(controller) = target.page.cast::<ICoreWebView2Controller>() {
-            // SAFETY: a live controller on its own thread.
-            unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC).ok() };
-        }
+        focus_page(&target);
     }
     let data = if (WM_XBUTTONDOWN..=WM_XBUTTONDBLCLK).contains(&message) { (w.0 >> 16) as u32 & 0xFFFF } else { 0 };
     send(&target, message, w.0, data, point);

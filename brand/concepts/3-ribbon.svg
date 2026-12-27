@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Ribbon">
+<defs>
+<linearGradient id="a" gradientUnits="userSpaceOnUse" x1="40" y1="230" x2="150" y2="40"><stop offset="0" stop-color="#D9604F" stop-opacity="1"/><stop offset="0.6" stop-color="#F6A860" stop-opacity="1"/><stop offset="1" stop-color="#FFDDA1" stop-opacity="1"/></linearGradient>
+<linearGradient id="b" gradientUnits="userSpaceOnUse" x1="150" y1="40" x2="220" y2="230"><stop offset="0" stop-color="#FFDDA1" stop-opacity="1"/><stop offset="1" stop-color="#F2EEE6" stop-opacity="1"/></linearGradient>
+<linearGradient id="c" gradientUnits="userSpaceOnUse" x1="216" y1="170" x2="56" y2="150"><stop offset="0" stop-color="#F2EEE6" stop-opacity="1"/><stop offset="1" stop-color="#F6A860" stop-opacity="1"/></linearGradient></defs>
+<path fill="url(#a)" d="M22 232 L96 52 C106 30 122 20 144 20 L160 20 C146 24 140 34 134 50 L68 232 Z"/>
+<path fill="url(#b)" d="M144 20 C162 20 172 30 180 50 L236 196 C246 222 226 238 204 226 L128 62 C132 40 134 26 144 20 Z"/>
+<path fill="url(#c)" d="M204 226 C176 190 140 178 96 184 L112 142 C150 136 184 146 214 178 C228 194 226 226 204 226 Z"/>
+</svg>

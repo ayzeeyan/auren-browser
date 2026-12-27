@@ -142,7 +142,7 @@ fn blank_tabs_are_not_worth_reopening_and_the_list_is_bounded() {
     let mut b = Browser::default();
     b.close_tab(b.active()).unwrap();
     assert!(!b.can_reopen());
-    for i in 0..100 {
+    for i in 0..Browser::MAX_CLOSED + 20 {
         let id = b.open_tab(web(&format!("https://{i}.example")));
         b.close_tab(id).unwrap();
     }

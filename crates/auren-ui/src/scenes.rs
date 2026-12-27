@@ -79,6 +79,34 @@ pub const SCENES: &[Scene] = &[
         s.show_page(InternalPage::Settings);
         s.browser.split_new();
     }),
+    ("appearance", |s| {
+        dark(s);
+        s.show_page(InternalPage::Appearance);
+    }),
+    ("appearance-light", |s| {
+        dark(s);
+        light(s);
+        s.show_page(InternalPage::Appearance);
+    }),
+    ("keyboard", |s| {
+        dark(s);
+        s.show_page(InternalPage::Keyboard);
+    }),
+    ("gestures", |s| {
+        dark(s);
+        s.browser.prefs.gestures = true;
+        s.show_page(InternalPage::Keyboard);
+        s.filter = rune::TextEdit::new("");
+    }),
+    ("ambient", |s| {
+        sample(s);
+        s.browser.prefs.home = auren_core::Home::Ambient;
+        s.browser.prefs.date = true;
+    }),
+    ("sound", |s| {
+        sample(s);
+        playing(s);
+    }),
     ("no-engine", |s| {
         sample(s);
         let id = s.browser.workspace().tabs()[0].id();
@@ -101,6 +129,15 @@ fn dark(s: &mut Shell) {
 
 fn light(s: &mut Shell) {
     s.browser.prefs.theme = ThemePreference::Light;
+}
+
+/// One tab plays and one is muted.
+fn playing(s: &mut Shell) {
+    let ids: Vec<_> = s.browser.workspace().tabs().iter().map(|t| t.id()).collect();
+    for (id, muted) in ids.into_iter().take(3).zip([false, true, false]) {
+        let page = s.pages.entry(id).or_insert_with(crate::Page::new);
+        (page.playing, page.muted) = (!muted, muted);
+    }
 }
 
 fn sample(s: &mut Shell) {

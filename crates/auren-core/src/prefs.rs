@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -57,16 +58,19 @@ pub enum Motion {
     #[default]
     System,
     Full,
+    /// Everything moves, but not far.
+    Subtle,
     Reduced,
 }
 
 impl Motion {
-    pub const ALL: [Self; 3] = [Self::System, Self::Full, Self::Reduced];
+    pub const ALL: [Self; 4] = [Self::System, Self::Full, Self::Subtle, Self::Reduced];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::System => "System",
             Self::Full => "Full",
+            Self::Subtle => "Subtle",
             Self::Reduced => "Reduced",
         }
     }
@@ -211,17 +215,25 @@ pub enum SidebarMode {
     Compact,
     /// Out of the window, and over the page when it is wanted.
     Sleek,
+    /// As Sleek, and the strip above the page goes too.
+    Immersive,
 }
 
 impl SidebarMode {
-    pub const ALL: [Self; 3] = [Self::Pinned, Self::Compact, Self::Sleek];
+    pub const ALL: [Self; 4] = [Self::Pinned, Self::Compact, Self::Sleek, Self::Immersive];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Pinned => "Pinned",
             Self::Compact => "Compact",
             Self::Sleek => "Sleek",
+            Self::Immersive => "Immersive",
         }
+    }
+
+    /// Whether the sidebar is out of the window until it is wanted.
+    pub fn hides(self) -> bool {
+        matches!(self, Self::Sleek | Self::Immersive)
     }
 }
 
@@ -250,6 +262,149 @@ impl Dwell {
             Self::Quick => 0.05,
             Self::Balanced => 0.1,
             Self::Relaxed => 0.25,
+        }
+    }
+}
+
+/// How much of the glass is worked out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Quality {
+    /// Opaque surfaces, which cost nothing.
+    Performance,
+    /// A short blur and quiet edges.
+    Balanced,
+    /// A deep blur, richer colour and lit edges.
+    Fluid,
+    /// Fluid, and Balanced while power is being saved.
+    #[default]
+    Adaptive,
+}
+
+impl Quality {
+    pub const ALL: [Self; 4] = [Self::Performance, Self::Balanced, Self::Fluid, Self::Adaptive];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Performance => "Performance",
+            Self::Balanced => "Balanced",
+            Self::Fluid => "Fluid",
+            Self::Adaptive => "Adaptive",
+        }
+    }
+
+    /// What it comes to. `saving` is whether power is being saved.
+    pub fn resolve(self, saving: bool) -> Self {
+        match self {
+            Self::Adaptive if saving => Self::Balanced,
+            Self::Adaptive => Self::Fluid,
+            chosen => chosen,
+        }
+    }
+}
+
+/// How wide the strip along the window’s edge is that calls a hidden sidebar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sense {
+    Narrow,
+    #[default]
+    Normal,
+    Wide,
+}
+
+impl Sense {
+    pub const ALL: [Self; 3] = [Self::Narrow, Self::Normal, Self::Wide];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Narrow => "Narrow",
+            Self::Normal => "Normal",
+            Self::Wide => "Wide",
+        }
+    }
+
+    /// In points.
+    pub fn points(self) -> f32 {
+        match self {
+            Self::Narrow => 2.0,
+            Self::Normal => 4.0,
+            Self::Wide => 12.0,
+        }
+    }
+}
+
+/// How long the pointer may be off a hidden sidebar before it goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Linger {
+    Brief,
+    #[default]
+    Balanced,
+    Long,
+}
+
+impl Linger {
+    pub const ALL: [Self; 3] = [Self::Brief, Self::Balanced, Self::Long];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Brief => "Brief",
+            Self::Balanced => "Balanced",
+            Self::Long => "Long",
+        }
+    }
+
+    pub fn seconds(self) -> f64 {
+        match self {
+            Self::Brief => 0.12,
+            Self::Balanced => 0.28,
+            Self::Long => 0.7,
+        }
+    }
+}
+
+/// What a new tab is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Home {
+    /// The time and a field.
+    Minimal,
+    /// Favourites, recent pages, worksets and notes.
+    #[default]
+    Productivity,
+    /// A picture and a large clock; the field comes with typing.
+    Ambient,
+}
+
+impl Home {
+    pub const ALL: [Self; 3] = [Self::Minimal, Self::Productivity, Self::Ambient];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Minimal => "Minimal",
+            Self::Productivity => "Productivity",
+            Self::Ambient => "Ambient",
+        }
+    }
+}
+
+/// What to do about power while the computer runs on its battery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Power {
+    /// The same as on mains.
+    Off,
+    /// When Windows is saving power.
+    #[default]
+    Auto,
+    /// Whenever it runs on its battery.
+    Battery,
+}
+
+impl Power {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Auto, Self::Battery];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Auto => "When saving",
+            Self::Battery => "On battery",
         }
     }
 }
@@ -287,8 +442,31 @@ pub struct Preferences {
     /// Folded, the sidebar leaves the window and comes out when the pointer reaches the edge.
     pub sidebar_hides: bool,
     pub sidebar_dwell: Dwell,
+    /// Hidden, the sidebar takes the strip above the page with it.
+    pub sidebar_immersive: bool,
+    pub sidebar_sense: Sense,
+    pub sidebar_linger: Linger,
     /// Width of the open sidebar, in points.
     pub sidebar_width: f32,
+    pub quality: Quality,
+    pub home: Home,
+    /// The date under the clock.
+    pub date: bool,
+    /// How much of the new tab's picture shows through, from 0 to 1.
+    pub picture_light: f32,
+    /// Whether new tabs have a note, and what it says.
+    pub note: bool,
+    pub notes: String,
+    /// Whether Ctrl Tab goes to the tab used last instead of the next in the list.
+    pub recent_tabs: bool,
+    /// Keys chosen for actions, by the action's id, in place of the usual ones. None at all leaves the
+    /// action without.
+    pub keys: BTreeMap<String, Vec<String>>,
+    /// Whether dragging with the right button does something.
+    pub gestures: bool,
+    /// What each direction does: an action's id, or nothing.
+    pub gesture_actions: BTreeMap<String, String>,
+    pub power: Power,
 }
 
 impl Default for Preferences {
@@ -310,6 +488,20 @@ impl Default for Preferences {
             sidebar_open: true,
             sidebar_hides: false,
             sidebar_dwell: Dwell::default(),
+            sidebar_immersive: false,
+            sidebar_sense: Sense::default(),
+            sidebar_linger: Linger::default(),
+            quality: Quality::default(),
+            home: Home::default(),
+            date: true,
+            picture_light: 0.6,
+            note: false,
+            notes: String::new(),
+            recent_tabs: true,
+            keys: BTreeMap::new(),
+            gestures: false,
+            gesture_actions: BTreeMap::new(),
+            power: Power::default(),
             sidebar_width: Self::SIDEBAR_DEFAULT,
         }
     }
@@ -324,6 +516,7 @@ impl Preferences {
         match (self.sidebar_open, self.sidebar_hides) {
             (true, _) => SidebarMode::Pinned,
             (false, false) => SidebarMode::Compact,
+            (false, true) if self.sidebar_immersive => SidebarMode::Immersive,
             (false, true) => SidebarMode::Sleek,
         }
     }
@@ -332,11 +525,19 @@ impl Preferences {
     pub fn set_sidebar(&mut self, mode: SidebarMode) {
         self.sidebar_open = mode == SidebarMode::Pinned;
         if !self.sidebar_open {
-            self.sidebar_hides = mode == SidebarMode::Sleek;
+            self.sidebar_hides = mode.hides();
+            self.sidebar_immersive = mode == SidebarMode::Immersive;
         }
     }
 
+    /// The longest note kept.
+    pub const MOST_NOTES: usize = 4000;
+
     pub(crate) fn repaired(mut self) -> Self {
+        self.picture_light = if self.picture_light.is_finite() { self.picture_light.clamp(0.0, 1.0) } else { 0.6 };
+        if self.notes.len() > Self::MOST_NOTES {
+            self.notes = self.notes.chars().take(Self::MOST_NOTES / 4).collect();
+        }
         self.sidebar_width = if self.sidebar_width.is_finite() {
             self.sidebar_width.clamp(Self::SIDEBAR_MIN, Self::SIDEBAR_MAX)
         } else {

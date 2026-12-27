@@ -1,14 +1,14 @@
 //! Navigation and the address, at rest. Editing the address opens the finder over it.
 
-use auren_core::{InternalPage, Layout, Load, Location, SidebarMode, Tab, Trust, display_url};
-use rune::{ChromeInsets, Color, El, el, row, text};
+use auren_core::{InternalPage, Layout, Load, Location, Reveal, SidebarMode, Tab, Trust, display_url};
+use rune::{ChromeInsets, Color, El, Spring, Tx, el, row, text};
 
 use crate::Shell;
 use crate::command::{Command, ZoomStep};
 use crate::engine::DownloadState;
 use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph};
-use crate::theme::{LABEL, SMALL, STRIP_H, TOOLBAR_H, Theme};
+use crate::theme::{ADDRESS, LABEL, SMALL, STRIP_H, TOOLBAR_H, Theme};
 use crate::widgets::{icon_button, row_button, runs, sunken};
 
 /// Whether the sidebar holds navigation and the address, rather than the bar above the page.
@@ -16,7 +16,7 @@ pub fn in_sidebar(s: &Shell) -> bool {
     match s.browser.prefs.sidebar() {
         SidebarMode::Pinned => s.browser.prefs.layout == Layout::Sidebar,
         SidebarMode::Compact => false,
-        SidebarMode::Sleek => true,
+        SidebarMode::Sleek | SidebarMode::Immersive => true,
     }
 }
 
@@ -86,6 +86,36 @@ pub fn strip(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
         .child(drag("drag-right"))
         .children(coming(s).then(|| downloads(s, "arriving", t).size(28.0, 26.0)))
         .child(el().w(insets.trailing + 4.0).h(1.0))
+}
+
+pub const TOP: &str = "crown-call";
+
+/// Along the window's upper edge, where the pointer calls the strip of Immersive mode out.
+pub fn top(s: &Shell) -> El {
+    let sense = s.browser.prefs.sidebar_sense.points();
+    el().key(TOP).absolute(0.0, 0.0).w_full().h(sense).on_hover_change(|s: &mut Shell, over, _: &mut Tx| {
+        s.over_top = over;
+    })
+}
+
+/// The strip over the page in Immersive mode. It hides what is under it, so that nothing in a page can
+/// pass for part of it.
+pub fn crown(s: &Shell, insets: ChromeInsets, t: &Theme) -> Option<El> {
+    if !s.crown.mounted() {
+        return None;
+    }
+    let out = s.crown.shown();
+    let spring = Spring::new(if out { Reveal::IN } else { Reveal::OUT } as f32, 0.0);
+    let bar = strip(s, insets, t)
+        .key("crown")
+        .hit()
+        .absolute(0.0, 0.0)
+        .fill(t.panel.alpha(1.0))
+        .shadow(4.0, 18.0, t.shadow)
+        .offset(0.0, if out { 0.0 } else { -(STRIP_H + 12.0) })
+        .offset_motion(spring)
+        .on_hover_change(|s: &mut Shell, over, _: &mut Tx| s.over_crown = over);
+    Some(if out { bar } else { bar.inert() })
 }
 
 pub fn view(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
@@ -199,7 +229,7 @@ pub fn address(s: &Shell, t: &Theme) -> El {
         .hover(t.hover)
         .on_press(runs(Command::EditAddress))
         .child(if web { site(tab, icon, t) } else { glyph(icon, t.muted) })
-        .child(text(shown).key("address-text").font(LABEL).color(ink).min_w(0.0).grow(1.0).truncate())
+        .child(text(shown).key("address-text").font(ADDRESS).color(ink).min_w(0.0).grow(1.0).truncate())
         .children((tab.location().is_web() && tab.view.zoom != 100).then(|| {
             text(format!("{}%", tab.view.zoom))
                 .key("zoom")

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Sculpted">
+<defs>
+<linearGradient id="a" gradientUnits="userSpaceOnUse" x1="60" y1="20" x2="120" y2="240"><stop offset="0" stop-color="#FFDDA1" stop-opacity="1"/><stop offset="1" stop-color="#F0955A" stop-opacity="1"/></linearGradient>
+<linearGradient id="b" gradientUnits="userSpaceOnUse" x1="140" y1="20" x2="230" y2="240"><stop offset="0" stop-color="#D9604F" stop-opacity="1"/><stop offset="1" stop-color="#A8415A" stop-opacity="1"/></linearGradient></defs>
+<path fill="url(#a)" d="M128 16 L128 128 C92 140 62 176 52 226 C50 236 44 240 36 240 C20 240 12 230 18 214 L88 42 C96 24 110 16 128 16 Z"/>
+<path fill="url(#b)" d="M128 16 C146 16 160 24 168 42 L238 214 C244 230 236 240 220 240 L176 240 C166 240 160 236 158 226 C154 194 144 160 128 128 Z"/>
+</svg>
