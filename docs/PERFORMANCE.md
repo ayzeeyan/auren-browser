@@ -1,8 +1,8 @@
 # Performance
 
 Measured on 27 December 2026, release build, on an ASUS Vivobook S 14 (Core Ultra 7 255H, 16 GB, Intel graphics, 1920×1200 at 150%, 60 Hz),
-Windows 11, WebView2 159.0.4402.78. Other programs were open but nothing heavy was running. Tables are from
-commit `5bd56cd`; the final build is compared below.
+Windows 11, WebView2 159.0.4402.78. Other programs were open but nothing heavy was running. The first section is the
+newest, from commit `67eefb4`. The tables after it are older, from `5bd56cd`.
 
 "Private" is private committed memory, summed over every process of the browser and its engine. Working
 sets are given only for Auren's own process, because adding them up counts shared memory many times.
@@ -10,10 +10,70 @@ sets are given only for Auren's own process, because adding them up counts share
 ## How to repeat it
 
     .\scripts\benchmark.ps1 -Runs 3          the interface alone; add -Solid for no glass
+    .\scripts\benchmark.ps1 -Sleek -Runs 3   the floating sidebar over a live page, palette, tabs, split view
     .\scripts\benchmark.ps1 -Tabs 15         tabs loaded, paused, unloaded, closed, opened again
-    .\scripts\compare.ps1 -Browser auren,edge,chrome -Tabs 1,15
+    .\scripts\compare.ps1 -Browser auren,edge,zen -Tabs 1,15 -Warm -Visit -Runs 3
 
 The first is Auren measuring itself; the last weighs any browser from outside. All use temporary profiles.
+
+Keep the desktop unlocked and leave the window uncovered: Windows slows down a window nobody can see. One series
+was thrown away for that, with every movement drawn as a single frame about 260 ms late. `benchmark.ps1` now
+keeps its window on top.
+
+## Sleek mode, over a live page
+
+Three runs. Each has 40 movements of the sidebar over one page and 40 over two in split view, 30 openings of the
+palette and 30 switches between two loaded pages. Ranges are over the runs. "Shown" is when DXGI says the frame
+reached the display.
+
+| ms | Median | 95% | Worst |
+|---|---|---|---|
+| Reveal: first frame shown after the key | 31–34 | 42–43 | 46 |
+| Reveal: last frame shown | 760–762 | 777–778 | 793 |
+| Between frames shown (about 3,460 frames) | 16.7 | 16.7 | 16.8 |
+| The same in split view (about 3,440 frames) | 16.7 | 16.7 | 33.4, once |
+| Processor time per frame | 1.7–1.9 | 4.0–4.3 | 14.0 |
+| Palette: submitted / shown | 5–10 / 36–39 | 11–12 / 45–47 | 13 / 50 |
+| Switch between loaded pages: submitted / shown | 23–26 / 58–61 | 29–36 / 63–66 | 37 / 66 |
+
+The movement was started with Ctrl B. With the pointer the chosen wait comes before it. A tab counts as shown with the
+first frame of Auren's that has the page's picture in place; when the page itself last painted was not measured.
+
+| At rest, sidebar hidden, 30 s | Before the movements | After |
+|---|---|---|
+| Frames Auren drew | 1 | 0 |
+| Processor, Auren / with the engine, % of one core | 0.00–0.05 / 0.05–0.57 | 0.05 / 0.26–0.52 |
+
+**A hidden sidebar costs nothing**: no frame loop and no polling. The graphics processor was 0.0% busy with
+Auren's work and 2.0–3.7% with the compositor's for the whole desktop. With the sidebar coming and going without pause
+it was 3.6–3.9% and 4.7–6.9%. The blur is the compositor's, so its price is in the second figure of each pair.
+
+## The interface and memory after phases 10 to 13
+
+| | End of phase 9 (`55126ae`) | Now (3 runs) |
+|---|---|---|
+| First frame, ms after process start | 172, 172 | 189, 224, 243 |
+| Private memory at rest, no page, MB | 110 | 107–108 |
+| Sidebar pinned and folded, between frames shown: median / 99% / worst, ms | 16.7 / 16.9–33.2 / 34 | 16.7 / 16.7 / 16.8 |
+| Switch tab, shown: median / 95%, ms | 57–58 / 64–65 | 56–57 / 62–64 |
+
+**The first frame came later.** 104–131 ms of it went to opening the graphics adapter, which is Windows' and the driver's part
+and varied between runs. Whether Auren's own changes added anything was not separated.
+
+Memory, one run each, private MB over every process (processes in brackets):
+
+| Tabs | Loaded | Paused | One loaded, rest unloaded | A minute later | Loaded and unloaded again | All closed |
+|---|---|---|---|---|---|---|
+| 1 | 282 (6) | 282 | – | – | – | 110 (1) |
+| 15 | 727 (20) | 735 | 433 (6) | 431 | 311 | 111 (1) |
+| 50 | 1,842 (55) | 1,846 | 805 (6) | 804 | 360 | 113 (1) |
+
+- **Unchanged since phase 9**, within a few MB.
+- The gap after unloading 50 tabs (805 MB against 282 MB with one) is the engine's graphics process: 574 MB, still 572 MB a
+  minute later. After loading and unloading the same 50 again it held 123 MB. So it is a pool that is
+  reused and given back, and not a leak. The engine's main process does keep about 45 MB more than with one tab.
+- Closing every page ends the engine. Thirty more tabs opened and closed left Auren at 111–114 MB.
+- A peek adds one engine process, which was gone within 2 s of closing it (counted once a second).
 
 ## Interface alone, no web page
 
@@ -95,7 +155,29 @@ A restored session loads only the tab in front, so its size hardly matters.
 Five public sites (rust-lang.org, Wikipedia, DuckDuckGo, docs.rs, example.com), measured earlier the same
 day before the redesign: 644 MB loaded, 460 MB with four unloaded.
 
-## Beside other browsers (one run each)
+## Beside Edge and Zen, corrected (three runs)
+
+Edge 159.0.4402.78 and Zen 1.28b, from outside with `-Warm -Visit -Settle 45`: each browser was started once on its empty
+profile and closed, started again with the same local page in every tab, taken through every tab one second apart, and
+weighed 45 s later. Private MB, lowest to highest run:
+
+| | 1 tab | 15 tabs, all visited | Minimized | Processes with 15 |
+|---|---|---|---|---|
+| Auren (`99f330a`) | 287–288 | 752–754 | 752–754 | 21 |
+| Edge | 275–289 | 628–634 | 613–634 | 22 |
+| Zen | 979–1,033 | 2,382–2,384 | 2,373–2,376 | 18 |
+
+- **With the same pages loaded, Auren uses about 120 MB more than Edge**, and about a third of what Zen uses.
+- With one tab Auren and Edge are level.
+- Auren's tabs come from a restored session, the others' from the command line. After visiting every tab all are loaded.
+
+The same without visiting the tabs (Auren at `67eefb4`, which does not differ in this), so with whatever each browser
+loads by itself: Auren 285–288, Edge 543–553, Zen 2,170–2,209 for 15 tabs. **Auren is low there only because it had
+loaded one tab of the 15.** Edge and Zen can restore a session lazily too; that was not measured.
+
+## Beside other browsers, the older comparison (one run each)
+
+Zen and Firefox were still setting up their profiles here, so use the table above for Zen and Edge.
 
 The browsers already installed, each with an empty temporary profile and the same local page:
 
@@ -166,5 +248,5 @@ instead was not tried: Auren's own work is 2 ms of a 16.7 ms frame, so there is 
 
 ## Not measured
 
-Power, time from selecting a tab to its page's first picture, heavy sites such as video, the graphics
+Power, time from selecting an unloaded tab to its page's first picture, heavy sites such as video, the graphics
 processor's memory apart from what its process commits, and memory over hours of use.

@@ -3,13 +3,12 @@
 **A usable development browser.** Everyday browsing works on real sites. Not audited, not signed, no
 updates of its own.
 
-## Now: phases 10 to 15
-Phases 4A to 9B are done; that story is in DEVELOPMENT-REPORT.md. The new brief is AUREN-NEXT.md (kept out of Git).
-- **10 Sleek mode: done.** The page has the window's width; the sidebar floats out over it from the left edge.
-- **11, the look of the panel: mostly done.** Real blur over live pages, the reference's layout, a menu for the site.
-  Left: the new tab's options. Then 12 to 15.
+## Now
+Phases 4A to 15 are done. DEVELOPMENT-REPORT.md tells of 4A to 9B, NEXT-REPORT.md of 10 to 15. The brief, AUREN-NEXT.md, and
+`reference.png` stay out of Git. Last code commit: `99f330a`. No task is pending and nothing blocks. Next: the list "To
+check by hand" in NEXT-REPORT.md.
 
-    .\scripts\verify.ps1            formatting, lints, 140 tests
+    .\scripts\verify.ps1            formatting, lints, 162 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
     .\scripts\package.ps1           artifacts\package\Auren-portable.zip
@@ -67,7 +66,11 @@ Phases 4A to 9B are done; that story is in DEVELOPMENT-REPORT.md. The new brief 
   with a page that counts: no resize, no blur of a focused field, first click works, Esc gives the page the keyboard.
 - `drive.ps1`: a posted `hover` does not last, since Windows says at once that the pointer has left. `point:X,Y` moves
   the real one and puts it back. `front` makes Auren the window in use, which the edge asks for.
-- `reference.png` stays out of Git.
+- Peek, Quick switch, Worksets and sites kept awake: see ARCHITECTURE.md. `Browser::peek` is in no workspace, so nothing saves it.
+- A download the server breaks off: the engine announces it again and never says it gave up. Ten seconds without a byte counts
+  as failed (`GIVES_UP` in `webview2.rs`).
+- `a11y_audit` runs over every page and overlay in a test. A new button needs 24 points and a name that holds its visible text.
+- Timings need the window in sight: Windows slows a covered one, and `compare.ps1 -Visit` needs an unlocked desktop.
 
 ## Works, seen in the real app
 - Navigation, redirects, search, back, forward, forms, scrolling, zoom, find in page, new-window links.
@@ -81,11 +84,11 @@ Phases 4A to 9B are done; that story is in DEVELOPMENT-REPORT.md. The new brief 
 
 ## Tested only without a window
 Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. Importing
-and exporting bookmarks, folders, paste and go, closing duplicates. There are 140 tests.
+and exporting bookmarks, folders, paste and go, closing duplicates. There are 162 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.
-- Printing on paper, a download that fails midway, camera and microphone.
+- Printing on paper, camera and microphone.
 - Dragging the window's edge while a page is showing, by eye.
 - More than one display, or displays with different scales.
 - Memory over hours of use; heavy sites.
