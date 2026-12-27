@@ -243,3 +243,90 @@ pub fn site(url: &str) -> &str {
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     host.rsplit_once('@').map_or(host, |(_, host)| host)
 }
+
+/// What advertisers and mailing lists add to links to follow who presses them.
+const TRACKERS: [&str; 24] = [
+    "fbclid",
+    "gclid",
+    "gclsrc",
+    "dclid",
+    "gbraid",
+    "wbraid",
+    "msclkid",
+    "yclid",
+    "twclid",
+    "ttclid",
+    "li_fat_id",
+    "igshid",
+    "igsh",
+    "mc_cid",
+    "mc_eid",
+    "mkt_tok",
+    "_hsenc",
+    "_hsmi",
+    "hsctatracking",
+    "vero_id",
+    "oly_anon_id",
+    "oly_enc_id",
+    "srsltid",
+    "wickedid",
+];
+
+/// Parts that say an address is signed, or carries a key: it may stop working if anything is changed.
+const SIGNED: [&str; 14] = [
+    "sig",
+    "sign",
+    "signature",
+    "hmac",
+    "hash",
+    "hdnts",
+    "token",
+    "access_token",
+    "auth",
+    "key",
+    "policy",
+    "expires",
+    "key-pair-id",
+    "st",
+];
+
+/// An address without the parts known to be there only for tracking, and the names of those parts.
+/// `None` if there are none, or if the address may depend on every part of it.
+pub fn clean_link(url: &str) -> Option<(String, Vec<String>)> {
+    let lower = url.to_ascii_lowercase();
+    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
+    if rest.split(['/', '?', '#']).next().is_some_and(|host| host.contains('@')) {
+        return None;
+    }
+    let (address, fragment) = url.split_once('#').map_or((url, None), |(a, f)| (a, Some(f)));
+    let (base, query) = address.split_once('?')?;
+    let name = |part: &str| part.split('=').next().unwrap_or_default().to_ascii_lowercase();
+    let signed = |name: &str| SIGNED.contains(&name) || name.starts_with("x-amz-") || name.starts_with("x-goog-");
+    if query.split('&').any(|part| signed(&name(part))) {
+        return None;
+    }
+    let tracks = |part: &&str| {
+        let name = name(part);
+        name.starts_with("utm_") || TRACKERS.contains(&name.as_str())
+    };
+    let (gone, kept): (Vec<&str>, Vec<&str>) = query.split('&').partition(tracks);
+    if gone.is_empty() {
+        return None;
+    }
+    let mut clean = base.to_owned();
+    if !kept.is_empty() {
+        clean.push('?');
+        clean.push_str(&kept.join("&"));
+    }
+    if let Some(fragment) = fragment {
+        clean.push('#');
+        clean.push_str(fragment);
+    }
+    let mut names: Vec<String> = Vec::new();
+    for name in gone.into_iter().map(name) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Some((clean, names))
+}

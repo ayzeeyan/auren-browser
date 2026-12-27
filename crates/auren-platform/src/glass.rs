@@ -65,6 +65,8 @@ pub struct Sheet {
     pub visual: ContainerVisual,
     outline: CompositionRoundedRectangleGeometry,
     shape: Cell<Option<Shape>>,
+    /// Moved to lie over the other pages.
+    above: Cell<bool>,
     changed: Rc<Cell<bool>>,
 }
 
@@ -167,7 +169,21 @@ impl Scene {
         visual.SetClip(&self.compositor.CreateGeometricClipWithGeometry(&outline)?)?;
         visual.SetIsVisible(false)?;
         self.root.Children()?.InsertAtBottom(&visual)?;
-        Ok(Sheet { visual, outline, shape: Cell::new(None), changed: self.changed.clone() })
+        Ok(Sheet { visual, outline, shape: Cell::new(None), above: Cell::new(false), changed: self.changed.clone() })
+    }
+
+    /// Puts a page over the others, though still under the pane.
+    pub fn raise(&self, sheet: &Sheet) {
+        if sheet.above.replace(true) {
+            return;
+        }
+        let apply = || -> Result<()> {
+            let children = self.root.Children()?;
+            children.Remove(&sheet.visual)?;
+            children.InsertBelow(&sheet.visual, &self.pane)
+        };
+        apply().ok();
+        self.changed.set(true);
     }
 
     pub fn place(&self, sheet: &Sheet, shape: Option<Shape>) {

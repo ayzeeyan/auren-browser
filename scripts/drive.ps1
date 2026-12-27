@@ -93,7 +93,7 @@ public static class Drive {
     public static void Click(IntPtr main, int x, int y, uint down, int held) {
         PostMessage(main, 0x200, IntPtr.Zero, At(x, y)); Thread.Sleep(80);
         PostMessage(main, down, (IntPtr)held, At(x, y)); Thread.Sleep(60);
-        PostMessage(main, down + 1, IntPtr.Zero, At(x, y));
+        PostMessage(main, down + 1, (IntPtr)(held & 12), At(x, y)); // the keys held with it
     }
 
     public static void Hover(IntPtr main, int x, int y) {
@@ -225,6 +225,7 @@ try {
         switch ($verb) {
             'size' { [void][Drive]::SetWindowPos($window, [IntPtr]0, 0, 0, [int]$n[0], [int]$n[1], 0x16) }
             'click' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x201, 1) }
+            'shiftclick' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x201, 5) }
             'right' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x204, 2) }
             'middle' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x207, 16) }
             'hover' { [Drive]::Hover($window, [int]$n[0], [int]$n[1]) }

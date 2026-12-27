@@ -33,6 +33,10 @@ pub enum EngineEvent {
     },
     /// The page asked for a new window; Auren opens a tab instead.
     OpenTab(String),
+    /// Someone asked to look at this link without opening a tab for it.
+    Peek(String),
+    /// Someone asked for a link without what only tracks who follows it.
+    CopyClean(String),
     /// A browser shortcut pressed while the page had the keyboard.
     Shortcut(Command),
     /// The page took the keyboard, by a click or by Tab.
@@ -173,6 +177,8 @@ pub struct Placed {
     /// The rounded shape around the page, in window pixels, and how round it is.
     pub clip: Option<([f32; 4], f32)>,
     pub opacity: f32,
+    /// Whether it lies over the other pages.
+    pub above: bool,
 }
 
 /// A pane that blurs the pages behind it, in window pixels.

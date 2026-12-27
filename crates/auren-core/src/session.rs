@@ -192,6 +192,7 @@ impl Browser {
             current: WorkspaceId(0),
             closed: Vec::new(),
             next_id: 1,
+            peek: None,
             prefs: session.preferences.repaired(),
             library: Library { bookmarks: library.bookmarks, visits: library.visits, zooms: library.zooms }.repaired(),
             window: session.window.filter(|w| w.scale.is_finite() && w.scale > 0.0),

@@ -73,7 +73,7 @@ fn divider(sidebar_w: f32, room: f32, t: &Theme) -> El {
         .child(el().w(1.0).h_full().fill(t.hairline))
 }
 
-fn page(s: &Shell, tab: &Tab, t: &Theme) -> El {
+pub fn page(s: &Shell, tab: &Tab, t: &Theme) -> El {
     let (kind, page) = match tab.location() {
         Location::Internal(page) => (page.title(), pages::view(*page, tab.private(), s, t)),
         Location::Web(url) => match (&tab.load, s.slot(tab.id())) {

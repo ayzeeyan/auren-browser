@@ -5,6 +5,7 @@
 //! everything while a menu is open, goes on to Rune untouched.
 
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 
 use auren_core::TabId;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -50,6 +51,8 @@ struct Mouse {
     held: Option<Target>,
     /// A press landed on a watched part, which then stays the page's until the pointer has left it.
     pressed_watched: bool,
+    /// When a page was last pressed with Shift down and Ctrl up.
+    shifted: Option<Instant>,
 }
 
 thread_local! {
@@ -274,6 +277,10 @@ fn button_or_move(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
                 mouse.pressed_watched = target.watched.iter().any(|r| within(r, point));
             });
         }
+        const SHIFT: usize = 0x04;
+        const CONTROL: usize = 0x08;
+        let shifted = message == WM_LBUTTONDOWN && w.0 & (SHIFT | CONTROL) == SHIFT;
+        MOUSE.with_borrow_mut(|mouse| mouse.shifted = shifted.then(Instant::now));
         (target.pressed)();
         if let Ok(controller) = target.page.cast::<ICoreWebView2Controller>() {
             // SAFETY: a live controller on its own thread.
@@ -290,6 +297,11 @@ fn button_or_move(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
         }
     }
     true
+}
+
+/// Whether a link that asks for a window now was pressed with Shift.
+pub fn shifted() -> bool {
+    MOUSE.with_borrow(|mouse| mouse.shifted.is_some_and(|at| at.elapsed() < Duration::from_millis(1500)))
 }
 
 /// Gives the keyboard to Auren's window if a page inside it has it.

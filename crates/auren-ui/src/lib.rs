@@ -7,6 +7,7 @@ mod finder;
 mod glyph;
 mod overlay;
 mod pages;
+mod peek;
 mod sidebar;
 mod stage;
 mod theme;
@@ -19,8 +20,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
     Arrangement, Browser, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Preferences,
-    Rest as Due, Reveal, SidebarMode, Signals, Step, Tab, TabId, ThemePreference, WindowFrame, WorkspaceId, read_html,
-    resolve, site, write_html,
+    Rest as Due, Reveal, SidebarMode, Signals, Step, Tab, TabId, ThemePreference, WindowFrame, WorkspaceId, clean_link,
+    read_html, resolve, site, write_html,
 };
 use rune::tok::motion;
 use rune::{
@@ -31,7 +32,7 @@ use rune::{
 pub use command::{Command, ZoomStep};
 pub use engine::{Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed, Process};
 use find::Find;
-use finder::Finder;
+use finder::{Finder, FinderMode};
 use overlay::{Menu, MenuKind, Overlay};
 use theme::Theme;
 
@@ -248,6 +249,10 @@ pub struct Shell {
     site_at: std::cell::Cell<f32>,
     /// Whether pages are blurred behind the sidebar as last drawn, and whether it is a dark one.
     frosted: std::cell::Cell<Option<bool>>,
+    /// Tabs in the order they were last in use, the current one first.
+    recent: Vec<TabId>,
+    /// Esc in a page is Auren's for now.
+    escape: bool,
     /// Only the page, over the whole screen.
     focus: bool,
     usage: Usage,
@@ -387,7 +392,49 @@ impl Shell {
         }
     }
 
+    /// Whether a tab can be put beside the current one, which takes one in the same workspace.
+    fn beside(&self, id: TabId) -> bool {
+        let workspace = self.browser.workspace();
+        id != workspace.active() && workspace.tabs().iter().any(|tab| tab.id() == id)
+    }
+
+    fn note_recent(&mut self) {
+        let active = self.browser.active();
+        if self.recent.first() != Some(&active) {
+            self.recent.retain(|&id| id != active && self.browser.tab(id).is_some());
+            self.recent.insert(0, active);
+        }
+    }
+
+    /// The page being peeked at.
+    fn peeking(&self) -> Option<TabId> {
+        self.browser.peeked().map(Tab::id)
+    }
+
+    /// Ends a peek whose tab has left the screen, or that has turned out to be a file.
+    fn settle_peek(&mut self) {
+        let from = self.browser.peeked_from();
+        let on_screen = |id| match self.browser.workspace().split() {
+            Some(split) => split.contains(id),
+            None => self.browser.active() == id,
+        };
+        let file = self.peeking().and_then(|id| self.pages.get(&id)).is_some_and(|page| page.became_file);
+        if from.is_some_and(|from| !on_screen(from)) || file {
+            self.browser.end_peek();
+        }
+    }
+
     fn apply(&mut self, command: Command, tx: &mut Tx) {
+        let peeking = self.peeking();
+        let command = match command {
+            Command::CloseActiveTab if peeking.is_some() => Command::ClosePeek,
+            Command::HideSidebar if peeking.is_some() && !self.reveal.shown() => Command::ClosePeek,
+            command => command,
+        };
+        // Whoever goes elsewhere in the tab is done with looking.
+        if matches!(command, Command::Open(_) | Command::ShowPage(_) | Command::PasteAndGo) {
+            self.browser.end_peek();
+        }
         // Whoever asks for a page wants to see it, not the sidebar it was asked from.
         let arrives = matches!(
             command,
@@ -406,6 +453,8 @@ impl Shell {
         );
         let b = &mut self.browser;
         let active = b.active();
+        // What is done to a page is done to the one on top.
+        let front = b.peeked().map_or(active, Tab::id);
         match command {
             Command::NewTab => drop(b.open_tab(Location::default())),
             Command::NewPrivateTab => drop(b.open_private_tab()),
@@ -460,37 +509,53 @@ impl Shell {
             Command::Open(location) => self.go(active, location),
             Command::OpenInNewTab(location) => drop(b.open_behind(active, location)),
             Command::ShowPage(page) => self.show_page(page),
-            Command::Back => match b.go_back(active) {
-                Some(Step::Engine) => self.with_engine(|engine| engine.back(active)),
-                Some(Step::Moved) => self.catch_up(active),
+            Command::Peek(location) => {
+                if location.is_web() && self.immersed.is_none() && b.peek(active, location).is_ok() {
+                    tx.motion(motion::SNAP);
+                }
+            }
+            Command::ClosePeek => {
+                b.end_peek();
+                tx.motion(motion::SNAP);
+            }
+            Command::KeepPeek => self.keep_peek(tx),
+            Command::Back => match b.go_back(front) {
+                Some(Step::Engine) => self.with_engine(|engine| engine.back(front)),
+                Some(Step::Moved) => self.catch_up(front),
                 // The page is made anew when the tabs are next matched with pages.
-                Some(Step::Reopened) => self.unload(active),
+                Some(Step::Reopened) => self.unload(front),
                 None => {}
             },
-            Command::Forward => match b.go_forward(active) {
-                Some(Step::Engine) => self.with_engine(|engine| engine.forward(active)),
-                Some(Step::Moved) => self.catch_up(active),
+            Command::Forward => match b.go_forward(front) {
+                Some(Step::Engine) => self.with_engine(|engine| engine.forward(front)),
+                Some(Step::Moved) => self.catch_up(front),
                 // The page is made anew when the tabs are next matched with pages.
-                Some(Step::Reopened) => self.unload(active),
+                Some(Step::Reopened) => self.unload(front),
                 None => {}
             },
             Command::Reload => {
-                if b.active_tab().location().is_web() {
-                    let failed = matches!(b.active_tab().load, Load::Failed(_));
-                    b.set_load(active, Load::Idle).ok();
+                if let Some(tab) = b.tab(front).filter(|tab| tab.location().is_web()) {
+                    let failed = matches!(tab.load, Load::Failed(_));
+                    b.set_load(front, Load::Idle).ok();
                     if failed {
-                        self.load(active);
+                        self.load(front);
                     } else {
-                        self.with_engine(|engine| engine.reload(active));
+                        self.with_engine(|engine| engine.reload(front));
                     }
                 }
             }
-            Command::Stop => self.with_engine(|engine| engine.stop(active)),
-            Command::Zoom(step) => self.zoom(active, step),
+            Command::Stop => self.with_engine(|engine| engine.stop(front)),
+            Command::Zoom(step) => self.zoom(front, step),
             Command::SetMuted(id, muted) => self.with_engine(|engine| engine.set_muted(id, muted)),
             Command::CopyAddress(id) => {
                 if let Some(tab) = b.tab(id) {
                     tx.copy(tab.location().url());
+                }
+            }
+            Command::CopyCleanAddress(id) => {
+                if let Some(tab) = b.tab(id) {
+                    let url = tab.location().url();
+                    tx.copy(clean_link(url).map_or(url.to_owned(), |(url, _)| url));
                 }
             }
             Command::Unload(id) => {
@@ -513,9 +578,9 @@ impl Shell {
                     s.focus_page();
                 }
             }),
-            Command::Print => self.with_page(active, |engine| engine.print(active)),
+            Command::Print => self.with_page(front, |engine| engine.print(front)),
             Command::Find => {
-                if self.pages.contains_key(&active) && b.active_tab().location().is_web() {
+                if self.pages.contains_key(&active) && b.active_tab().location().is_web() && peeking.is_none() {
                     match &mut self.find {
                         Some(find) if find.tab == active => {
                             find.edit.focused = true;
@@ -561,7 +626,7 @@ impl Shell {
             Command::EvenPanes => b.set_split_ratio(0.5),
 
             Command::ToggleBookmark => {
-                let tab = b.active_tab();
+                let tab = b.tab(front).unwrap_or(b.active_tab());
                 if tab.location().is_web() {
                     let (url, title) = (tab.location().url().to_owned(), tab.title().to_owned());
                     b.library.toggle_bookmark(&url, &title);
@@ -727,6 +792,11 @@ impl Shell {
                 tx.motion(motion::SNAP);
                 tx.focus(FINDER_INPUT, false);
             }
+            Command::QuickSwitch => {
+                self.overlay = Some(Overlay::Finder(Box::new(Finder::switch(self.recent.clone()))));
+                tx.motion(motion::SNAP);
+                tx.focus(FINDER_INPUT, false);
+            }
             Command::Dismiss => self.focus_page(),
 
             Command::CycleTheme => self.set_theme(self.browser.prefs.theme.next(), tx),
@@ -771,15 +841,39 @@ impl Shell {
         if arrives {
             self.reveal.dismiss(tx.clock());
         }
+        self.settle_peek();
         self.sync_pages();
         let typing = self.overlay.is_some() || self.rename.is_some() || self.finding() || self.enter_sidebar;
         if typing || !self.browser.active_tab().location().is_web() {
             self.with_engine(|engine| engine.unfocus());
+        } else if self.peeking() != peeking {
+            // One that has just been opened gets the keyboard once its page is there, and Esc until then.
+            match self.peeking() {
+                Some(_) => self.with_engine(|engine| engine.unfocus()),
+                None => self.focus_page(),
+            }
         } else if self.browser.active() != active {
             // As in any browser, a tab that was switched to has the keyboard.
             self.focus_page();
         }
         self.changed(tx);
+    }
+
+    fn keep_peek(&mut self, tx: &mut Tx) {
+        let Some(id) = self.browser.keep_peek() else { return };
+        // It was not in the history while it was only looked at.
+        if let Some(tab) = self.browser.tab(id).filter(|tab| tab.trust() != auren_core::Trust::Unknown) {
+            self.record_visit(tab.id());
+        }
+        tx.motion(motion::SNAP);
+    }
+
+    fn record_visit(&mut self, id: TabId) {
+        let Some(tab) = self.browser.tab(id).filter(|t| t.location().url().starts_with("http") && !t.private()) else {
+            return;
+        };
+        let (url, title) = (tab.location().url().to_owned(), tab.page_title().unwrap_or("").to_owned());
+        self.browser.library.record_visit(&url, &title, unix_now());
     }
 
     fn set_theme(&mut self, theme: ThemePreference, tx: &mut Tx) {
@@ -887,7 +981,7 @@ impl Shell {
         const TIMER: WakeKey = WakeKey::new(1);
         let before = self.reveal.shown();
         let changed = if self.sleek() && !self.focus && self.immersed.is_none() {
-            let busy = self.overlay.is_some();
+            let busy = self.overlay.is_some() || (self.peeking().is_some() && !before);
             let signals = Signals {
                 edge: self.over_edge,
                 panel: self.over_panel,
@@ -909,7 +1003,6 @@ impl Shell {
         if shown != before {
             // Nothing was pressed in this frame, so Rune has to be told that this is to be seen.
             tx.animated();
-            self.with_engine(|engine| engine.claim_escape(shown));
             if shown {
                 self.show_active(tx);
             }
@@ -1172,6 +1265,7 @@ impl Shell {
             None => vec![self.browser.active()],
         }
         .into_iter()
+        .chain(self.peeking())
         .filter(|&id| self.browser.tab(id).is_some_and(|t| t.location().is_web()))
         .collect()
     }
@@ -1239,7 +1333,8 @@ impl Shell {
         self.site_at.set(rt.presented("address").map_or(0.0, |(rect, _)| rect[0]));
         let place = |key| rt.presented(key).map(|(rect, _)| rect.map(|v| v * scale));
         let mut watched = Vec::new();
-        if self.sleek() && self.overlay.is_none() {
+        let peeking = self.peeking();
+        if self.sleek() && self.overlay.is_none() && peeking.is_none() {
             watched.extend(place(sidebar::EDGE));
             watched.extend(place(sidebar::FLOATING).filter(|_| self.reveal.shown()));
         }
@@ -1250,12 +1345,13 @@ impl Shell {
                 Some(Placed {
                     tab,
                     rect: draw.rect,
-                    live: !draw.inert && self.overlay.is_none(),
+                    live: !draw.inert && self.overlay.is_none() && peeking.is_none_or(|peek| peek == tab),
                     covered: draw.occluders.iter().map(|o| o.rect).collect(),
                     watched: watched.clone(),
-                    grip: !self.sleek() || draw.rect[0] > 1.0,
+                    grip: peeking.is_none() && (!self.sleek() || draw.rect[0] > 1.0),
                     clip: draw.rounded_clip.map(|clip| (clip.rect, clip.radii[0].max(clip.radii[1]))),
                     opacity: draw.opacity,
+                    above: peeking == Some(tab),
                 })
             })
             .collect();
@@ -1323,14 +1419,13 @@ impl Shell {
 
     /// Hands the keyboard back to the page once nothing of Auren's needs it.
     fn focus_page(&mut self) {
-        let id = self.browser.active();
-        if self.pages.contains_key(&id) && self.browser.active_tab().location().is_web() {
+        let id = self.peeking().unwrap_or(self.browser.active());
+        if self.pages.contains_key(&id) && self.browser.tab(id).is_some_and(|tab| tab.location().is_web()) {
             self.with_engine(|engine| engine.focus(id));
         }
     }
 
     fn engine_event(&mut self, id: TabId, event: EngineEvent, tx: &mut Tx) {
-        let now = unix_now();
         let b = &mut self.browser;
         // Late news of a tab that has closed finds nothing to change.
         match event {
@@ -1342,7 +1437,11 @@ impl Shell {
                 self.fit_zoom(id);
             }
             EngineEvent::Committed(url) => {
+                let first = b.tab(id).is_some_and(|tab| tab.trust() == auren_core::Trust::Unknown);
                 b.commit(id, &url).ok();
+                if first && self.peeking() == Some(id) && self.overlay.is_none() {
+                    self.focus_page();
+                }
                 if let Some(page) = self.pages.get_mut(&id) {
                     page.url = url;
                 }
@@ -1350,7 +1449,8 @@ impl Shell {
             }
             EngineEvent::Title(title) => {
                 b.set_title(id, &title).ok();
-                if let Some(tab) = b.tab(id).filter(|t| t.location().is_web() && !t.private()) {
+                let peek = b.peeked().is_some_and(|tab| tab.id() == id);
+                if let Some(tab) = b.tab(id).filter(|t| t.location().is_web() && !t.private() && !peek) {
                     let url = tab.location().url().to_owned();
                     b.library.retitle_visit(&url, &title);
                 }
@@ -1440,6 +1540,8 @@ impl Shell {
                             b.set_load(id, Load::Idle).ok();
                         }
                         self.downloads.push(download);
+                        self.settle_peek();
+                        self.sync_pages();
                     }
                 }
                 return;
@@ -1478,10 +1580,8 @@ impl Shell {
                 if fresh && scroll != [0, 0] {
                     self.with_engine(|engine| engine.scroll_to(id, scroll));
                 }
-                let b = &mut self.browser;
-                if let Some(tab) = b.tab(id).filter(|t| t.location().url().starts_with("http") && !t.private()) {
-                    let (url, title) = (tab.location().url().to_owned(), tab.page_title().unwrap_or("").to_owned());
-                    b.library.record_visit(&url, &title, now);
+                if self.peeking() != Some(id) {
+                    self.record_visit(id);
                 }
             }
             EngineEvent::Stopped => drop(b.set_load(id, Load::Idle)),
@@ -1491,17 +1591,28 @@ impl Shell {
             }
             EngineEvent::History { back, forward } => drop(b.set_engine_history(id, back, forward)),
             EngineEvent::OpenTab(url) => {
-                // Only a page from this PC may open another file on it.
-                let local = |url: &str| url.starts_with("file:");
-                let from_file = b.tab(id).is_some_and(|tab| local(tab.location().url()));
-                if let Some(location) = Location::from_url(&url)
-                    .filter(Location::is_web)
-                    .filter(|l| from_file || !local(&l.url().to_ascii_lowercase()))
-                    && let Ok(new) = b.open_behind(id, location)
+                let opener = b.peeked_from().filter(|_| b.peeked().is_some_and(|tab| tab.id() == id)).unwrap_or(id);
+                if let Some(location) = linked(b, id, &url)
+                    && let Ok(new) = b.open_behind(opener, location)
                 {
                     b.select_tab(new).ok();
+                    self.settle_peek();
                     self.sync_pages();
                 }
+            }
+            EngineEvent::Peek(url) => {
+                // From within a peek, it goes there in the peek.
+                if let Some(location) = linked(b, id, &url) {
+                    if self.peeking() == Some(id) {
+                        self.go(id, location);
+                    } else if self.browser.active() == id {
+                        self.run(Command::Peek(location), tx);
+                    }
+                }
+            }
+            EngineEvent::CopyClean(url) => {
+                tx.copy(clean_link(&url).map_or(url, |(url, _)| url));
+                return;
             }
             EngineEvent::Shortcut(command) => return self.run(command, tx),
             EngineEvent::Pressed => {
@@ -1519,6 +1630,15 @@ impl Shell {
         }
         self.changed(tx);
     }
+}
+
+/// Where a link in a tab's page may lead. Only a page from this PC may open another file on it.
+fn linked(b: &Browser, from: TabId, url: &str) -> Option<Location> {
+    let local = |url: &str| url.starts_with("file:");
+    let from_file = b.tab(from).is_some_and(|tab| local(tab.location().url()));
+    Location::from_url(url)
+        .filter(Location::is_web)
+        .filter(|location| from_file || !local(&location.url().to_ascii_lowercase()))
 }
 
 const FINDER_INPUT: &str = "finder-layer/finder/finder-field/finder-input";
@@ -1565,6 +1685,21 @@ fn on_key_capture(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
                 finder.step(step, &s.browser);
                 return true;
             }
+            // The key that opened the list goes on through it.
+            (Key::Command('a'), _) if event.mods.shift && finder.mode == FinderMode::Switch => {
+                finder.step(1, &s.browser);
+                return true;
+            }
+            (Key::Tab, _) if finder.mode == FinderMode::Switch => {
+                finder.step(if event.mods.shift { -1 } else { 1 }, &s.browser);
+                return true;
+            }
+            (Key::Enter, _) if event.mods.cmd && finder.mode == FinderMode::Switch => {
+                if let Some(id) = finder.chosen_tab(&s.browser).filter(|id| s.beside(*id)) {
+                    s.run(Command::SplitWith(id), tx);
+                }
+                return true;
+            }
             (Key::Command('v'), _) if event.mods.shift => {
                 s.run(Command::PasteAndGo, tx);
                 return true;
@@ -1600,6 +1735,10 @@ fn on_key_capture(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.reveal.shown() && event.key == Key::Escape && s.tab_drag.is_none() {
         s.run(Command::HideSidebar, tx);
+        return true;
+    }
+    if s.peeking().is_some() && event.key == Key::Escape {
+        s.run(Command::ClosePeek, tx);
         return true;
     }
     if s.finding() {
@@ -1682,11 +1821,17 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= s.follow_find();
+    s.note_recent();
     if s.immersed.is_some_and(|id| id != s.browser.active()) {
         s.immersed = None;
         tx.set_full_screen(false);
     }
     changed |= s.step_sidebar(now, tx);
+    let escape = s.reveal.shown() || s.peeking().is_some();
+    if s.escape != escape {
+        s.escape = escape;
+        s.with_engine(|engine| engine.claim_escape(escape));
+    }
     s.rest_pages(now, tx);
     if s.unsaved_since.is_some_and(|since| now - since >= SAVE_AFTER) {
         s.save();
@@ -1742,7 +1887,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     }
     if s.focus {
         let stage = stage::view(s, cx.window_size().0, 0.0, &t);
-        let root = row().w_full().h_full().fill(t.frame).child(stage);
+        let root = row().w_full().h_full().fill(t.frame).child(stage).children(peek::view(s, cx.window_size(), &t));
         return root.children(overlay::view(s, 0.0, cx.window_size().1, cx.chrome_insets(), &t));
     }
     let sidebar_w = sidebar::width(prefs);
@@ -1770,6 +1915,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         // The edge lies on top, or the panel arriving would take the pointer from it.
         root = root.children(s.reveal.mounted().then(|| sidebar::floating(s, height, &t))).child(sidebar::edge());
     }
+    root = root.children(peek::view(s, cx.window_size(), &t));
     match overlay::view(s, sidebar_w, cx.window_size().1, cx.chrome_insets(), &t) {
         Some(overlay) => root.child(overlay),
         None => root,

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use auren_core::{Location, TabId, Tracking};
+use auren_core::{Location, TabId, Tracking, clean_link};
 use auren_ui::{
     Command, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed, Process,
 };
@@ -801,6 +801,9 @@ impl Engine for WebView2 {
             ready.fit(rect);
             match (&self.scene, &ready.sheet) {
                 (Some(scene), Some(sheet)) => {
+                    if placed.above {
+                        scene.raise(sheet);
+                    }
                     let whole = [placed.rect[0], placed.rect[1], placed.rect[2], placed.rect[3]].map(f32::round);
                     scene.place(sheet, Some(Shape { rect: whole, clip: placed.clip, opacity: placed.opacity }));
                 }
@@ -1056,6 +1059,7 @@ fn start_find(core: &ICoreWebView2, text: &str) -> Result<()> {
 /// Connects what a page tells about itself beyond navigation. Each part is missing from runtimes
 /// older than it, and the rest work without.
 fn connect_extras(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) {
+    connect_menu(core, tab, shared).ok();
     connect_icon(core, tab, shared).ok();
     connect_sound(core, tab, shared).ok();
     connect_capture(core, tab, shared).ok();
@@ -1074,6 +1078,55 @@ fn refuse_other_programs(core: &ICoreWebView2) -> Result<()> {
     }));
     // SAFETY: a live page on its own thread, and `token` is a local.
     unsafe { core.cast::<ICoreWebView2_18>()?.add_LaunchingExternalUriScheme(&launching, &mut token) }
+}
+
+/// Adds what Auren can do with a link to the menu the runtime shows for it.
+fn connect_menu(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let shared = shared.clone();
+    let mut token = 0;
+    let asked = ContextMenuRequestedEventHandler::create(Box::new(move |core, args| {
+        let (Some(core), Some(args)) = (core, args) else { return Ok(()) };
+        let mut link = BOOL::default();
+        let mut url = PWSTR::null();
+        // SAFETY: live arguments on their own thread, writing to locals.
+        let (environment, items) = unsafe {
+            let target = args.ContextMenuTarget()?;
+            target.HasLinkUri(&mut link)?;
+            if !link.as_bool() {
+                return Ok(());
+            }
+            target.LinkUri(&mut url)?;
+            let environment = core.cast::<ICoreWebView2_2>()?.Environment()?.cast::<ICoreWebView2Environment9>()?;
+            (environment, args.MenuItems()?)
+        };
+        let url = take_pwstr(url);
+        if !Location::from_url(&url).is_some_and(|location| location.is_web()) {
+            return Ok(());
+        }
+        let mut offers = vec![("Peek link".to_owned(), EngineEvent::Peek(url.clone()))];
+        if let Some((_, names)) = clean_link(&url) {
+            // Says what will be missing.
+            offers.push((format!("Copy clean link (without {})", names.join(", ")), EngineEvent::CopyClean(url)));
+        }
+        for (index, (label, event)) in offers.into_iter().enumerate() {
+            let shared = shared.clone();
+            let chosen = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+                note(&shared, |s| s.events.push_back((tab, event.clone())));
+                Ok(())
+            }));
+            let mut token = 0;
+            // SAFETY: as above; the label outlives the call, and COM keeps the handler.
+            unsafe {
+                let kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND;
+                let item = environment.CreateContextMenuItem(&HSTRING::from(label), None, kind)?;
+                item.add_CustomItemSelected(&chosen, &mut token)?;
+                items.InsertValueAtIndex(index as u32, &item)?;
+            }
+        }
+        Ok(())
+    }));
+    // SAFETY: a live page on its own thread, and `token` is a local.
+    unsafe { core.cast::<ICoreWebView2_11>()?.add_ContextMenuRequested(&asked, &mut token) }
 }
 
 fn connect_icon(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
@@ -1474,7 +1527,8 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                     let mut url = PWSTR::null();
                     args.Uri(&mut url)?;
                     let url = take_pwstr(url);
-                    note(&events, |s| s.events.push_back((tab, EngineEvent::OpenTab(url))));
+                    let event = if input::shifted() { EngineEvent::Peek(url) } else { EngineEvent::OpenTab(url) };
+                    note(&events, |s| s.events.push_back((tab, event)));
                 }
                 Ok(())
             })),

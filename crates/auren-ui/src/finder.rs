@@ -2,7 +2,7 @@
 //! typing. Drawing it is `overlay`'s job.
 
 use auren_core::{
-    Browser, InternalPage, Location, SearchProvider, SidebarMode, ThemePreference, display_url, resolve, site,
+    Browser, InternalPage, Location, SearchProvider, SidebarMode, TabId, ThemePreference, display_url, resolve, site,
 };
 use rune::TextEdit;
 
@@ -13,6 +13,8 @@ use crate::glyph::Glyph;
 pub enum FinderMode {
     Address,
     Palette,
+    /// Tabs only, the last used first.
+    Switch,
 }
 
 pub struct Finder {
@@ -22,6 +24,8 @@ pub struct Finder {
     pub selected: Option<usize>,
     /// The text as of the last look, to notice typing.
     seen: String,
+    /// Tabs in the order they were last used, for switching.
+    recent: Vec<TabId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,18 +45,36 @@ impl Finder {
         let url = if current.is_new_tab() { "" } else { current.url() };
         let mut edit = TextEdit::new(url);
         edit.set_selection(0, url.len());
-        Self { mode: FinderMode::Address, edit, selected: None, seen: url.to_owned() }
+        Self { mode: FinderMode::Address, edit, selected: None, seen: url.to_owned(), recent: Vec::new() }
     }
 
     /// The address field already holding what was typed.
     pub fn typed(text: &str) -> Self {
         let mut edit = TextEdit::new(text);
         edit.set_selection(text.len(), text.len());
-        Self { mode: FinderMode::Address, edit, selected: Some(0), seen: text.to_owned() }
+        Self { mode: FinderMode::Address, edit, selected: Some(0), seen: text.to_owned(), recent: Vec::new() }
     }
 
     pub fn palette() -> Self {
-        Self { mode: FinderMode::Palette, edit: TextEdit::new(""), selected: Some(0), seen: String::new() }
+        Self {
+            mode: FinderMode::Palette,
+            edit: TextEdit::new(""),
+            selected: Some(0),
+            seen: String::new(),
+            recent: Vec::new(),
+        }
+    }
+
+    pub fn switch(recent: Vec<TabId>) -> Self {
+        Self { mode: FinderMode::Switch, recent, ..Self::palette() }
+    }
+
+    /// The tab that is chosen, if tabs are being switched between.
+    pub fn chosen_tab(&self, browser: &Browser) -> Option<TabId> {
+        match self.submit(browser)? {
+            Command::SelectTab(id) if self.mode == FinderMode::Switch => Some(id),
+            _ => None,
+        }
     }
 
     /// Typing starts the choice over at the best offer.
@@ -91,6 +113,7 @@ impl Finder {
         match self.mode {
             FinderMode::Address => address_offers(&self.edit.text, &query, self.selected.is_none(), browser),
             FinderMode::Palette => palette_offers(&query, browser),
+            FinderMode::Switch => switch_offers(&query, &self.recent, browser),
         }
     }
 }
@@ -164,6 +187,24 @@ fn tab_offers<'a>(query: &'a str, browser: &'a Browser) -> impl Iterator<Item = 
         })
 }
 
+/// Private tabs are listed only from a private one, and the others only from another.
+fn switch_offers(query: &str, recent: &[TabId], browser: &Browser) -> Vec<Offer> {
+    let private = browser.active_tab().private();
+    let mut offers: Vec<Offer> = tab_offers(query, browser)
+        .filter(|offer| {
+            let Command::SelectTab(id) = offer.command else { return false };
+            browser.tab(id).is_some_and(|tab| tab.private() == private)
+        })
+        .collect();
+    let used = |offer: &Offer| {
+        let Command::SelectTab(id) = offer.command else { return usize::MAX };
+        recent.iter().position(|&known| known == id).unwrap_or(usize::MAX)
+    };
+    offers.sort_by_key(|offer| (offer.rank, used(offer)));
+    offers.truncate(MOST);
+    offers
+}
+
 fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
     let active = browser.active();
     let workspace = browser.workspace();
@@ -186,6 +227,7 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
         1 => all.push(offer(Glyph::Close, "Close 1 duplicate tab", "", Command::CloseDuplicates)),
         n => all.push(offer(Glyph::Close, &format!("Close {n} duplicate tabs"), "", Command::CloseDuplicates)),
     }
+    all.push(offer(Glyph::Page, "Quick switch", "Ctrl Shift A", Command::QuickSwitch));
     if browser.can_reopen() {
         all.push(offer(Glyph::History, "Reopen closed tab", "Ctrl Shift T", Command::ReopenTab));
     }

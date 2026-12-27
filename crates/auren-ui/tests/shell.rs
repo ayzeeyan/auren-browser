@@ -1517,3 +1517,134 @@ fn the_workspace_menu_opens_under_its_row() {
         plain(&mut rt, Key::Escape);
     }
 }
+
+#[test]
+fn a_link_is_peeked_at_and_leaves_no_trace() {
+    let (mut rt, log, ids) = sleek();
+    let (tab, orders) = (ids[1], || std::mem::take(&mut log.borrow_mut().orders));
+    orders();
+    tell(&mut rt, &log, tab, EngineEvent::Peek("https://c.example/x".into()));
+    let peek = rt.state.browser().peeked().unwrap().id();
+    assert_eq!(orders(), [format!("navigate {} https://c.example/x", peek.get())]);
+    assert!(rt.find("peek").is_some());
+    assert_eq!(rt.state.browser().active(), tab);
+    tell(&mut rt, &log, peek, EngineEvent::Committed("https://c.example/y".into()));
+    tell(&mut rt, &log, peek, EngineEvent::Title("C".into()));
+    tell(&mut rt, &log, peek, EngineEvent::Finished);
+    assert_eq!(rt.state.browser().library.visits().count(), 0, "looking is not visiting");
+    // What is done to a page is done to this one.
+    orders();
+    ctrl(&mut rt, 'r');
+    assert_eq!(orders(), [format!("reload {}", peek.get())]);
+    // The edge is dead meanwhile.
+    rt.pointer_move(2.0, 400.0);
+    moment(&mut rt, 1.0);
+    assert!(rt.find("panel").is_none());
+    plain(&mut rt, Key::Escape);
+    assert!(rt.state.browser().peeked().is_none() && rt.find("peek").is_none());
+    assert_eq!(orders(), [format!("close {}", peek.get())]);
+    assert_eq!(rt.state.browser().all_tabs().count(), 2);
+
+    // Closing the tab closes the peek first, and leaving the tab ends it.
+    tell(&mut rt, &log, tab, EngineEvent::Peek("https://c.example/".into()));
+    ctrl(&mut rt, 'w');
+    assert_eq!((rt.state.browser().peeked(), rt.state.browser().all_tabs().count()), (None, 2));
+    tell(&mut rt, &log, tab, EngineEvent::Peek("https://c.example/".into()));
+    let first = ids[0];
+    rt.update(move |s: &mut Shell, tx| s.run(Command::SelectTab(first), tx));
+    rt.frame(FRAME);
+    assert!(rt.state.browser().peeked().is_none());
+    // Neither a page's own scheme nor a file on this PC.
+    for url in ["javascript:alert(1)", "file:///C:/x.html", "auren://settings"] {
+        tell(&mut rt, &log, first, EngineEvent::Peek(url.into()));
+        assert!(rt.state.browser().peeked().is_none(), "{url}");
+    }
+}
+
+#[test]
+fn a_kept_peek_keeps_its_page() {
+    let (mut rt, log, ids) = sleek();
+    tell(&mut rt, &log, ids[1], EngineEvent::Peek("https://c.example/".into()));
+    let peek = rt.state.browser().peeked().unwrap().id();
+    tell(&mut rt, &log, peek, EngineEvent::Committed("https://c.example/".into()));
+    log.borrow_mut().orders.clear();
+    click(&mut rt, "keep-peek");
+    assert!(log.borrow().orders.is_empty(), "neither closed nor loaded again: {:?}", log.borrow().orders);
+    assert_eq!((rt.state.browser().active(), rt.state.browser().all_tabs().count()), (peek, 3));
+    assert!(rt.state.has_page(peek));
+    assert_eq!(rt.state.browser().library.visits().count(), 1);
+    // A link that opens a tab from a peek ends it.
+    tell(&mut rt, &log, peek, EngineEvent::Peek("https://d.example/".into()));
+    let second = rt.state.browser().peeked().unwrap().id();
+    tell(&mut rt, &log, second, EngineEvent::OpenTab("https://e.example/".into()));
+    assert!(rt.state.browser().peeked().is_none() && !rt.state.has_page(second));
+    assert_eq!(url(&rt), "https://e.example/");
+}
+
+#[test]
+fn quick_switch_lists_the_last_used_first() {
+    let mut b = Browser::default();
+    b.navigate(b.active(), web("https://a.example")).unwrap();
+    b.open_tab(web("https://b.example"));
+    b.open_tab(web("https://c.example"));
+    let work = b.add_workspace("Work");
+    let ids: Vec<TabId> = b.workspace().tabs().iter().map(|t| t.id()).collect();
+    b.select_workspace(work).unwrap();
+    let far = b.active();
+    b.navigate(far, web("https://far.example")).unwrap();
+    let (mut rt, _) = with_engine(b);
+    for id in [ids[0], ids[2], ids[1]] {
+        rt.update(move |s: &mut Shell, tx| s.run(Command::SelectTab(id), tx));
+        rt.frame(FRAME);
+    }
+    // Twice is there and back.
+    ctrl_shift(&mut rt, 'a');
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.browser().active(), ids[2]);
+    ctrl_shift(&mut rt, 'a');
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.browser().active(), ids[1]);
+    // Pressing it again goes further back, and Esc leaves everything as it was.
+    ctrl_shift(&mut rt, 'a');
+    ctrl_shift(&mut rt, 'a');
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.browser().active(), ids[0]);
+    ctrl_shift(&mut rt, 'a');
+    plain(&mut rt, Key::Escape);
+    assert_eq!(rt.state.browser().active(), ids[0]);
+    assert!(rt.find("finder").is_none());
+    // Typing narrows it down at once, across workspaces.
+    ctrl_shift(&mut rt, 'a');
+    type_text(&mut rt, "far");
+    let elsewhere = Mods { cmd: true, ..Mods::default() };
+    press(&mut rt, Key::Enter, elsewhere);
+    assert!(rt.state.browser().workspace().split().is_none(), "only tabs of one workspace go side by side");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.browser().active(), far);
+    let first = ids[0];
+    rt.update(move |s: &mut Shell, tx| s.run(Command::SelectTab(first), tx));
+    rt.frame(FRAME);
+    ctrl_shift(&mut rt, 'a');
+    type_text(&mut rt, "c.ex");
+    press(&mut rt, Key::Enter, elsewhere);
+    assert!(rt.state.browser().workspace().split().is_some_and(|split| split.right == ids[2]));
+}
+
+#[test]
+fn quick_switch_keeps_private_tabs_to_themselves() {
+    let (mut rt, _) = with_tabs(2);
+    rt.update(|s: &mut Shell, tx| s.run(Command::NewPrivateTab, tx));
+    rt.frame(FRAME);
+    let private = rt.state.browser().active();
+    rt.update(|s: &mut Shell, tx| s.run(Command::Open(web("https://secret.example")), tx));
+    rt.frame(FRAME);
+    ctrl_shift(&mut rt, 'a');
+    assert!(rt.find("offer-0").is_none(), "no other private tab");
+    plain(&mut rt, Key::Escape);
+    rt.update(|s: &mut Shell, tx| s.run(Command::SelectIndex(0), tx));
+    rt.frame(FRAME);
+    ctrl_shift(&mut rt, 'a');
+    type_text(&mut rt, "secret");
+    plain(&mut rt, Key::Enter);
+    assert_ne!(rt.state.browser().active(), private);
+}

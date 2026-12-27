@@ -3,8 +3,8 @@
 use auren_ui::Command;
 use rune::{Key, KeyEvent, Mods};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_F5, VK_F11, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_OEM_COMMA,
-    VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
+    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_F5, VK_F6, VK_F11, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT,
+    VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB, VK_UP,
 };
 
 pub fn command(virtual_key: u32) -> Option<Command> {
@@ -27,10 +27,13 @@ fn key(virtual_key: u32, mods: Mods) -> Option<Key> {
     Some(match code {
         VK_LEFT => Key::Left,
         VK_RIGHT => Key::Right,
+        VK_UP => Key::Up,
+        VK_DOWN => Key::Down,
         VK_TAB => Key::Tab,
         VK_PRIOR => Key::PageUp,
         VK_NEXT => Key::PageDown,
         VK_F5 => Key::Function(5),
+        VK_F6 => Key::Function(6),
         VK_F11 => Key::Function(11),
         VK_OEM_PLUS => Key::Command('='),
         VK_OEM_MINUS => Key::Command('-'),

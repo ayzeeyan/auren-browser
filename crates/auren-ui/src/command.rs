@@ -42,6 +42,11 @@ pub enum Command {
     Open(Location),
     OpenInNewTab(Location),
     ShowPage(InternalPage),
+    /// Shows an address over the page without opening a tab for it.
+    Peek(Location),
+    ClosePeek,
+    /// Makes the page being peeked at a tab.
+    KeepPeek,
     Back,
     Forward,
     Reload,
@@ -49,6 +54,8 @@ pub enum Command {
     Zoom(ZoomStep),
     SetMuted(TabId, bool),
     CopyAddress(TabId),
+    /// Copies the address without what is known only to track who opens it.
+    CopyCleanAddress(TabId),
     /// Opens the address on the clipboard, or searches for what it says.
     PasteAndGo,
     /// Closes the page behind a tab until the tab is next selected.
@@ -125,6 +132,8 @@ pub enum Command {
     ToggleFocusMode,
     EditAddress,
     OpenPalette,
+    /// Lists tabs, the last used first.
+    QuickSwitch,
     Dismiss,
     // Preferences.
     CycleTheme,
@@ -151,7 +160,7 @@ pub enum ZoomStep {
 
 impl Command {
     /// Listed on the About page.
-    pub const SHORTCUTS: [(&'static str, &'static str); 27] = [
+    pub const SHORTCUTS: [(&'static str, &'static str); 30] = [
         ("Ctrl T", "New tab"),
         ("Ctrl Shift N", "New private tab"),
         ("Ctrl W", "Close tab"),
@@ -160,6 +169,9 @@ impl Command {
         ("Ctrl 1–8, 9", "Go to tab, last tab"),
         ("Ctrl L", "Edit address"),
         ("Ctrl K", "Command palette"),
+        ("Ctrl Shift A", "Quick switch between tabs"),
+        ("Shift click", "Peek at a link"),
+        ("Ctrl Shift O", "Open the peek as a tab"),
         ("Alt ←, Alt →", "Back, forward"),
         ("Ctrl R", "Reload"),
         ("Ctrl +, −, 0", "Zoom page"),
@@ -234,6 +246,8 @@ impl Command {
             (Key::Command('r'), _) => Self::Reload,
             (Key::Command('s'), true) => Self::SplitNew,
             (Key::Command('g'), true) => Self::GroupActive,
+            (Key::Command('a'), true) => Self::QuickSwitch,
+            (Key::Command('o'), true) => Self::KeepPeek,
             (Key::Command('='), _) | (Key::Command('+'), _) => Self::Zoom(ZoomStep::In),
             (Key::Command('-'), _) => Self::Zoom(ZoomStep::Out),
             (Key::Command('0'), false) => Self::Zoom(ZoomStep::Reset),

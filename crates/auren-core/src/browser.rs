@@ -35,6 +35,7 @@ pub(crate) struct Closed {
 /// - pinned tabs come before the rest;
 /// - a split names two different open tabs;
 /// - a group's tabs are unpinned neighbours, and it has at least one;
+/// - a peek was opened from a tab that is open;
 /// - ids are unique and never reused.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Browser {
@@ -42,6 +43,9 @@ pub struct Browser {
     pub(crate) current: WorkspaceId,
     pub(crate) closed: Vec<Closed>,
     pub(crate) next_id: u64,
+    /// A page looked at for a moment, and the tab it was opened from. It is in no workspace, so it is
+    /// neither listed nor saved.
+    pub(crate) peek: Option<(TabId, Tab)>,
     pub prefs: Preferences,
     pub library: Library,
     /// `None` until the window has been placed once.
@@ -55,6 +59,7 @@ impl Default for Browser {
             current: WorkspaceId(0),
             closed: Vec::new(),
             next_id: 1,
+            peek: None,
             prefs: Preferences::default(),
             library: Library::default(),
             window: None,
@@ -89,8 +94,9 @@ impl Browser {
         &workspace.tabs[workspace.index_of(workspace.active).unwrap_or(0)]
     }
 
+    /// An open tab, or the page being peeked at.
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
-        self.all_tabs().find(|tab| tab.id() == id)
+        self.all_tabs().chain(self.peeked()).find(|tab| tab.id() == id)
     }
 
     /// Every tab in every workspace.
@@ -105,6 +111,46 @@ impl Browser {
 
     pub fn can_reopen(&self) -> bool {
         !self.closed.is_empty()
+    }
+
+    // Peeking.
+
+    /// Looks at a page without opening a tab for it. It is private if `from` is.
+    pub fn peek(&mut self, from: TabId, location: Location) -> Result<TabId, NotFound> {
+        let (w, index) = self.locate(from)?;
+        let private = self.workspaces[w].tabs[index].private;
+        let id = self.issue_tab_id();
+        let mut tab = Tab::new(id, location);
+        tab.private = private;
+        self.peek = Some((from, tab));
+        Ok(id)
+    }
+
+    pub fn peeked(&self) -> Option<&Tab> {
+        self.peek.as_ref().map(|(_, tab)| tab)
+    }
+
+    /// The tab that the page being peeked at was opened from.
+    pub fn peeked_from(&self) -> Option<TabId> {
+        self.peek.as_ref().map(|(from, _)| *from)
+    }
+
+    pub fn end_peek(&mut self) {
+        self.peek = None;
+    }
+
+    /// Makes the page being peeked at a tab, next to the one it came from, and activates it. It keeps its
+    /// id, and with that its page.
+    pub fn keep_peek(&mut self) -> Option<TabId> {
+        let (from, mut tab) = self.peek.take()?;
+        let (w, index) = self.locate(from).ok()?;
+        let id = tab.id();
+        let workspace = &mut self.workspaces[w];
+        tab.group = workspace.tabs[index].group;
+        let index = (index + 1).max(workspace.pinned_len());
+        workspace.tabs.insert(index, tab);
+        self.select_tab(id).ok()?;
+        Some(id)
     }
 
     // Tabs.
@@ -344,6 +390,7 @@ impl Browser {
     pub fn forget_trails(&mut self) {
         self.closed.clear();
         self.workspaces.iter_mut().flat_map(|w| &mut w.tabs).for_each(Tab::forget_trail);
+        self.peek.iter_mut().for_each(|(_, tab)| tab.forget_trail());
     }
 
     /// Whether a tab's page may be paused and unloaded.
@@ -428,6 +475,7 @@ impl Browser {
         }
         let workspace = self.workspaces.remove(index);
         for (i, tab) in workspace.tabs.iter().enumerate() {
+            self.peek.take_if(|(from, _)| *from == tab.id());
             self.remember_closed(id, i, tab);
         }
         if self.current == id {
@@ -526,6 +574,14 @@ impl Browser {
                 }
             }
         }
+        if let Some((from, tab)) = &self.peek {
+            if self.locate(*from).is_err() {
+                return Err("a peek comes from an open tab");
+            }
+            if !ids.insert(tab.id().0) {
+                return Err("ids are unique");
+            }
+        }
         if ids.iter().any(|&id| id >= self.next_id) {
             return Err("ids are never reused");
         }
@@ -550,6 +606,9 @@ impl Browser {
     }
 
     pub(crate) fn tab_mut(&mut self, id: TabId) -> Result<&mut Tab, NotFound> {
+        if self.peeked().is_some_and(|tab| tab.id() == id) {
+            return self.peek.as_mut().map(|(_, tab)| tab).ok_or(NotFound);
+        }
         let (w, index) = self.locate(id)?;
         Ok(&mut self.workspaces[w].tabs[index])
     }
@@ -587,6 +646,7 @@ impl Browser {
     /// Removes a tab and restores every invariant around the gap.
     fn take_tab(&mut self, w: usize, index: usize) -> Tab {
         let tab = self.workspaces[w].tabs.remove(index);
+        self.peek.take_if(|(from, _)| *from == tab.id());
         if self.workspaces[w].tabs.is_empty() {
             let id = self.issue_tab_id();
             self.workspaces[w].tabs.push(Tab::new(id, Location::default()));

@@ -425,7 +425,7 @@ fn row_of_icons(icons: impl Iterator<Item = El>) -> El {
     row().key("inside").gap(5.0).center_y().shrink_by(0.0).children(icons)
 }
 
-fn site_icon(tab: &Tab, s: &Shell, active: bool, t: &Theme) -> El {
+pub fn site_icon(tab: &Tab, s: &Shell, active: bool, t: &Theme) -> El {
     if tab.private() {
         return glyph(Glyph::Private, if active { t.text } else { t.muted });
     }

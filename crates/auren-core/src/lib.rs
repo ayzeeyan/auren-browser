@@ -21,7 +21,7 @@ pub use bookmarks::{read_html, write_html};
 pub use browser::{Browser, NotFound};
 pub use group::{Arrangement, Group, GroupId, Row};
 pub use library::{Bookmark, Library, Visit};
-pub use location::{InternalPage, Location, SearchProvider, display_url, resolve, site};
+pub use location::{InternalPage, Location, SearchProvider, clean_link, display_url, resolve, site};
 pub use prefs::{
     Appearance, Dwell, Layout, Material, Memory, Motion, Preferences, SidebarMode, Startup, ThemePreference, Tracking,
     WindowFrame,

@@ -1,15 +1,15 @@
 //! What floats above the window: the finder, menus and confirmations. One at a time.
 
-use auren_core::{Browser, GroupId, InternalPage, Material, SidebarMode, TabId, Workspace, WorkspaceId};
+use auren_core::{Browser, GroupId, InternalPage, Material, SidebarMode, Tab, TabId, Workspace, WorkspaceId};
 use rune::{Align, ChromeInsets, El, ScrollSpec, Side, TextEdit, Tx, col, el, row, text};
 
 use crate::command::{Command, ZoomStep};
 use crate::finder::{Finder, FinderMode};
 use crate::glyph::{Glyph, glyph};
 use crate::theme::{BODY, GUTTER, HEADING, INPUT, LABEL, RADIUS, SMALL, STRONG, TOOLBAR_H, Theme};
-use crate::widgets::{button, field, hairline, keys, overlay, runs};
+use crate::widgets::{button, field, hairline, keys, overlay, row_button, runs};
 use crate::{Shell, sidebar, toolbar};
-use auren_core::site;
+use auren_core::{clean_link, site};
 
 pub enum Overlay {
     Finder(Box<Finder>),
@@ -110,6 +110,7 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
     ];
     if tab.location().is_web() {
         items.push(MenuItem::new("Copy address", Command::CopyAddress(id)));
+        items.extend(clean_item(id, tab.location().url()));
     }
     if let Some(muted) = muted {
         items.push(MenuItem::new(if muted { "Unmute" } else { "Mute" }, Command::SetMuted(id, !muted)));
@@ -196,10 +197,18 @@ fn group_items(id: GroupId, b: &Browser) -> Vec<MenuItem> {
     items
 }
 
+/// Offers an address without its trackers, saying which would go.
+fn clean_item(id: TabId, url: &str) -> Option<MenuItem> {
+    let (_, names) = clean_link(url)?;
+    let shown = if names.len() > 2 { format!("{} and {} more", names[0], names.len() - 1) } else { names.join(", ") };
+    Some(MenuItem::new(format!("Copy without {shown}"), Command::CopyCleanAddress(id)))
+}
+
 fn site_items(b: &Browser) -> Vec<MenuItem> {
     let tab = b.active_tab();
     let id = tab.id();
     let mut items = vec![MenuItem::new("Copy address", Command::CopyAddress(id)).divided()];
+    items.extend(clean_item(id, tab.location().url()));
     if tab.view.zoom != 100 {
         items.push(MenuItem::new(format!("Zoom {}%. Reset", tab.view.zoom), Command::Zoom(ZoomStep::Reset)));
     }
@@ -271,7 +280,7 @@ pub fn view(s: &Shell, sidebar_w: f32, height: f32, insets: ChromeInsets, t: &Th
                 FinderMode::Address if beside => (None, y + TOOLBAR_H - 6.0),
                 FinderMode::Address if s.sleek() && !s.focus => (None, 96.0),
                 FinderMode::Address => (None, 1.0),
-                FinderMode::Palette => (Some(t.scrim), 96.0),
+                FinderMode::Palette | FinderMode::Switch => (Some(t.scrim), 96.0),
             };
             let mut layer = layer()
                 .key("finder-layer")
@@ -281,7 +290,7 @@ pub fn view(s: &Shell, sidebar_w: f32, height: f32, insets: ChromeInsets, t: &Th
                 .child({
                     let line = row().w_full().items_start();
                     let line = if beside { line } else { line.justify_center() };
-                    line.child(finder_card(finder, &s.browser, t))
+                    line.child(finder_card(finder, s, t))
                 });
             if let Some(scrim) = scrim {
                 layer = layer.fill(scrim);
@@ -306,10 +315,12 @@ fn finder_edit(s: &mut Shell) -> Option<&mut TextEdit> {
     }
 }
 
-fn finder_card(finder: &Finder, b: &Browser, t: &Theme) -> El {
+fn finder_card(finder: &Finder, s: &Shell, t: &Theme) -> El {
+    let b = &s.browser;
     let (label, hint) = match finder.mode {
         FinderMode::Address => ("Address", format!("Search {} or enter an address", b.prefs.search.name())),
         FinderMode::Palette => ("Command palette", "Search commands and tabs".to_owned()),
+        FinderMode::Switch => ("Quick switch", "Go to a tab".to_owned()),
     };
     let input = row()
         .key("finder-field")
@@ -340,6 +351,9 @@ fn finder_card(finder: &Finder, b: &Browser, t: &Theme) -> El {
             col().key("offers").role("listbox").label("Suggestions").w_full().padding(6.0).gap(1.0),
             |list, (i, offer)| {
                 let chosen = finder.selected == Some(i);
+                if let (FinderMode::Switch, Command::SelectTab(id)) = (finder.mode, &offer.command) {
+                    return list.children(b.tab(*id).map(|tab| switch_row(tab, s, i, chosen, t)));
+                }
                 let mut item = row()
                     .key(format!("offer-{i}"))
                     .role("option")
@@ -361,12 +375,72 @@ fn finder_card(finder: &Finder, b: &Browser, t: &Theme) -> El {
             },
         );
         card = card.child(hairline(t)).child(list);
-    } else if finder.mode == FinderMode::Palette {
+        if finder.mode == FinderMode::Switch {
+            let hint = "Enter to go there. Ctrl Enter to open it beside this tab.";
+            card = card.child(hairline(t)).child(
+                row().w_full().h(32.0).px(16.0).center_y().child(text(hint).font(SMALL).color(t.muted).truncate()),
+            );
+        }
+    } else if finder.mode == FinderMode::Switch && finder.edit.text.trim().is_empty() {
+        card = card
+            .child(hairline(t))
+            .child(row().px(16.0).h(48.0).center_y().child(text("No other tab is open").font(LABEL).color(t.muted)));
+    } else if finder.mode != FinderMode::Address {
         card = card
             .child(hairline(t))
             .child(row().px(16.0).h(48.0).center_y().child(text("Nothing matches").font(LABEL).color(t.muted)));
     }
     card
+}
+
+/// A tab to switch to: whose page it is, where it is kept, and whether it can be heard.
+fn switch_row(tab: &Tab, s: &Shell, i: usize, chosen: bool, t: &Theme) -> El {
+    let id = tab.id();
+    let home = s.browser.workspaces().iter().find(|w| w.tabs().iter().any(|tab| tab.id() == id));
+    let several = s.browser.workspaces().len() > 1;
+    let place = home.filter(|_| several).map(|w| {
+        row()
+            .gap(6.0)
+            .center_y()
+            .shrink_by(0.0)
+            .max_w(150.0)
+            .child(el().size(8.0, 8.0).radius(4.0).fill(t.workspace(w.accent())))
+            .child(text(w.name().to_owned()).font(SMALL).color(t.muted).truncate())
+    });
+    let sound = s.pages.get(&id).filter(|page| page.playing).map(|page| {
+        let (label, icon) = if page.muted { ("Muted", Glyph::Muted) } else { ("Playing sound", Glyph::Sound) };
+        el().role("img").label(label).child(glyph(icon, t.accent))
+    });
+    let url = tab.location().url();
+    let host = if tab.location().is_web() { site(url) } else { "" };
+    let beside = s.beside(id).then(|| {
+        let label = format!("Open {} beside this tab", tab.title());
+        row_button("beside", label, Glyph::Split, t.muted, Command::SplitWith(id), t)
+            .help("Open beside this tab")
+            .group_opacity(if chosen { 1.0 } else { 0.0 }, 1.0)
+    });
+    let item = row()
+        .key(format!("offer-{i}"))
+        .role("option")
+        .label(tab.title().to_owned())
+        .a11y_selected(chosen)
+        .w_full()
+        .h(38.0)
+        .pl(10.0)
+        .pr(6.0)
+        .gap(10.0)
+        .center_y()
+        .radius(RADIUS)
+        .press(t.press)
+        .on_press(runs(Command::SelectTab(id)))
+        .hover_group()
+        .child(sidebar::site_icon(tab, s, chosen, t))
+        .child(text(tab.title().to_owned()).font(LABEL).color(t.text).shrink().truncate())
+        .child(text(host.to_owned()).font(SMALL).color(t.muted).grow(1.0).min_w(0.0).truncate())
+        .children(sound)
+        .children(place)
+        .children(beside);
+    if chosen { item.fill(t.press) } else { item.hover(t.hover) }
 }
 
 const ROW: f32 = 34.0;
