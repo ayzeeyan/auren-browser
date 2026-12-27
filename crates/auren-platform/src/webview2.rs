@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
 
 use auren_core::{Location, TabId, Tracking, clean_link};
 use auren_ui::{
@@ -85,7 +86,7 @@ type ProfileOrder = Box<dyn FnOnce(&ICoreWebView2Profile)>;
 #[derive(Default)]
 struct Shared {
     /// Downloads in progress, which keeps them going and lets them be cancelled.
-    downloads: HashMap<u64, ICoreWebView2DownloadOperation>,
+    downloads: HashMap<u64, Going>,
     next_download: u64,
     /// The profile every page shares that is not private, while there is such a page.
     profile: Option<ICoreWebView2Profile>,
@@ -613,7 +614,7 @@ impl Engine for WebView2 {
     }
 
     fn cancel_download(&mut self, id: u64) {
-        let download = self.shared.borrow().downloads.get(&id).cloned();
+        let download = self.shared.borrow().downloads.get(&id).map(|going| going.operation.clone());
         if let Some(download) = download {
             // SAFETY: a live download on its own thread.
             unsafe { download.Cancel().ok() };
@@ -621,7 +622,7 @@ impl Engine for WebView2 {
     }
 
     fn pause_download(&mut self, id: u64) {
-        let download = self.shared.borrow().downloads.get(&id).cloned();
+        let download = self.shared.borrow().downloads.get(&id).map(|going| going.operation.clone());
         if let Some(download) = download {
             // SAFETY: a live download on its own thread.
             unsafe { download.Pause().ok() };
@@ -629,7 +630,7 @@ impl Engine for WebView2 {
     }
 
     fn resume_download(&mut self, id: u64) {
-        let download = self.shared.borrow().downloads.get(&id).cloned();
+        let download = self.shared.borrow().downloads.get(&id).map(|going| going.operation.clone());
         if let Some(download) = download {
             // SAFETY: a live download on its own thread.
             unsafe { download.Resume().ok() };
@@ -844,6 +845,19 @@ impl Engine for WebView2 {
     }
 
     fn poll(&mut self) -> Vec<(TabId, EngineEvent)> {
+        let mut shared = self.shared.borrow_mut();
+        let Shared { downloads, events, .. } = &mut *shared;
+        for (&id, going) in downloads {
+            if going.stalled.take_if(|since| since.elapsed() >= GIVES_UP).is_some()
+                && let Ok((download, true)) = describe(&going.operation, id)
+            {
+                events.push_back((
+                    going.tab,
+                    EngineEvent::Download(Download { state: DownloadState::Failed, ..download }),
+                ));
+            }
+        }
+        drop(shared);
         self.advance();
         let mut events = std::mem::take(&mut self.shared.borrow_mut().events);
         match self.picture.as_ref().map(Receiver::try_recv) {
@@ -1246,6 +1260,20 @@ fn connect_find(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) 
     }
 }
 
+/// A download that can still go on.
+struct Going {
+    operation: ICoreWebView2DownloadOperation,
+    tab: TabId,
+    url: String,
+    /// Some of it has come.
+    begun: bool,
+    /// Since when it has been broken off with nothing to show for it.
+    stalled: Option<Instant>,
+}
+
+/// How long the runtime has to go on with a download that broke off. It never says that it gave up.
+const GIVES_UP: Duration = Duration::from_secs(10);
+
 fn connect_downloads(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
     let core = core.cast::<ICoreWebView2_4>()?;
     let shared = shared.clone();
@@ -1259,10 +1287,25 @@ fn connect_downloads(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Share
             // Auren lists downloads itself. The runtime still picks a free name and screens files.
             args.SetHandled(true)?;
             let id = {
+                let mut url = PWSTR::null();
+                download.Uri(&mut url)?;
+                let url = take_pwstr(url);
                 let mut shared = shared.borrow_mut();
-                shared.next_download += 1;
-                let id = shared.next_download;
-                shared.downloads.insert(id, download.clone());
+                // A server that cannot go on from where it broke off is asked again from the start, as a
+                // new download. The old one is never said to have ended: it only has nothing any more. This
+                // can happen twice over for one break, with a download that never begins in between.
+                let old = shared.downloads.iter().find(|(_, old)| {
+                    let mut received = 0;
+                    old.tab == tab
+                        && old.url == url
+                        && old.begun
+                        && old.operation.BytesReceived(&mut received).is_ok()
+                        && received == 0
+                });
+                let begun = old.is_some();
+                let id = old.map(|(id, _)| *id).unwrap_or(shared.next_download + 1);
+                shared.next_download = shared.next_download.max(id);
+                shared.downloads.insert(id, Going { operation: download.clone(), tab, url, begun, stalled: None });
                 id
             };
             report(&download, id, tab, &shared)?;
@@ -1286,8 +1329,8 @@ fn connect_downloads(core: &ICoreWebView2, tab: TabId, shared: &Rc<RefCell<Share
     unsafe { core.add_DownloadStarting(&starting, &mut token) }
 }
 
-/// Tells Auren how a download stands, and lets go of it once it has ended.
-fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+/// How a download stands, and whether it has been broken off and has nothing.
+fn describe(d: &ICoreWebView2DownloadOperation, id: u64) -> Result<(Download, bool)> {
     let (mut path, mut url) = (PWSTR::null(), PWSTR::null());
     let (mut received, mut total) = (0, 0);
     let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
@@ -1311,7 +1354,8 @@ fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: TabId, shared: &Rc<R
         _ if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED => DownloadState::Cancelled,
         _ => DownloadState::Failed,
     };
-    let event = Download {
+    let broken = state == DownloadState::Running && received == 0 && reason != Default::default();
+    let download = Download {
         id,
         path: PathBuf::from(take_pwstr(path)),
         url: take_pwstr(url),
@@ -1320,10 +1364,32 @@ fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: TabId, shared: &Rc<R
         state,
         resumable: resumable.as_bool() && matches!(state, DownloadState::Paused | DownloadState::Failed),
     };
-    let over = !event.resumable && !matches!(state, DownloadState::Running | DownloadState::Paused);
+    Ok((download, broken))
+}
+
+/// Tells Auren how a download stands, and lets go of it once it has ended.
+fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: TabId, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let (event, broken) = describe(d, id)?;
+    // One that has begun again is spoken for by the new one.
+    if shared.borrow().downloads.get(&id).is_none_or(|going| going.operation != *d) {
+        return Ok(());
+    }
+    let begun = event.received > 0;
+    let over = !event.resumable && !matches!(event.state, DownloadState::Running | DownloadState::Paused);
+    let waker = shared.borrow().waker.clone().filter(|_| broken);
+    if let Some(waker) = waker {
+        // Looked at again then, in `poll`.
+        std::thread::spawn(move || {
+            std::thread::sleep(GIVES_UP + Duration::from_millis(100));
+            waker();
+        });
+    }
     note(shared, |s| {
         if over {
             s.downloads.remove(&id);
+        } else if let Some(going) = s.downloads.get_mut(&id) {
+            going.begun |= begun;
+            going.stalled = broken.then(Instant::now);
         }
         s.events.push_back((tab, EngineEvent::Download(event)));
     });

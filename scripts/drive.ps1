@@ -6,6 +6,7 @@
 #   size:W,H   click:X,Y   middle:X,Y   right:X,Y   hover:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
 #   drag:X1,Y1,X2,Y2
 #   crash (ends the engine's main process, as a crash would)
+#   close (asks the window to close, as its button does)
 #   press:NAME (a button in one of the engine's own prompts)
 #   ctrl:K     shift:K (Ctrl and Shift)   key:VIRTUAL_KEY   wait:SECONDS   minimize   restore
 #   point:X,Y[,MS] (moves the real pointer, puts it back at the end, and takes one more picture after MS)
@@ -243,6 +244,7 @@ try {
                     Where-Object { $_.CommandLine -like "*auren-drive-$PID*" -and $_.CommandLine -notlike '*--type=*' } |
                     ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
             }
+            'close' { [void][Drive]::PostMessage($window, 0x10, [IntPtr]0, [IntPtr]0) }
             'minimize' { [void][Drive]::ShowWindow($window, 6) }
             'restore' { [void][Drive]::ShowWindow($window, 9) }
             'front' { if (-not [Drive]::Front($window)) { Write-Warning 'Auren is not the window in use.' } }
@@ -268,6 +270,7 @@ try {
         [Drive]::Shot($window, "$out\$Name-$index.png")
     }
     Copy-Item "$data\session.json" "$out\$Name-session.json"
+    Copy-Item "$data\library.json" "$out\$Name-library.json" -ErrorAction SilentlyContinue
     Copy-Item "$data\icons.bin" "$out\$Name-icons.bin" -ErrorAction SilentlyContinue
 }
 finally {
