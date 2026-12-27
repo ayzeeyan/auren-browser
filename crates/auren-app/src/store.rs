@@ -1,4 +1,4 @@
-//! The profile on disk: two JSON files, each replaced whole.
+//! The profile on disk: two JSON files and the icons of sites, each replaced whole.
 //!
 //! Writing goes to a temporary file that is flushed and then renamed over the old one, on a thread
 //! of its own, so a crash leaves the old file or the new one and the interface never waits. A file
@@ -11,15 +11,18 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 
 use auren_core::{Browser, LibraryFile, SessionFile};
+use auren_ui::Icon;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 const SESSION: &str = "session.json";
 const LIBRARY: &str = "library.json";
+const ICONS: &str = "icons.bin";
 
 pub struct Store {
     session: Written,
     library: Written,
+    icons: PathBuf,
     writer: Option<(Sender<Job>, JoinHandle<()>)>,
 }
 
@@ -57,6 +60,7 @@ impl Store {
         let store = Self {
             session: Written { path: session_path, last: Vec::new() },
             library: Written { path: library_path, last: Vec::new() },
+            icons: dir.join(ICONS),
             writer: Some((sender, writer)),
         };
         Ok((store, Browser::restore(session, library)))
@@ -73,6 +77,62 @@ impl auren_ui::Store for Store {
     fn save(&mut self, browser: &Browser) {
         self.write(browser);
     }
+
+    fn save_icons(&mut self, icons: &[(&str, &Icon)]) {
+        if let Some((sender, _)) = &self.writer {
+            sender.send((self.icons.clone(), encode_icons(icons))).ok();
+        }
+    }
+}
+
+/// Icons are only a convenience, so a file that makes no sense counts as empty.
+pub fn icons(dir: &Path) -> Vec<(String, Icon)> {
+    decode_icons(&fs::read(dir.join(ICONS)).unwrap_or_default())
+}
+
+/// The first bytes of the file, with its version.
+const MARK: &[u8] = b"auren icons 1\n";
+/// The most icons kept, and the longest side of one.
+const MOST_ICONS: usize = 256;
+const LARGEST_ICON: u32 = 64;
+
+/// For each: the length of the site's name, its name, width, height and pixels.
+fn encode_icons(icons: &[(&str, &Icon)]) -> Vec<u8> {
+    let mut out = MARK.to_vec();
+    let fits = |icon: &Icon| icon.width <= LARGEST_ICON && icon.height <= LARGEST_ICON;
+    for (site, icon) in icons.iter().filter(|(site, icon)| site.len() < 256 && fits(icon)).take(MOST_ICONS) {
+        out.push(site.len() as u8);
+        out.extend(site.as_bytes());
+        out.extend([icon.width as u8, icon.height as u8]);
+        out.extend(&icon.rgba);
+    }
+    out
+}
+
+fn decode_icons(bytes: &[u8]) -> Vec<(String, Icon)> {
+    let mut out = Vec::new();
+    let Some(mut rest) = bytes.strip_prefix(MARK) else { return out };
+    let mut take = |len: usize| {
+        let (taken, left) = rest.split_at_checked(len)?;
+        rest = left;
+        Some(taken)
+    };
+    let mut next = || {
+        let len = take(1)?[0];
+        let site = String::from_utf8(take(len.into())?.to_vec()).ok()?;
+        let size = take(2)?;
+        let (width, height) = (u32::from(size[0]), u32::from(size[1]));
+        if !(1..=LARGEST_ICON).contains(&width) || !(1..=LARGEST_ICON).contains(&height) {
+            return None;
+        }
+        Some((site, Icon { width, height, rgba: take((width * height * 4) as usize)?.to_vec() }))
+    };
+    while out.len() < MOST_ICONS
+        && let Some(icon) = next()
+    {
+        out.push(icon);
+    }
+    out
 }
 
 impl Drop for Store {
@@ -174,6 +234,18 @@ mod tests {
             assert_eq!(browser.check(), Ok(()));
             assert_eq!(fs::read_to_string(dir.0.join("session.unreadable")).unwrap(), content);
         }
+    }
+
+    #[test]
+    fn icons_come_back_and_a_damaged_file_is_harmless() {
+        let icon = Icon { width: 2, height: 1, rgba: vec![1, 2, 3, 4, 5, 6, 7, 8] };
+        let bytes = encode_icons(&[("a.example", &icon), ("b.example", &icon)]);
+        let all = vec![("a.example".to_owned(), icon.clone()), ("b.example".to_owned(), icon)];
+        assert_eq!(decode_icons(&bytes), all);
+        for len in 0..bytes.len() {
+            assert!(all.starts_with(&decode_icons(&bytes[..len])));
+        }
+        assert!(decode_icons(b"auren icons 1\n\x01a\xff\xff").is_empty());
     }
 
     #[test]

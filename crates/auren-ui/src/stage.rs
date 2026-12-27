@@ -100,7 +100,11 @@ fn no_engine(url: &str, t: &Theme) -> El {
     notice(
         Glyph::Globe,
         "Web pages aren’t available".to_owned(),
-        format!("Auren found no web engine on this PC, so it can’t show {}.", display_url(url)),
+        format!(
+            "Auren can’t show {} without the Microsoft Edge WebView2 Runtime, which this PC doesn’t have. It is free \
+             from Microsoft. Install it and start Auren again.",
+            display_url(url)
+        ),
         t,
     )
 }

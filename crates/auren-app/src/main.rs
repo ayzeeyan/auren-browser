@@ -9,6 +9,9 @@ use auren_core::Browser;
 use auren_ui::{Opening, Shell};
 
 fn main() {
+    // The one build.rs puts in the executable.
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
     // Opened first, because the profile says where the window goes.
     let (mut browser, store) = profile();
     if std::env::var_os("AUREN_BENCH_SOLID").is_some() {
@@ -18,7 +21,9 @@ fn main() {
     let opening = browser.window.map_or_else(|| Opening::Centered(auren_platform::work_area()), Opening::At);
     let init = move || {
         let engine = store::data_dir().and_then(|dir| auren_platform::engine(&dir.join("WebView2")));
-        Shell::new(browser, store, engine)
+        let mut shell = Shell::new(browser, store, engine);
+        shell.set_icons(store::data_dir().map(|dir| store::icons(&dir)).unwrap_or_default());
+        shell
     };
     let app = auren_ui::app(init, opening, glass);
     let app = match std::env::var_os("AUREN_BENCH") {

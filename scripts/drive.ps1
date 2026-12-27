@@ -17,6 +17,7 @@ param(
     [string]$Steps = '',
     [string]$Session,   # a session.json to start from, instead of -Urls
     [string]$Library,   # a library.json with history and bookmarks
+    [string]$Icons,     # an icons.bin with the icons of sites; each run leaves its own in artifacts\drive
     [switch]$Release,
     [string]$Exe,       # another copy of auren.exe, such as a packaged one
     [int]$Pause = 3     # seconds after each step
@@ -159,6 +160,7 @@ function Press([string]$name) {
 }
 [void][Drive]::SetProcessDpiAwarenessContext([IntPtr](-4))
 
+if ($Icons) { Copy-Item $Icons "$data\icons.bin" }
 if ($Library) { Copy-Item $Library "$data\library.json" }
 if ($Session) { Copy-Item $Session "$data\session.json" }
 else {
@@ -211,6 +213,7 @@ try {
         [Drive]::Shot($window, "$out\$Name-$index.png")
     }
     Copy-Item "$data\session.json" "$out\$Name-session.json"
+    Copy-Item "$data\icons.bin" "$out\$Name-icons.bin" -ErrorAction SilentlyContinue
 }
 finally {
     [void][Drive]::PostMessage($window, 0x10, [IntPtr]0, [IntPtr]0)

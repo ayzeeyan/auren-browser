@@ -14,7 +14,7 @@ use crate::glyph::{Glyph, glyph, mark};
 use crate::sidebar::tab_count;
 use crate::theme::{BODY, CLOCK, COLUMN_W, HEADING, INPUT, LABEL, MONOGRAM, RADIUS, SMALL, STRONG, TITLE, Theme};
 use crate::widgets::{button, field, hairline, row_button, runs, segmented, toggle};
-use crate::{Rest, Retitled, Shell};
+use crate::{Rest, Retitled, Shell, SiteIcon};
 
 /// History rows drawn at once. Older visits are still found by typing in the filter.
 const MOST_VISITS: usize = 150;
@@ -112,7 +112,7 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
         .filter_map(|b| Some((b, Location::from_url(&b.url)?)))
         .take(FAVOURITES)
         .enumerate()
-        .map(|(i, (b, location))| favourite(i, b, location, t))
+        .map(|(i, (b, location))| favourite(i, b, location, s.site_icon(&b.url), t))
         .collect();
     let some = !favourites.is_empty();
     if some {
@@ -132,10 +132,9 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
         }
     }
     if !recent.is_empty() {
-        let rows = recent
-            .into_iter()
-            .enumerate()
-            .map(|(i, (v, location))| link_row(format!("recent-{i}"), Glyph::History, &v.title, &v.url, location, t));
+        let rows = recent.into_iter().enumerate().map(|(i, (v, location))| {
+            link_row(format!("recent-{i}"), site_mark(s, &v.url, Glyph::History, t), &v.title, &v.url, location, t)
+        });
         let list = col().key("recent").w_full().mt(24.0).padding(6.0).radius(14.0).children(rows);
         let list = if s.picture.is_some() { list.fill(t.stage.alpha(0.82)) } else { list };
         column = column.child(list);
@@ -160,10 +159,10 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
                 .child(whole().key("veil").fill(t.stage.alpha(if t.dark { 0.42 } else { 0.55 })))
         }
         // Light from above in the workspace's colour. It is drawn once, not animated.
-        None if t.glows => {
+        // Light themes go without: so pale a slope shows as rings.
+        None if t.glows && t.dark => {
             let light = t.workspace(s.browser.workspace().accent());
-            let strength = if t.dark { 0.13 } else { 0.16 };
-            let fade = [(0.0, light.alpha(strength)), (0.45, light.alpha(strength * 0.38)), (1.0, light.alpha(0.0))];
+            let fade = [(0.0, light.alpha(0.13)), (0.45, light.alpha(0.05)), (1.0, light.alpha(0.0))];
             page.radial_gradient([0.5, -0.05], [820.0, 520.0], fade)
         }
         None => page,
@@ -175,12 +174,13 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
 const FAVOURITES: usize = 5;
 const RECENT: usize = 4;
 
-/// A bookmark as a tile: the first letter of its name, in a colour that stays the site's own.
-fn favourite(i: usize, b: &Bookmark, location: Location, t: &Theme) -> El {
+/// A bookmark as a tile: its site's icon, or the first letter of its name in a colour that stays the
+/// site's own.
+fn favourite(i: usize, b: &Bookmark, location: Location, icon: Option<&SiteIcon>, t: &Theme) -> El {
     let here = site(&b.url);
     let name = here.strip_prefix("www.").unwrap_or(here);
     let title = if b.title.is_empty() { name } else { &b.title };
-    let letter = title.chars().find(|c| c.is_alphanumeric()).unwrap_or('·').to_uppercase().to_string();
+    let initial = title.chars().find(|c| c.is_alphanumeric()).unwrap_or('·').to_uppercase().to_string();
     let hue = name.bytes().fold(0u8, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte));
     let letter = el()
         .size(52.0, 52.0)
@@ -189,7 +189,14 @@ fn favourite(i: usize, b: &Bookmark, location: Location, t: &Theme) -> El {
         .fill(t.overlay)
         .border_gradient(1.0, t.edge.0, t.edge.1)
         .shadow(2.0, 8.0, t.shadow.alpha(0.2))
-        .child(text(letter).font(MONOGRAM).color(t.workspace(hue)));
+        .child(match icon.filter(|icon| icon.shows_on(t.dark)) {
+            Some(SiteIcon { icon, pixels, .. }) => {
+                // A small one looks worse the more it is enlarged.
+                let side = if icon.width < 32 { 18.0 } else { 26.0 };
+                el().size(side, side).radius(side * 0.19).pixels_fit(pixels, SurfaceFit::Fit)
+            }
+            None => text(initial).font(MONOGRAM).color(t.workspace(hue)),
+        });
     col()
         .key(format!("favourite-{i}"))
         .role("link")
@@ -210,7 +217,15 @@ fn favourite(i: usize, b: &Bookmark, location: Location, t: &Theme) -> El {
         .child(text(title.to_owned()).font(SMALL).color(t.text).align(Align::Center).w_full().truncate())
 }
 
-fn link_row(key: String, icon: Glyph, title: &str, url: &str, location: Location, t: &Theme) -> El {
+/// The icon of a page's site, or a sign for what the row is.
+fn site_mark(s: &Shell, url: &str, or: Glyph, t: &Theme) -> El {
+    match s.site_icon(url).filter(|icon| icon.shows_on(t.dark)) {
+        Some(icon) => el().size(16.0, 16.0).shrink_by(0.0).radius(3.0).pixels_fit(&icon.pixels, SurfaceFit::Fit),
+        None => glyph(or, t.muted),
+    }
+}
+
+fn link_row(key: String, icon: El, title: &str, url: &str, location: Location, t: &Theme) -> El {
     let shown = display_url(url);
     let title = if title.is_empty() { shown } else { title };
     row()
@@ -229,7 +244,7 @@ fn link_row(key: String, icon: Glyph, title: &str, url: &str, location: Location
         .press(t.press)
         .on_middle_press(runs(Command::OpenInNewTab(location.clone())))
         .on_press(runs(Command::Open(location)))
-        .child(glyph(icon, t.muted))
+        .child(icon)
         .child(text(title.to_owned()).font(LABEL).color(t.text).grow(1.0).min_w(0.0).truncate())
         .child(text(shown.to_owned()).font(SMALL).color(t.muted).max_w(220.0).truncate())
 }
@@ -501,9 +516,16 @@ fn history(s: &Shell, t: &Theme) -> El {
                     .center_y()
                     .child(text(time).font(SMALL).color(t.muted).w(44.0))
                     .child(
-                        link_row(format!("visit-{i}"), Glyph::Globe, &visit.title, &visit.url, location, t)
-                            .grow(1.0)
-                            .min_w(0.0),
+                        link_row(
+                            format!("visit-{i}"),
+                            site_mark(s, &visit.url, Glyph::Globe, t),
+                            &visit.title,
+                            &visit.url,
+                            location,
+                            t,
+                        )
+                        .grow(1.0)
+                        .min_w(0.0),
                     )
                     .child(row_button(
                         "remove",
@@ -623,7 +645,11 @@ fn bookmark_row(s: &Shell, i: usize, b: &Bookmark, location: Location, t: &Theme
         .w_full()
         .gap(4.0)
         .center_y()
-        .child(link_row(format!("bookmark-{i}"), Glyph::Bookmark, &b.title, &b.url, location, t).grow(1.0).min_w(0.0))
+        .child(
+            link_row(format!("bookmark-{i}"), site_mark(s, &b.url, Glyph::Bookmark, t), &b.title, &b.url, location, t)
+                .grow(1.0)
+                .min_w(0.0),
+        )
         .child(does("file", "Choose a folder for", Glyph::Folder, Command::ChooseFolder(b.url.clone())))
         .child(does("rename", "Rename", Glyph::Edit, Command::RenameBookmark(b.url.clone())))
         .child(does("remove", "Remove", Glyph::Close, Command::RemoveBookmark(b.url.clone())))

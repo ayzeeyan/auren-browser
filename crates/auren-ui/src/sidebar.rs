@@ -95,6 +95,22 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .scroll(ScrollSpec::default())
         .transition(Transition::offset(18.0, 0.0).combined(Transition::opacity()));
     let rows = workspace.rows();
+    // Each group lies on a pane of its own, tinted with its colour.
+    for (start, row) in rows.iter().enumerate() {
+        let Row::Group(group) = row else { continue };
+        let own = |row: &&Row| matches!(row, Row::Tab(tab) if tab.group() == Some(group.id()));
+        let count = 1 + rows[start + 1..].iter().take_while(own).count();
+        let above = el().key("above").w_full().animated_height(start as f32 * (ROW_H + ROW_GAP), SELECT).shrink_by(0.0);
+        let height = count as f32 * (ROW_H + ROW_GAP) - ROW_GAP;
+        let pane = el().key("pane").w_full().animated_height(height, SELECT).shrink_by(0.0).radius(RADIUS + 1.0);
+        let pane = if t.glows {
+            pane.fill(t.workspace(group.accent()).alpha(if t.dark { 0.085 } else { 0.11 }))
+        } else {
+            pane.border(1.0, t.hairline)
+        };
+        let track = col().key(format!("group-pane-{}", group.id().get())).absolute(0.0, 0.0).w_full();
+        tabs = tabs.child(track.transition(Transition::opacity()).child(above).child(pane));
+    }
     // One piece of glass for the whole list, so the selection travels instead of blinking.
     if let Some(row) = rows.iter().position(|row| matches!(row, Row::Tab(tab) if tab.id() == workspace.active())) {
         // Rune springs sizes, not places: a spacer above pushes the slab down.
@@ -129,6 +145,16 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .child(command_row("Settings", Glyph::Settings, Command::ShowPage(auren_core::InternalPage::Settings), open, t))
 }
 
+/// Where the workspace's row ends, for its menu to open.
+fn under_workspace(s: &Shell) -> f32 {
+    let open = s.browser.prefs.sidebar_open || s.peek;
+    let pinned = s.browser.workspace().tabs().iter().filter(|tab| tab.pinned()).count();
+    let lines = pinned.div_ceil(if open { TILES } else { 1 }) as f32;
+    let tiles = if pinned > 0 { lines * (TILE_H + TILE_GAP) - TILE_GAP + 10.0 } else { 0.0 };
+    let address = if toolbar::in_sidebar(s) { 40.0 } else { 0.0 };
+    TOOLBAR_H + address + tiles + ROW_H + 4.0
+}
+
 fn rename_edit(s: &mut Shell) -> Option<&mut TextEdit> {
     s.rename.as_mut().map(|(_, edit)| edit)
 }
@@ -155,7 +181,7 @@ fn workspace_row(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> El 
         .hover(t.hover)
         .press(t.press)
         .on_press(|s: &mut Shell, tx: &mut Tx| {
-            let at = [GUTTER, TOOLBAR_H + ROW_H];
+            let at = [GUTTER, under_workspace(s)];
             s.open_menu(MenuKind::Workspaces, at, tx);
         })
         .child(dot)
@@ -197,15 +223,19 @@ fn group_row(s: &Shell, group: &Group, workspace: &Workspace, open: bool, t: &Th
         .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_group(s, id, d, tx))
         .transition(Transition::opacity())
         .child(chip)
-        .child(text(group.name()).key("name").font(STRONG).color(ink).grow(1.0).truncate().opacity(shown(open)));
+        .child(text(group.name()).key("name").font(STRONG).color(t.text).grow(1.0).truncate().opacity(shown(open)));
     if !open {
         return row.help(group.name()).help_side(Side::Right);
     }
-    row.children(folded.then(|| text(count.to_string()).key("count").font(SMALL).color(t.muted))).child(
-        el().key("chevron")
-            .rotate(if folded { -std::f32::consts::FRAC_PI_2 } else { 0.0 })
-            .child(glyph(Glyph::Chevron, t.muted)),
-    )
+    // A folded group shows whose pages are in it.
+    let inside = workspace.members(id).take(if folded { 3 } else { 0 }).map(|tab| site_icon(tab, s, false, t));
+    row.child(row_of_icons(inside))
+        .children(folded.then(|| text(count.to_string()).key("count").font(SMALL).color(t.muted)))
+        .child(
+            el().key("chevron")
+                .rotate(if folded { -std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .child(glyph(Glyph::Chevron, t.muted)),
+        )
 }
 
 /// Moves a whole group past the other tabs and groups; Escape puts it back.
@@ -290,12 +320,16 @@ fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     if active { glass(tile, t) } else { tile.fill(t.well) }
 }
 
+fn row_of_icons(icons: impl Iterator<Item = El>) -> El {
+    row().key("inside").gap(5.0).center_y().shrink_by(0.0).children(icons)
+}
+
 fn site_icon(tab: &Tab, s: &Shell, active: bool, t: &Theme) -> El {
     if tab.private() {
         return glyph(Glyph::Private, if active { t.text } else { t.muted });
     }
-    match s.icons.get(&tab.id()).filter(|_| tab.location().is_web()) {
-        Some(pixels) => el().size(16.0, 16.0).shrink_by(0.0).radius(3.0).pixels_fit(pixels, SurfaceFit::Fit),
+    match s.icon(tab).filter(|icon| icon.shows_on(t.dark)) {
+        Some(icon) => el().size(16.0, 16.0).shrink_by(0.0).radius(3.0).pixels_fit(&icon.pixels, SurfaceFit::Fit),
         None => glyph(location_glyph(tab.location()), if active { t.text } else { t.muted }),
     }
 }
@@ -304,7 +338,7 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     let id = tab.id();
     let workspace = s.browser.workspace();
     let active = id == workspace.active();
-    let group = tab.group().and_then(|id| workspace.group(id));
+    let grouped = tab.group().is_some();
     let beside = !active && workspace.split().is_some_and(|split| split.contains(id));
     let title = text(tab.title())
         .key("title")
@@ -337,12 +371,7 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_tab(s, id, d, tx))
         .hover_group()
         .transition(Transition::offset(-8.0, 0.0).combined(Transition::opacity()))
-        .children(group.map(|group| {
-            // The group's colour runs down beside its tabs.
-            let left = if open { 17.0 } else { 2.0 };
-            el().key("group-line").absolute(left, 0.0).w(2.0).h_full().radius(1.0).fill(t.workspace(group.accent()))
-        }))
-        .children((open && group.is_some()).then(|| el().key("indent").w(12.0).shrink_by(0.0)))
+        .children((open && grouped).then(|| el().key("indent").w(12.0).shrink_by(0.0)))
         .child(site_icon(tab, s, active, t))
         .child(title);
     if active {

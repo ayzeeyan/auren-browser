@@ -45,6 +45,8 @@ const SAVE_AFTER: f64 = 1.0;
 /// Where the browser's state is kept. Called at most once per [`SAVE_AFTER`], and once at exit.
 pub trait Store {
     fn save(&mut self, browser: &Browser);
+    /// Keeps the icons of sites, in place of those kept before.
+    fn save_icons(&mut self, _icons: &[(&str, &Icon)]) {}
 }
 
 /// How fast something arrives, smoothed so the figure can be read.
@@ -68,6 +70,43 @@ impl Speed {
         let latest = received.saturating_sub(self.received) as f64 / elapsed;
         self.rate = Some(self.rate.map_or(latest, |rate| rate * 0.6 + latest * 0.4));
         (self.at, self.received) = (now, received);
+    }
+}
+
+/// Whose icon a page shows. With or without `www.` is one site, as either often leads to the other.
+fn icon_site(url: &str) -> &str {
+    let site = site(url);
+    site.strip_prefix("www.").unwrap_or(site)
+}
+
+/// A site's icon, and whether it can be seen on what it lies on.
+struct SiteIcon {
+    icon: Icon,
+    pixels: Pixels,
+    /// Its darkest and its lightest part, from 0 to 1.
+    tones: (f32, f32),
+}
+
+impl SiteIcon {
+    fn new(icon: Icon) -> Self {
+        // Leaves out what is nearly clear, and lone pixels at either end.
+        let mut tones: Vec<f32> = icon
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 96)
+            .map(|p| (0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2])) / 255.0)
+            .collect();
+        tones.sort_by(f32::total_cmp);
+        let at = |share: f32| tones.get((tones.len() as f32 * share) as usize).copied().unwrap_or(0.5);
+        let tones = (at(0.08), at(0.92));
+        Self { pixels: pixels(icon.clone()), icon, tones }
+    }
+
+    /// Sites hand out white icons to dark browsers and black ones to light ones, and the theme can change.
+    fn shows_on(&self, dark: bool) -> bool {
+        if dark { self.tones.1 > 0.32 } else { self.tones.0 < 0.78 }
     }
 }
 
@@ -182,7 +221,10 @@ pub struct Shell {
     memory_seen: f64,
     /// Tabs whose pages were unloaded to save memory: when, and how often they were wanted again soon.
     unloaded: HashMap<TabId, (f64, u32)>,
-    icons: HashMap<TabId, Pixels>,
+    icons: HashMap<TabId, SiteIcon>,
+    /// The last icon of each site, for tabs that have not loaded and for bookmarks.
+    site_icons: HashMap<String, SiteIcon>,
+    icons_unsaved: bool,
     retitle: Option<(Retitled, TextEdit)>,
     /// The bookmark whose folder is being chosen.
     filing: Option<String>,
@@ -230,6 +272,10 @@ const SAMPLE_EVERY: f64 = 2.0;
 /// The longest line of text that is pasted as an address or a search.
 const MOST_PASTED: usize = 4096;
 
+fn pixels(icon: Icon) -> Pixels {
+    Pixels::from_rgba(icon.width, icon.height, icon.rgba)
+}
+
 fn bookmarks_count(n: usize) -> String {
     if n == 1 { "1 bookmark".to_owned() } else { format!("{n} bookmarks") }
 }
@@ -248,6 +294,23 @@ impl Shell {
         shell.engine = engine;
         shell.sync_pages();
         shell
+    }
+
+    /// Hands over the icons kept from before.
+    pub fn set_icons(&mut self, icons: Vec<(String, Icon)>) {
+        self.site_icons = icons.into_iter().map(|(site, icon)| (site, SiteIcon::new(icon))).collect();
+    }
+
+    /// What to show for a tab: its own icon, else its site's.
+    fn icon(&self, tab: &Tab) -> Option<&SiteIcon> {
+        if !tab.location().is_web() {
+            return None;
+        }
+        self.icons.get(&tab.id()).or_else(|| self.site_icon(tab.location().url()))
+    }
+
+    fn site_icon(&self, url: &str) -> Option<&SiteIcon> {
+        self.site_icons.get(icon_site(url))
     }
 
     pub fn browser(&self) -> &Browser {
@@ -526,6 +589,7 @@ impl Shell {
             Command::ClearHistory | Command::ClearLastHour => {
                 let now = unix_now();
                 let from = if command == Command::ClearHistory { 0 } else { now.saturating_sub(3600) };
+                self.icons_unsaved = true;
                 b.library.forget_since(from);
                 if from == 0 {
                     b.library.clear_zooms();
@@ -783,6 +847,17 @@ impl Shell {
         self.unsaved_since = None;
         if let Some(store) = &mut self.store {
             store.save(&self.browser);
+            if std::mem::take(&mut self.icons_unsaved) {
+                // Only of sites that the saved tabs and bookmarks name anyway.
+                let tabs = self.browser.workspaces().iter().flat_map(|w| w.tabs()).filter(|tab| !tab.private());
+                let urls = tabs.map(|tab| tab.location().url());
+                let urls = urls.chain(self.browser.library.bookmarks().iter().map(|b| b.url.as_str()));
+                let known: std::collections::HashSet<&str> = urls.map(icon_site).collect();
+                self.site_icons.retain(|site, _| known.contains(site.as_str()));
+                let icons: Vec<(&str, &Icon)> =
+                    self.site_icons.iter().map(|(s, kept)| (s.as_str(), &kept.icon)).collect();
+                store.save_icons(&icons);
+            }
         }
     }
 
@@ -1134,10 +1209,19 @@ impl Shell {
                 return;
             }
             EngineEvent::Icon(icon) => {
-                match icon {
-                    Some(icon) => self.icons.insert(id, Pixels::from_rgba(icon.width, icon.height, icon.rgba)),
-                    None => self.icons.remove(&id),
+                let Some(icon) = icon else {
+                    self.icons.remove(&id);
+                    return;
                 };
+                if let Some(tab) = b.tab(id).filter(|tab| tab.location().is_web() && !tab.private()) {
+                    let here = icon_site(tab.location().url());
+                    if !here.is_empty() && self.site_icons.get(here).is_none_or(|known| known.icon != icon) {
+                        self.site_icons.insert(here.to_owned(), SiteIcon::new(icon.clone()));
+                        self.icons_unsaved = true;
+                    }
+                }
+                self.icons.insert(id, SiteIcon::new(icon));
+                self.changed(tx);
                 return;
             }
             EngineEvent::Sound { playing, muted } => {
@@ -1169,7 +1253,7 @@ impl Shell {
                 return;
             }
             EngineEvent::Picture(picture) => {
-                self.picture = picture.map(|p| Pixels::from_rgba(p.width, p.height, p.rgba));
+                self.picture = picture.map(pixels);
                 return;
             }
             EngineEvent::Download(download) => {

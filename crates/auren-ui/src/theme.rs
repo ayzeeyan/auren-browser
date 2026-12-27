@@ -160,7 +160,7 @@ pub const SMALL: TextStyle = TextStyle::new(12.0, 450.0).lh(16.0);
 
 pub const TOOLBAR_H: f32 = 44.0;
 pub const ROW_H: f32 = 34.0;
-pub const ROW_GAP: f32 = 2.0;
+pub const ROW_GAP: f32 = 3.0;
 pub const TILE_H: f32 = 40.0;
 pub const TILE_GAP: f32 = 6.0;
 pub const TILES: usize = 4;

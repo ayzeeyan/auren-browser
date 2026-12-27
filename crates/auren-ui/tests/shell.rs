@@ -1243,3 +1243,62 @@ fn paste_and_go_opens_only_the_first_line_and_never_a_script() {
         assert!(url(&rt) == before || url(&rt).starts_with("https://duckduckgo.com/?q=javascript"));
     }
 }
+
+#[test]
+fn icons_are_kept_for_open_and_bookmarked_sites_only() {
+    #[derive(Default)]
+    struct Kept(Rc<RefCell<Vec<String>>>);
+    impl auren_ui::Store for Kept {
+        fn save(&mut self, _: &Browser) {}
+        fn save_icons(&mut self, icons: &[(&str, &auren_ui::Icon)]) {
+            *self.0.borrow_mut() = icons.iter().map(|(site, _)| site.to_string()).collect();
+        }
+    }
+    let kept = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::new(RefCell::new(Log::default()));
+    let mut b = Browser::default();
+    let first = b.active();
+    b.navigate(first, web("https://www.a.example/")).unwrap();
+    let secret = b.open_private_tab();
+    b.navigate(secret, web("https://secret.example/")).unwrap();
+    let last = b.open_tab(web("https://b.example/"));
+    let shell = Shell::new(b, Some(Box::new(Kept(kept.clone()))), Some(Box::new(Fake(log.clone()))));
+    let mut rt = open_with(shell, SIZE);
+    for id in [first, secret, last] {
+        rt.update(move |s: &mut Shell, tx| s.run(Command::SelectTab(id), tx));
+        let icon = auren_ui::Icon { width: 1, height: 1, rgba: vec![9; 4] };
+        log.borrow_mut().events = vec![(id, EngineEvent::Icon(Some(icon)))];
+        rt.frame(FRAME);
+    }
+    rt.frame(2.0);
+    rt.frame(FRAME);
+    kept.borrow_mut().sort();
+    assert_eq!(*kept.borrow(), ["a.example", "b.example"]);
+    rt.update(move |s: &mut Shell, tx| s.run(Command::CloseTab(last), tx));
+    rt.update(|s: &mut Shell, tx| s.run(Command::ClearHistory, tx));
+    rt.frame(FRAME);
+    if rt.find("confirm/ok").is_some() {
+        click(&mut rt, "confirm/ok");
+    }
+    rt.frame(2.0);
+    rt.frame(FRAME);
+    assert_eq!(*kept.borrow(), ["a.example"]);
+}
+
+#[test]
+fn the_workspace_menu_opens_under_its_row() {
+    let (mut rt, ids) = with_tabs(6);
+    for pinned in [0, 1, 5] {
+        for &id in &ids[..pinned] {
+            rt.update(move |s, tx| s.run(Command::SetPinned(id, true), tx));
+        }
+        rt.frame(FRAME);
+        rest(&mut rt);
+        let row = rt.presented("workspace").unwrap().0;
+        click(&mut rt, "workspace");
+        let menu = rt.presented("menu").unwrap().0;
+        let gap = menu[1] - (row[1] + row[3]);
+        assert!((0.0..12.0).contains(&gap), "{pinned} pinned: {gap}");
+        plain(&mut rt, Key::Escape);
+    }
+}

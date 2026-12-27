@@ -35,13 +35,33 @@ foreach ($package in $metadata.packages | Where-Object { $used[$_.id] -and $_.so
 [IO.File]::WriteAllText("$folder\THIRD-PARTY-LICENSES.txt", $text.ToString())
 if ($bare) { Write-Warning "No licence file in: $($bare -join ', '). Their licence names are listed." }
 
-[IO.File]::WriteAllText("$folder\README.txt", @'
-Auren, a browser in development. Run auren.exe; nothing is installed.
+$version = ($metadata.packages | Where-Object name -eq 'auren-app').version
+$commit = git rev-parse --short HEAD
+[IO.File]::WriteAllText("$folder\README.txt", @"
+Auren $version ($commit), a browser in development.
 
-It needs Windows 11, or Windows 10 with the Microsoft Edge WebView2 Runtime.
-Your data is kept in %LOCALAPPDATA%\Auren Dev. Delete that folder to remove it.
-This build is not signed, so Windows may ask before starting it.
-'@)
+START
+  Unzip the folder anywhere and run auren.exe. Nothing is installed, and Auren does not
+  make itself the default browser.
+  This build is not signed, so Windows may ask before starting it.
+
+NEEDS
+  Windows 11 on a 64-bit Intel or AMD processor, with the Microsoft Edge WebView2 Runtime. It
+  comes with Windows 11. Without it Auren opens, but cannot show web pages.
+  Windows 10 with the runtime may work; it has not been tried.
+
+YOUR DATA
+  Kept in %LOCALAPPDATA%\Auren Dev, apart from other browsers. Delete that folder to remove it.
+  To keep it elsewhere, set the environment variable AUREN_DATA to a folder before starting.
+
+KNOWN LIMITS
+  No extensions, no password manager and no updates of its own: get a new copy by hand.
+  Touch, pen, screen readers, several displays and calls with a camera have not been tested.
+  Do not make this your only browser yet.
+
+LICENCES
+  See THIRD-PARTY-LICENSES.txt. The WebView2 Runtime is Microsoft's and is not included.
+"@)
 $zip = Join-Path $out 'Auren-portable.zip'
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive $folder $zip
