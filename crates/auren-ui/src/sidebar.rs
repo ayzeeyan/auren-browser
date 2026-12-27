@@ -9,9 +9,11 @@ use crate::command::Command;
 use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph, mark};
 use crate::overlay::MenuKind;
-use crate::theme::{GUTTER, LABEL, RADIUS, RAIL_W, ROW_GAP, ROW_H, TOOLBAR_H, Theme, WORDMARK};
-use crate::widgets::{field, hairline, row_button, runs};
-use crate::{Shell, TabDrag};
+use crate::theme::{
+    GUTTER, LABEL, RADIUS, RAIL_W, ROW_GAP, ROW_H, STRONG, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
+};
+use crate::widgets::{field, glass, row_button, runs};
+use crate::{Shell, TabDrag, toolbar};
 
 pub fn width(prefs: &Preferences) -> f32 {
     if prefs.sidebar_open { prefs.sidebar_width } else { RAIL_W }
@@ -35,8 +37,16 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .window_drag()
         .child(mark(20.0, t.text, t.accent))
         .child(text("Auren").key("wordmark").font(WORDMARK).color(t.text).opacity(shown(open)));
+    let holds_address = toolbar::in_sidebar(s);
+    let brand = if holds_address {
+        brand
+            .gap(8.0)
+            .pr(0.0)
+            .child(row().grow(1.0).justify_end().child(toolbar::sidebar_toggle(t)).children(toolbar::navigation(s, t)))
+    } else {
+        brand
+    };
 
-    let pinned = workspace.tabs().iter().filter(|tab| tab.pinned()).count();
     // Keyed by workspace, so switching changes the list at once instead of morphing one into another.
     let mut tabs = col()
         .key(format!("tabs-{}", workspace.id().get()))
@@ -47,10 +57,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .shrink()
         .min_h(0.0)
         .scroll(ScrollSpec::default());
-    for (i, tab) in workspace.tabs().iter().enumerate() {
-        if i == pinned && i > 0 {
-            tabs = tabs.child(el().key("pinned-end").w_full().py(4.0).px(8.0).child(hairline(t)));
-        }
+    for tab in workspace.tabs().iter().filter(|tab| !tab.pinned()) {
         tabs = tabs.child(tab_row(tab, s, open, t));
     }
 
@@ -64,9 +71,11 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .pb(GUTTER)
         .clip_soft(0.0)
         .child(brand)
+        .children(holds_address.then(|| row().w_full().pb(8.0).child(toolbar::address(b.active_tab(), t))))
+        .children(tiles(s, workspace, open, t))
         .child(workspace_row(s, workspace, open, t))
+        .child(command_row("New tab", Glyph::Plus, Command::NewTab, open, t).mb(ROW_GAP))
         .child(tabs)
-        .child(command_row("New tab", Glyph::Plus, Command::NewTab, open, t).mt(ROW_GAP))
         .child(spacer())
         .child(command_row("Settings", Glyph::Settings, Command::ShowPage(auren_core::InternalPage::Settings), open, t))
 }
@@ -101,9 +110,61 @@ fn workspace_row(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> El 
             s.open_menu(MenuKind::Workspaces, at, tx);
         })
         .child(dot)
-        .child(text(workspace.name()).key("name").font(LABEL).color(t.text).grow(1.0).truncate().opacity(shown(open)))
+        .child(text(workspace.name()).key("name").font(STRONG).color(t.text).grow(1.0).truncate().opacity(shown(open)))
         .child(el().key("chevron").opacity(shown(open)).child(glyph(Glyph::Chevron, t.muted)));
     if open { row } else { row.help(workspace.name()).help_side(Side::Right) }
+}
+
+/// Pinned tabs, as a grid of site icons. A folded sidebar stacks them.
+fn tiles(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> Option<El> {
+    let pinned: Vec<&Tab> = workspace.tabs().iter().filter(|tab| tab.pinned()).collect();
+    if pinned.is_empty() {
+        return None;
+    }
+    let across = if open { TILES } else { 1 };
+    let grid = col().key("pinned").role("tablist").label("Pinned tabs").w_full().gap(TILE_GAP).pb(10.0);
+    Some(grid.children(pinned.chunks(across).map(|line| {
+        let row = row().w_full().gap(TILE_GAP).children(line.iter().map(|tab| tile(tab, s, open, t)));
+        // Empty places keep the last row's tiles the size of the others.
+        row.children((line.len()..across).map(|_| el().grow(1.0).flex_basis(0.0)))
+    })))
+}
+
+fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
+    let id = tab.id();
+    let active = id == s.browser.workspace().active();
+    let tile = el()
+        .key(format!("tab-{}", id.get()))
+        .role("tab")
+        .label(tab.title())
+        .a11y_selected(active)
+        .help(tab.title())
+        .help_side(if open { Side::Bottom } else { Side::Right })
+        .focusable(true)
+        .press_on_return()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .h(TILE_H)
+        .center()
+        .radius(RADIUS + 2.0)
+        .hover(t.hover)
+        .press(t.press)
+        .press_scale(0.95)
+        .on_press(runs(Command::SelectTab(id)))
+        .on_secondary_press(move |s: &mut Shell, at: PointerPress, tx: &mut Tx| {
+            s.open_menu(MenuKind::Tab(id), [at.x, at.y], tx);
+        })
+        .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_tab(s, id, d, tx))
+        .child(site_icon(tab, s, active, t));
+    if active { glass(tile, t) } else { tile.fill(t.well) }
+}
+
+fn site_icon(tab: &Tab, s: &Shell, active: bool, t: &Theme) -> El {
+    match s.icons.get(&tab.id()).filter(|_| tab.location().is_web()) {
+        Some(pixels) => el().size(16.0, 16.0).shrink_by(0.0).radius(3.0).pixels_fit(pixels, SurfaceFit::Fit),
+        None => glyph(location_glyph(tab.location()), if active { t.text } else { t.muted }),
+    }
 }
 
 fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
@@ -111,10 +172,9 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     let workspace = s.browser.workspace();
     let active = id == workspace.active();
     let beside = !active && workspace.split().is_some_and(|split| split.contains(id));
-    let icon = location_glyph(tab.location());
     let title = text(tab.title())
         .key("title")
-        .font(LABEL)
+        .font(if active { STRONG } else { LABEL })
         .color(if active { t.text } else { t.muted })
         .grow(1.0)
         .truncate()
@@ -141,13 +201,11 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
             s.open_menu(MenuKind::Tab(id), [at.x, at.y], tx);
         })
         .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_tab(s, id, d, tx))
-        .child(match s.icons.get(&id).filter(|_| tab.location().is_web()) {
-            Some(pixels) => el().size(16.0, 16.0).shrink_by(0.0).radius(3.0).pixels_fit(pixels, SurfaceFit::Fit),
-            None => glyph(icon, if active { t.accent } else { t.muted }),
-        })
+        .hover_group()
+        .child(site_icon(tab, s, active, t))
         .child(title);
     if active {
-        item = item.fill(t.raised);
+        item = glass(item, t);
     } else if beside {
         item = item.border(1.0, t.hairline);
     }
@@ -159,14 +217,9 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         let command = Command::SetMuted(id, !page.muted);
         item = item.child(row_button("sound", format!("{label} {}", tab.title()), icon, t.accent, command, t));
     }
-    if tab.pinned() {
-        return item.child(el().key("pin").child(glyph(Glyph::Pin, t.disabled)));
-    }
-    // Quiet until the row matters.
-    let ink = if active { t.muted } else { t.disabled };
-    item.child(
-        row_button("close", format!("Close {}", tab.title()), Glyph::Close, ink, Command::CloseTab(id), t).mr(-4.0),
-    )
+    // Only the selected row and the one under the pointer show it.
+    let close = row_button("close", format!("Close {}", tab.title()), Glyph::Close, t.muted, Command::CloseTab(id), t);
+    item.child(close.mr(-4.0).group_opacity(shown(active), 1.0))
 }
 
 /// Rows trade places as the pointer passes them; Escape puts the tab back.
@@ -174,11 +227,21 @@ fn drag_tab(s: &mut Shell, id: TabId, d: &mut Drag, tx: &mut Tx) {
     let index = |s: &Shell| s.browser.workspace().tabs().iter().position(|tab| tab.id() == id);
     match d.phase {
         Phase::Down => {
-            s.tab_drag = index(s).map(|from| TabDrag { from, start_y: d.window_point()[1] });
+            s.tab_drag = index(s).map(|from| TabDrag { from, start: d.window_point() });
         }
         Phase::Move => {
             let Some(drag) = &s.tab_drag else { return };
-            let rows = ((d.window_point()[1] - drag.start_y) / (ROW_H + ROW_GAP)).round() as isize;
+            let [x, y] = d.window_point();
+            let (dx, dy) = (x - drag.start[0], y - drag.start[1]);
+            let pinned = s.browser.tab(id).is_some_and(|tab| tab.pinned());
+            let rows = if pinned && s.browser.prefs.sidebar_open {
+                let across = (s.browser.prefs.sidebar_width - 2.0 * GUTTER + TILE_GAP) / TILES as f32;
+                (dx / across).round() as isize + (dy / (TILE_H + TILE_GAP)).round() as isize * TILES as isize
+            } else if pinned {
+                (dy / (TILE_H + TILE_GAP)).round() as isize
+            } else {
+                (dy / (ROW_H + ROW_GAP)).round() as isize
+            };
             let to = drag.from.saturating_add_signed(rows);
             if index(s).is_some_and(|now| now != to) {
                 s.browser.move_tab(id, to).ok();

@@ -133,6 +133,52 @@ impl Memory {
     }
 }
 
+/// The tint of the glass around the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Material {
+    Obsidian,
+    #[default]
+    Graphite,
+    Midnight,
+    Espresso,
+    Mist,
+}
+
+impl Material {
+    pub const ALL: [Self; 5] = [Self::Obsidian, Self::Graphite, Self::Midnight, Self::Espresso, Self::Mist];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Obsidian => "Obsidian",
+            Self::Graphite => "Graphite",
+            Self::Midnight => "Midnight",
+            Self::Espresso => "Espresso",
+            Self::Mist => "Mist",
+        }
+    }
+}
+
+/// Where navigation and the address live.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Layout {
+    /// In the sidebar, leaving the page more height. A folded sidebar hands them to the top bar.
+    #[default]
+    Sidebar,
+    /// In a bar above the page.
+    Toolbar,
+}
+
+impl Layout {
+    pub const ALL: [Self; 2] = [Self::Sidebar, Self::Toolbar];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sidebar => "Sidebar",
+            Self::Toolbar => "Top bar",
+        }
+    }
+}
+
 /// Where the window was, in physical pixels: the frame it returns to when it is not maximized.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowFrame {
@@ -146,6 +192,10 @@ pub struct WindowFrame {
 #[serde(default)]
 pub struct Preferences {
     pub theme: ThemePreference,
+    pub material: Material,
+    /// Opaque surfaces instead of glass.
+    pub solid: bool,
+    pub layout: Layout,
     pub motion: Motion,
     pub startup: Startup,
     pub search: SearchProvider,
@@ -160,6 +210,9 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             theme: ThemePreference::default(),
+            material: Material::default(),
+            solid: false,
+            layout: Layout::default(),
             motion: Motion::default(),
             startup: Startup::default(),
             search: SearchProvider::default(),
@@ -172,8 +225,8 @@ impl Default for Preferences {
 }
 
 impl Preferences {
-    pub const SIDEBAR_MIN: f32 = 184.0;
-    pub const SIDEBAR_DEFAULT: f32 = 240.0;
+    pub const SIDEBAR_MIN: f32 = 224.0;
+    pub const SIDEBAR_DEFAULT: f32 = 260.0;
     pub const SIDEBAR_MAX: f32 = 380.0;
 
     pub(crate) fn repaired(mut self) -> Self {

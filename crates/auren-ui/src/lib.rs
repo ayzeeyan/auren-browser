@@ -82,7 +82,7 @@ impl Page {
 
 struct TabDrag {
     from: usize,
-    start_y: f32,
+    start: [f32; 2],
 }
 
 /// The window's state. Rune owns it on the UI thread; nothing is shared or locked.
@@ -363,6 +363,15 @@ impl Shell {
             Command::SetStartup(startup) => b.prefs.startup = startup,
             Command::SetSearch(search) => b.prefs.search = search,
             Command::SetClock(on) => b.prefs.clock = on,
+            Command::SetMaterial(material) => {
+                b.prefs.material = material;
+                tx.color_motion(motion::REFLOW);
+            }
+            Command::SetSolid(solid) => b.prefs.solid = solid,
+            Command::SetLayout(layout) => {
+                b.prefs.layout = layout;
+                tx.motion(motion::GLIDE);
+            }
             Command::SetMemory(memory) => {
                 b.prefs.memory = memory;
                 self.rest_wake = 0.0;
@@ -932,7 +941,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
 
 fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let prefs = &s.browser.prefs;
-    let t = Theme::new(prefs.theme.resolve(cx.system_dark()));
+    let t = Theme::new(prefs.theme.resolve(cx.system_dark()), prefs.material, prefs.solid);
     cx.focus_ring(1.5, 1.0, t.accent);
     match prefs.motion {
         Motion::System => {}
@@ -948,15 +957,18 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         return root.children(overlay::view(s, 0.0, cx.chrome_insets(), &t));
     }
     let sidebar_w = sidebar::width(prefs);
-    let stage_w = (cx.window_size().0 - sidebar_w).max(0.0);
+    let stage_w = (cx.window_size().0 - sidebar_w - theme::MARGIN).max(0.0);
     let mut root = row().w_full().h_full().fill(t.frame).child(sidebar::view(s, &t)).child(
-        col()
-            .key("main")
-            .grow(1.0)
-            .min_w(0.0)
-            .h_full()
-            .child(toolbar::view(s, cx.chrome_insets(), &t))
-            .child(stage::view(s, stage_w, sidebar_w, &t)),
+        col().key("main").grow(1.0).min_w(0.0).h_full().child(toolbar::view(s, cx.chrome_insets(), &t)).child(
+            row()
+                .key("stage-room")
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .pr(theme::MARGIN)
+                .pb(theme::MARGIN)
+                .child(stage::view(s, stage_w, sidebar_w, &t)),
+        ),
     );
     if prefs.sidebar_open {
         root = root.child(sidebar::resizer(sidebar_w));
@@ -1004,6 +1016,7 @@ pub fn app(init: impl FnOnce() -> Shell + 'static, opening: Opening) -> App<Shel
     };
     let app = App::new(AppSpec::<Shell> {
         min_size: Some(MIN_SIZE),
+        fonts: theme::FONTS,
         families: theme::FAMILIES,
         scenes: scenes::SCENES,
         setup: Some(|s, waker| s.with_engine(|engine| engine.attach(waker))),

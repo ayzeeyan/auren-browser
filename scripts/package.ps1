@@ -30,6 +30,8 @@ foreach ($package in $metadata.packages | Where-Object { $used[$_.id] -and $_.so
 }
 [void]$text.AppendLine(('=' * 80)).AppendLine('Microsoft WebView2 SDK (loader)').AppendLine()
 [void]$text.AppendLine([IO.File]::ReadAllText("$root\licenses\WebView2-SDK.txt"))
+[void]$text.AppendLine(('=' * 80) + "`nInter (font)")
+[void]$text.AppendLine([IO.File]::ReadAllText("$root\licenses\Inter-OFL.txt"))
 [IO.File]::WriteAllText("$folder\THIRD-PARTY-LICENSES.txt", $text.ToString())
 if ($bare) { Write-Warning "No licence file in: $($bare -join ', '). Their licence names are listed." }
 

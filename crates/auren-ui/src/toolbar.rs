@@ -1,7 +1,7 @@
 //! Navigation and the address, at rest. Editing the address opens the finder over it.
 
-use auren_core::{InternalPage, Load, Location, Tab, display_url};
-use rune::{ChromeInsets, El, row, text};
+use auren_core::{InternalPage, Layout, Load, Location, Tab, display_url};
+use rune::{ChromeInsets, El, el, row, text};
 
 use crate::Shell;
 use crate::command::Command;
@@ -9,9 +9,15 @@ use crate::engine::DownloadState;
 use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph};
 use crate::theme::{LABEL, TOOLBAR_H, Theme};
-use crate::widgets::{icon_button, runs};
+use crate::widgets::{icon_button, runs, sunken};
 
-pub fn view(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
+/// Whether the sidebar holds navigation and the address, rather than the bar above the page.
+pub fn in_sidebar(s: &Shell) -> bool {
+    s.browser.prefs.layout == Layout::Sidebar && s.browser.prefs.sidebar_open
+}
+
+/// Back, forward and reload.
+pub fn navigation(s: &Shell, t: &Theme) -> [El; 3] {
     let tab = s.browser.active_tab();
     let web = tab.location().is_web() && s.has_engine();
     let reload = if tab.load == Load::Loading {
@@ -19,7 +25,20 @@ pub fn view(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
     } else {
         icon_button("reload", "Reload", Glyph::Reload, web.then_some(Command::Reload), t)
     };
-    row()
+    [
+        icon_button("back", "Back", Glyph::Back, tab.can_go_back().then_some(Command::Back), t),
+        icon_button("forward", "Forward", Glyph::Forward, tab.can_go_forward().then_some(Command::Forward), t),
+        reload,
+    ]
+}
+
+pub fn sidebar_toggle(t: &Theme) -> El {
+    icon_button("toggle-sidebar", "Toggle sidebar", Glyph::Sidebar, Some(Command::ToggleSidebar), t)
+}
+
+pub fn view(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
+    let tab = s.browser.active_tab();
+    let bar = row()
         .key("toolbar")
         .role("toolbar")
         .label("Navigation")
@@ -29,18 +48,18 @@ pub fn view(s: &Shell, insets: ChromeInsets, t: &Theme) -> El {
         .pr(insets.trailing + 12.0)
         .gap(2.0)
         .center_y()
-        .window_drag()
-        .child(icon_button("toggle-sidebar", "Toggle sidebar", Glyph::Sidebar, Some(Command::ToggleSidebar), t))
-        .child(icon_button("back", "Back", Glyph::Back, tab.can_go_back().then_some(Command::Back), t))
-        .child(icon_button("forward", "Forward", Glyph::Forward, tab.can_go_forward().then_some(Command::Forward), t))
-        .child(reload)
-        .child(row().key("address-slot").grow(1.0).min_w(0.0).justify_center().px(10.0).child(address(tab, t)))
-        .children(downloads(s, t))
-        .child(bookmark(s, tab, t))
-        .child(match s.browser.workspace().split() {
-            Some(_) => icon_button("split", "Leave split view", Glyph::Split, Some(Command::ExitSplit), t),
-            None => icon_button("split", "Split view", Glyph::Split, Some(Command::SplitNew), t),
-        })
+        .window_drag();
+    let bar = if in_sidebar(s) {
+        bar.child(el().grow(1.0))
+    } else {
+        bar.child(sidebar_toggle(t))
+            .children(navigation(s, t))
+            .child(row().key("address-slot").grow(1.0).min_w(0.0).justify_center().px(10.0).child(address(tab, t)))
+    };
+    bar.children(downloads(s, t)).child(bookmark(s, tab, t)).child(match s.browser.workspace().split() {
+        Some(_) => icon_button("split", "Leave split view", Glyph::Split, Some(Command::ExitSplit), t),
+        None => icon_button("split", "Split view", Glyph::Split, Some(Command::SplitNew), t),
+    })
 }
 
 /// Only there once something has been downloaded, and lit while something is coming in.
@@ -64,7 +83,7 @@ fn bookmark(s: &Shell, tab: &Tab, t: &Theme) -> El {
     icon_button("bookmark", label, icon, tab.location().is_web().then_some(Command::ToggleBookmark), t)
 }
 
-fn address(tab: &Tab, t: &Theme) -> El {
+pub fn address(tab: &Tab, t: &Theme) -> El {
     let url = tab.location().url();
     let (icon, shown, ink) = match tab.location() {
         Location::Internal(InternalPage::NewTab) => (Glyph::Search, "Search or enter address", t.muted),
@@ -85,14 +104,14 @@ fn address(tab: &Tab, t: &Theme) -> El {
         .min_w(0.0)
         .max_w(620.0)
         .h(32.0)
-        .px(14.0)
-        .gap(8.0)
-        .center()
+        .px(11.0)
+        .gap(9.0)
+        .center_y()
         .radius(10.0)
-        .fill(t.well)
         .hover(t.hover)
         .on_press(runs(Command::EditAddress))
         .child(glyph(icon, t.muted))
         .child(text(shown).key("address-text").font(LABEL).color(ink).min_w(0.0).truncate());
+    let field = sunken(field, t);
     if tab.load == Load::Loading { field.border(1.0, t.accent) } else { field }
 }

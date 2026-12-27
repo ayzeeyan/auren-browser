@@ -20,10 +20,10 @@ pub fn view(s: &Shell, stage_w: f32, sidebar_w: f32, t: &Theme) -> El {
         .grow(1.0)
         .w_full()
         .min_h(0.0)
-        .corners([radius, 0.0, 0.0, 0.0])
-        .clip_corners([radius, 0.0, 0.0, 0.0])
+        .radius(radius)
+        .clip_rounded(radius)
         .fill(t.stage)
-        .shadow(0.0, 12.0, t.shadow);
+        .shadow(2.0, 14.0, t.shadow);
     let workspace = s.browser.workspace();
     let Some(split) = workspace.split() else {
         return stage.child(page(s, s.browser.active_tab(), t).grow(1.0)).children(find::view(s, t));

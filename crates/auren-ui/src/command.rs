@@ -1,7 +1,8 @@
 //! Everything the user can do, and the keys that do it.
 
 use auren_core::{
-    InternalPage, Location, Memory, Motion, SearchProvider, Startup, TabId, ThemePreference, WorkspaceId,
+    InternalPage, Layout, Location, Material, Memory, Motion, SearchProvider, Startup, TabId, ThemePreference,
+    WorkspaceId,
 };
 use rune::{Key, KeyEvent};
 
@@ -78,6 +79,9 @@ pub enum Command {
     SetSearch(SearchProvider),
     SetClock(bool),
     SetMemory(Memory),
+    SetMaterial(Material),
+    SetSolid(bool),
+    SetLayout(Layout),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

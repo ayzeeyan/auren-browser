@@ -1,6 +1,6 @@
 //! Drives the real view headlessly: layout, input and state together.
 
-use auren_core::{Appearance, Browser, InternalPage, Location, Memory, TabId, ThemePreference};
+use auren_core::{Appearance, Browser, InternalPage, Layout, Location, Memory, TabId, ThemePreference};
 use auren_ui::{Command, Download, DownloadState, Engine, EngineEvent, Opening, Placed, Process, Shell, app};
 use rune::{Env, Key, KeyEvent, Mods, NativeView, Runtime, Waker};
 use std::cell::RefCell;
@@ -89,6 +89,9 @@ fn url(rt: &Runtime<Shell>) -> String {
     rt.state.browser().active_tab().location().url().to_owned()
 }
 
+/// Glass showing right of and below the page.
+const MARGIN: f32 = 8.0;
+
 #[test]
 fn starts_at_rest() {
     let mut rt = open(SIZE);
@@ -110,16 +113,16 @@ fn the_sidebar_springs_shut_and_stops() {
     let took = rest(&mut rt);
     let shut = width(&rt, "sidebar");
     assert!(shut < mid && mid < open_w, "travels through {open_w} > {mid} > {shut}");
-    assert_eq!(shut, 56.0);
+    assert_eq!(shut, 54.0);
     assert!(took < 1.0, "settles within a second, took {took:.2}");
-    assert!((width(&rt, "stage") - (SIZE.0 - shut)).abs() < 0.5, "the stage takes what the sidebar gave up");
+    assert!((width(&rt, "stage") - (SIZE.0 - shut - MARGIN)).abs() < 0.5, "the stage takes what the sidebar gave up");
 }
 
 #[test]
 fn dragging_the_sidebar_edge_resizes_within_limits() {
     let mut rt = open(SIZE);
-    rt.pointer_down(240.0, 400.0);
-    for x in [250.0, 300.0, 320.0] {
+    rt.pointer_down(260.0, 400.0);
+    for x in [270.0, 300.0, 320.0] {
         rt.pointer_move(x, 400.0);
         rt.frame(FRAME);
     }
@@ -240,7 +243,8 @@ fn the_palette_finds_commands_and_tabs() {
 
 #[test]
 fn settings_take_effect() {
-    let mut rt = open(SIZE);
+    // Tall enough to show every setting without scrolling.
+    let mut rt = open((SIZE.0, 1600.0));
     ctrl(&mut rt, ',');
     click(&mut rt, "Theme/Light");
     assert_eq!(rt.state.browser().prefs.theme, ThemePreference::Light);
@@ -294,6 +298,39 @@ fn split_view_shows_both_and_focus_follows_the_pointer() {
 }
 
 #[test]
+fn pinned_tabs_make_a_grid_that_can_be_rearranged() {
+    let (mut rt, t) = with_tabs(5);
+    for id in &t {
+        let id = *id;
+        rt.update(move |s, tx| s.run(Command::SetPinned(id, true), tx));
+        rt.frame(FRAME);
+    }
+    rest(&mut rt);
+    let at = |rt: &Runtime<Shell>, id: TabId| rt.find(&format!("tab-{}", id.get())).unwrap();
+    let (first, second, fifth) = (at(&rt, t[0]), at(&rt, t[1]), at(&rt, t[4]));
+    assert!(first.1 == second.1 && first.0 < second.0, "side by side");
+    assert!(fifth.1 > first.1 && fifth.0 == first.0, "the fifth starts a second line");
+    rt.pointer_down(first.0, first.1);
+    rt.pointer_move(second.0, second.1);
+    rt.frame(FRAME);
+    rt.pointer_up(second.0, second.1);
+    rt.frame(FRAME);
+    let order: Vec<TabId> = rt.state.browser().workspace().tabs().iter().take(2).map(|tab| tab.id()).collect();
+    assert_eq!(order, [t[1], t[0]]);
+}
+
+#[test]
+fn the_address_has_one_home_in_each_layout() {
+    let mut rt = open(SIZE);
+    let sidebar = width(&rt, "sidebar");
+    assert!(rt.find("address").unwrap().0 < sidebar);
+    rt.update(|s, tx| s.run(Command::SetLayout(Layout::Toolbar), tx));
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert!(rt.find("address").unwrap().0 > sidebar);
+}
+
+#[test]
 fn many_tabs_scroll_instead_of_pushing_controls_away() {
     let mut rt = open((720.0, 480.0));
     for _ in 0..40 {
@@ -308,8 +345,8 @@ fn the_frame_fills_every_window_size() {
     for size in [(720.0, 480.0), SIZE, (1920.0, 1200.0), (3840.0, 2160.0)] {
         let rt = open(size);
         let stage = rt.presented("stage").unwrap().0;
-        assert!((stage[0] + stage[2] - size.0).abs() < 0.5, "{size:?}: {stage:?}");
-        assert!((stage[1] + stage[3] - size.1).abs() < 0.5, "{size:?}: {stage:?}");
+        assert!((stage[0] + stage[2] + MARGIN - size.0).abs() < 0.5, "{size:?}: {stage:?}");
+        assert!((stage[1] + stage[3] + MARGIN - size.1).abs() < 0.5, "{size:?}: {stage:?}");
     }
 }
 

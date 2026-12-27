@@ -1,7 +1,7 @@
 //! Auren's colour, type and spacing tokens. Views take colours from here and nowhere else.
 
-use auren_core::{Appearance, Workspace};
-use rune::tok::{Family, TextStyle};
+use auren_core::{Appearance, Material, Workspace};
+use rune::tok::TextStyle;
 use rune::{Color, oklch, oklcha};
 
 #[derive(Clone, Copy)]
@@ -16,9 +16,11 @@ pub struct Theme {
     pub well: Color,
     /// Recessed fields on the stage.
     pub field: Color,
-    /// Menus and the command bar.
+    /// Menus and the command bar. Opaque: a page beneath cannot be blurred, and its text would show.
     pub overlay: Color,
     pub hairline: Color,
+    /// Light along the top edge of glass, and what is left of it at the bottom.
+    pub edge: (Color, Color),
     pub hover: Color,
     pub press: Color,
     pub text: Color,
@@ -34,50 +36,70 @@ pub struct Theme {
 }
 
 impl Theme {
-    pub fn new(appearance: Appearance) -> Self {
+    pub fn new(appearance: Appearance, material: Material, solid: bool) -> Self {
+        // Hue, strength, and how much of what is behind the window the frame hides.
+        let (hue, chroma, cover) = match material {
+            Material::Obsidian => (275.0, 0.004, 0.86),
+            Material::Graphite => (278.0, 0.008, 0.70),
+            Material::Midnight => (266.0, 0.026, 0.74),
+            Material::Espresso => (55.0, 0.014, 0.76),
+            Material::Mist => (240.0, 0.010, 0.52),
+        };
         match appearance {
-            // Warm graphite, champagne accent.
-            Appearance::Dark => Self {
-                frame: oklcha(0.17, 0.006, 275.0, 0.55),
-                stage: oklch(0.250, 0.007, 65.0),
-                raised: oklch(0.300, 0.009, 65.0),
-                well: oklch(0.250, 0.007, 65.0),
-                field: oklch(0.285, 0.008, 65.0),
-                overlay: oklch(0.285, 0.008, 65.0),
-                hairline: oklcha(1.0, 0.01, 80.0, 0.09),
-                hover: oklcha(1.0, 0.01, 80.0, 0.05),
-                press: oklcha(1.0, 0.01, 80.0, 0.09),
-                text: oklch(0.93, 0.012, 80.0),
-                muted: oklch(0.70, 0.014, 75.0),
-                disabled: oklch(0.46, 0.010, 70.0),
-                accent: oklch(0.81, 0.105, 78.0),
-                selection: oklcha(0.81, 0.105, 78.0, 0.28),
-                danger: oklch(0.72, 0.13, 28.0),
-                shadow: oklcha(0.0, 0.0, 0.0, 0.30),
-                scrim: oklcha(0.10, 0.005, 65.0, 0.32),
-                dark: true,
-            },
-            // Warm paper, deeper amber so the accent keeps its contrast.
-            Appearance::Light => Self {
-                frame: oklch(0.932, 0.008, 80.0),
-                stage: oklch(0.984, 0.005, 85.0),
-                raised: oklch(0.984, 0.005, 85.0),
-                well: oklch(0.905, 0.010, 80.0),
-                field: oklch(0.950, 0.007, 82.0),
-                overlay: oklch(0.992, 0.003, 85.0),
-                hairline: oklcha(0.25, 0.02, 60.0, 0.11),
-                hover: oklcha(0.25, 0.02, 60.0, 0.05),
-                press: oklcha(0.25, 0.02, 60.0, 0.10),
-                text: oklch(0.27, 0.012, 60.0),
-                muted: oklch(0.47, 0.015, 65.0),
-                disabled: oklch(0.70, 0.012, 70.0),
-                accent: oklch(0.63, 0.125, 65.0),
-                selection: oklcha(0.70, 0.12, 72.0, 0.30),
-                danger: oklch(0.53, 0.17, 28.0),
-                shadow: oklcha(0.25, 0.03, 60.0, 0.12),
-                scrim: oklcha(0.35, 0.02, 65.0, 0.14),
-                dark: false,
-            },
+            Appearance::Dark => {
+                let base = match material {
+                    Material::Obsidian => 0.135,
+                    Material::Mist => 0.230,
+                    _ => 0.175,
+                };
+                let tone = |lift: f32| oklch(base + lift, chroma, hue);
+                Self {
+                    frame: if solid { tone(0.0) } else { oklcha(base, chroma, hue, cover) },
+                    stage: tone(0.020),
+                    raised: oklcha(1.0, 0.004, hue, 0.115),
+                    well: oklcha(1.0, 0.004, hue, 0.060),
+                    field: oklcha(1.0, 0.004, hue, 0.055),
+                    overlay: tone(0.070),
+                    hairline: oklcha(1.0, 0.004, hue, 0.085),
+                    edge: (oklcha(1.0, 0.004, hue, 0.20), oklcha(1.0, 0.004, hue, 0.045)),
+                    hover: oklcha(1.0, 0.004, hue, 0.060),
+                    press: oklcha(1.0, 0.004, hue, 0.100),
+                    text: oklch(0.962, 0.004, hue),
+                    muted: oklch(0.770, 0.010, hue),
+                    disabled: oklch(0.560, 0.010, hue),
+                    accent: oklch(0.850, 0.070, 82.0),
+                    selection: oklcha(0.850, 0.070, 82.0, 0.28),
+                    danger: oklch(0.740, 0.125, 25.0),
+                    shadow: oklcha(0.0, 0.0, 0.0, 0.42),
+                    scrim: oklcha(0.05, 0.004, hue, 0.34),
+                    dark: true,
+                }
+            }
+            Appearance::Light => {
+                let tint = chroma * 0.6;
+                let ink = |alpha: f32| oklcha(0.24, chroma, hue, alpha);
+                Self {
+                    frame: if solid { oklch(0.925, tint, hue) } else { oklcha(0.955, tint, hue, 0.80 + cover * 0.14) },
+                    stage: oklch(0.985, tint * 0.4, hue),
+                    raised: oklcha(1.0, 0.0, hue, 0.86),
+                    well: ink(0.060),
+                    field: ink(0.045),
+                    overlay: oklch(0.990, tint * 0.4, hue),
+                    hairline: ink(0.105),
+                    edge: (oklcha(1.0, 0.0, hue, 0.95), ink(0.10)),
+                    hover: ink(0.050),
+                    press: ink(0.095),
+                    text: oklch(0.230, chroma, hue),
+                    muted: oklch(0.440, chroma, hue),
+                    disabled: oklch(0.620, chroma, hue),
+                    accent: oklch(0.560, 0.095, 72.0),
+                    selection: oklcha(0.700, 0.090, 78.0, 0.32),
+                    danger: oklch(0.530, 0.170, 27.0),
+                    shadow: oklcha(0.20, chroma, hue, 0.16),
+                    scrim: oklcha(0.30, chroma, hue, 0.16),
+                    dark: false,
+                }
+            }
         }
     }
 
@@ -89,26 +111,32 @@ impl Theme {
     }
 }
 
-/// Installed with Windows 11, so Auren bundles no fonts.
-pub const FAMILIES: (&str, &str) = ("Segoe UI Variable Text, Segoe UI", "Cascadia Mono, Consolas");
+/// Inter, with its weight and optical size axes. Licence: `licenses/Inter-OFL.txt`.
+pub const FONTS: &[&[u8]] = &[include_bytes!("../fonts/Inter.ttf")];
+pub const FAMILIES: (&str, &str) = ("Inter", "Cascadia Mono, Consolas");
 
-const DISPLAY: Family = Family::Named("Segoe UI Variable Display, Segoe UI");
+pub const CLOCK: TextStyle = TextStyle::new(76.0, 350.0).lh(84.0).tracking(-2.4);
+pub const TITLE: TextStyle = TextStyle::new(28.0, 600.0).lh(36.0).tracking(-0.6);
+pub const HEADING: TextStyle = TextStyle::new(15.0, 600.0).lh(22.0).tracking(-0.1);
+pub const WORDMARK: TextStyle = TextStyle::new(15.0, 600.0).tracking(-0.2);
+pub const BODY: TextStyle = TextStyle::new(14.0, 450.0).lh(21.0);
+pub const INPUT: TextStyle = TextStyle::new(17.0, 450.0).lh(24.0).tracking(-0.2);
+pub const LABEL: TextStyle = TextStyle::new(13.5, 450.0).lh(18.0);
+/// The selected tab and the workspace.
+pub const STRONG: TextStyle = TextStyle::new(13.5, 550.0).lh(18.0);
+pub const SMALL: TextStyle = TextStyle::new(12.0, 450.0).lh(16.0);
 
-pub const CLOCK: TextStyle = TextStyle::new(52.0, 300.0).family(DISPLAY).lh(60.0);
-pub const TITLE: TextStyle = TextStyle::new(28.0, 400.0).family(DISPLAY).lh(36.0);
-pub const HEADING: TextStyle = TextStyle::new(15.0, 600.0).family(DISPLAY).lh(22.0);
-pub const WORDMARK: TextStyle = TextStyle::new(15.0, 600.0).family(DISPLAY).tracking(0.2);
-pub const BODY: TextStyle = TextStyle::new(14.0, 400.0).lh(21.0);
-pub const INPUT: TextStyle = TextStyle::new(15.0, 400.0).lh(22.0);
-pub const LABEL: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
-pub const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-
-pub const TOOLBAR_H: f32 = 48.0;
-pub const ROW_H: f32 = 36.0;
+pub const TOOLBAR_H: f32 = 44.0;
+pub const ROW_H: f32 = 34.0;
 pub const ROW_GAP: f32 = 2.0;
+pub const TILE_H: f32 = 40.0;
+pub const TILE_GAP: f32 = 6.0;
+pub const TILES: usize = 4;
 pub const RAIL_W: f32 = ROW_H + 2.0 * GUTTER;
 pub const GUTTER: f32 = 10.0;
-pub const RADIUS: f32 = 8.0;
-pub const STAGE_RADIUS: f32 = 14.0;
+pub const RADIUS: f32 = 9.0;
+/// Glass left showing around the page.
+pub const MARGIN: f32 = 8.0;
+pub const STAGE_RADIUS: f32 = 12.0;
 /// Widest a page Auren draws gets.
 pub const COLUMN_W: f32 = 680.0;

@@ -6,14 +6,16 @@ updates of its own.
 ## Now: phases 4A to 9B
 Order: 4A glass, 4B type and layout, 4C motion, 5A tab restore, 5B downloads and permissions, 5C groups,
 6A–C resources and benchmarks, 7A–B security and access, 8A features, 8B engine study, 9A–B release and review.
-**Current: 4A.** Done: the window is real Windows Acrylic with live pages in it.
+**Current: 4C.** Done: 4A and 4B's first pass. The window is real Windows Acrylic with live pages in it;
+five materials, Reduce transparency, Inter, address and pinned tiles in the sidebar, or a top bar.
 - A transparent window needs `composition_topmost(true)`, or pages load without appearing.
 - Debug builds need the 8 MB stack set in `crates/auren-app/build.rs`.
 - Windows draws Acrylic only while the window has the focus, and not in Battery Saver, high contrast or
   with transparency turned off. It then shows a flat neutral colour.
-- Rune's `backdrop_blur` blurs Rune's own drawing, so it is not expected to blur a page under a panel.
-- Next: material tokens and presets, Inter (Rune's `assets` has 400, 500, 600 and the licence),
-  then the sidebar from `reference.png` (kept out of Git).
+- Panels over pages are opaque. Rune's `backdrop_blur` sees only Rune's own drawing, and at 94% cover
+  the page's text showed through (seen in the app).
+- Next: selection that travels between tabs, press and hover timing, then 5A. Internal pages still need
+  their own design pass (new tab, history, bookmarks). `reference.png` stays out of Git.
 
 ## Works, seen in the real app
 - Navigation, redirects, search, back, forward, forms, scrolling, zoom, find in page, new-window links.
@@ -26,7 +28,7 @@ Order: 4A glass, 4B type and layout, 4C motion, 5A tab restore, 5B downloads and
 - The portable package, run from another folder. No engine processes were left after any run.
 
 ## Tested only without a window
-Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. There are 68 tests.
+Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. There are 70 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.

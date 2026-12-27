@@ -39,6 +39,7 @@ pub fn row_button(key: &'static str, label: String, icon: Glyph, ink: Color, com
         .radius(6.0)
         .hover(t.hover)
         .press(t.press)
+        .press_scale(0.96)
         .on_press(runs(command))
         .child(glyph(icon, ink))
 }
@@ -58,6 +59,7 @@ pub fn button(key: &'static str, label: &str, color: Color, command: Command, t:
         .border(1.0, t.hairline)
         .hover(t.hover)
         .press(t.press)
+        .press_scale(0.96)
         .on_press(runs(command))
         .child(text(label).font(LABEL).color(color))
 }
@@ -138,13 +140,23 @@ pub fn field(edit: &TextEdit, key: &'static str, label: &str, style: TextStyle, 
         .no_focus_ring()
 }
 
+/// A raised piece of glass: light on its upper edge, and a short shadow under it.
+pub fn glass(el: El, t: &Theme) -> El {
+    el.fill(t.raised).border_gradient(1.0, t.edge.0, t.edge.1).shadow(1.0, 4.0, t.shadow.alpha(0.18))
+}
+
+/// A field pressed into the glass.
+pub fn sunken(el: El, t: &Theme) -> El {
+    el.fill(t.well).border_gradient(1.0, t.hairline.alpha(0.03), t.hairline)
+}
+
 /// A floating surface.
 pub fn overlay(t: &Theme) -> El {
     rune::col()
         .fill(t.overlay)
-        .radius(12.0)
-        .border(1.0, t.hairline)
-        .shadow(12.0, 36.0, t.shadow)
+        .radius(14.0)
+        .border_gradient(1.0, t.edge.0, t.edge.1)
+        .shadow(16.0, 44.0, t.shadow)
         .transition(Transition::opacity())
 }
 

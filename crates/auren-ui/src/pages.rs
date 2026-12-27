@@ -1,8 +1,8 @@
 //! The pages Auren draws itself.
 
 use auren_core::{
-    InternalPage, Location, Memory, Motion, Preferences, SearchProvider, Startup, Tab, ThemePreference, Visit,
-    display_url,
+    InternalPage, Layout, Location, Material, Memory, Motion, Preferences, SearchProvider, Startup, Tab,
+    ThemePreference, Visit, display_url,
 };
 use chrono::{DateTime, Local, NaiveDate};
 use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, el, row, spacer, text};
@@ -156,6 +156,21 @@ fn all_settings(p: &Preferences, t: &Theme) -> Vec<(&'static str, Vec<Setting>)>
                     "Theme",
                     "System follows Windows. Websites that support it follow too.",
                     segmented("Theme", &ThemePreference::ALL, p.theme, ThemePreference::name, Command::SetTheme, t),
+                ),
+                (
+                    "Material",
+                    "The tint of the glass around the page.",
+                    segmented("Material", &Material::ALL, p.material, Material::name, Command::SetMaterial, t),
+                ),
+                (
+                    "Reduce transparency",
+                    "Opaque surfaces instead of glass. Windows also turns glass off to save battery.",
+                    toggle("Reduce transparency", p.solid, Command::SetSolid(!p.solid), t),
+                ),
+                (
+                    "Navigation",
+                    "Where the address and navigation buttons go while the sidebar is open.",
+                    segmented("Navigation", &Layout::ALL, p.layout, Layout::name, Command::SetLayout, t),
                 ),
                 (
                     "Animation",
