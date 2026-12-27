@@ -17,7 +17,8 @@ use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
-    Browser, InternalPage, Load, Location, Motion, Preferences, Step, TabId, ThemePreference, WindowFrame, WorkspaceId,
+    Browser, InternalPage, Load, Location, Motion, PageView, Preferences, Step, TabId, ThemePreference, WindowFrame,
+    WorkspaceId,
 };
 use rune::tok::motion;
 use rune::{
@@ -56,6 +57,10 @@ struct Page {
     /// When the page left the screen.
     hidden_since: Option<f64>,
     rest: Rest,
+    /// Not yet put back to how its tab was left.
+    fresh: bool,
+    /// To be closed once it has said where it was scrolled to.
+    leaving: bool,
 }
 
 /// How far a page off screen has been put to rest.
@@ -79,6 +84,8 @@ impl Page {
             muted: false,
             hidden_since: None,
             rest: Rest::Running,
+            fresh: true,
+            leaving: false,
         }
     }
 }
@@ -229,11 +236,15 @@ impl Shell {
             Command::Back => match b.go_back(active) {
                 Some(Step::Engine) => self.with_engine(|engine| engine.back(active)),
                 Some(Step::Moved) => self.catch_up(active),
+                // The page is made anew when the tabs are next matched with pages.
+                Some(Step::Reopened) => self.unload(active),
                 None => {}
             },
             Command::Forward => match b.go_forward(active) {
                 Some(Step::Engine) => self.with_engine(|engine| engine.forward(active)),
                 Some(Step::Moved) => self.catch_up(active),
+                // The page is made anew when the tabs are next matched with pages.
+                Some(Step::Reopened) => self.unload(active),
                 None => {}
             },
             Command::Reload => {
@@ -256,8 +267,16 @@ impl Shell {
                 }
             }
             Command::Unload(id) => {
-                if !self.shown().contains(&id) {
-                    self.unload(id);
+                let hidden = !self.shown().contains(&id);
+                match self.pages.get_mut(&id).filter(|_| hidden) {
+                    // It says where it was scrolled to as it pauses, and goes then.
+                    Some(page) if page.rest == Rest::Running => {
+                        (page.rest, page.leaving) = (Rest::Asked, true);
+                        self.with_engine(|engine| engine.pause(id));
+                    }
+                    Some(page) if page.rest == Rest::Asked => page.leaving = true,
+                    Some(_) => self.unload(id),
+                    None => {}
                 }
             }
             Command::Print => self.with_page(active, |engine| engine.print(active)),
@@ -317,8 +336,15 @@ impl Shell {
                 }
             }
             Command::RemoveBookmark(url) => drop(b.library.remove_bookmark(&url)),
-            Command::ClearHistory => b.library.clear_visits(),
-            Command::ClearLastHour => b.library.forget_since(unix_now().saturating_sub(3600)),
+            // Tabs do not know when they were where, so either choice clears all of their trails.
+            Command::ClearHistory | Command::ClearLastHour => {
+                match command {
+                    Command::ClearHistory => b.library.clear_visits(),
+                    _ => b.library.forget_since(unix_now().saturating_sub(3600)),
+                }
+                b.forget_trails();
+                self.with_engine(|engine| engine.forget_trails());
+            }
             Command::RemoveVisit(url, at) => b.library.remove_visit(&url, at),
             Command::ClearSiteData => self.with_engine(|engine| engine.clear_site_data()),
             Command::CancelDownload(id) => self.with_engine(|engine| engine.cancel_download(id)),
@@ -525,6 +551,7 @@ impl Shell {
             if shown.contains(&id) {
                 page.hidden_since = None;
                 page.rest = Rest::Running;
+                page.leaving = false;
                 continue;
             }
             let since = *page.hidden_since.get_or_insert(now);
@@ -564,6 +591,7 @@ impl Shell {
     fn unload(&mut self, id: TabId) {
         if self.pages.remove(&id).is_some() {
             self.browser.set_load(id, Load::Idle).ok();
+            self.browser.rest_tab(id).ok();
             self.with_engine(|engine| engine.close(id));
         }
     }
@@ -615,6 +643,10 @@ impl Shell {
         let page = self.pages.entry(id).or_insert_with(Page::new);
         engine.navigate(id, &page.slot, &url);
         page.url = url;
+        if page.fresh && tab.view.zoom != 100 {
+            page.zoom = f64::from(tab.view.zoom) / 100.0;
+            engine.set_zoom(id, page.zoom);
+        }
         self.browser.set_load(id, Load::Loading).ok();
     }
 
@@ -676,7 +708,15 @@ impl Shell {
             ZoomStep::Reset => 1.0,
         };
         let zoom = page.zoom;
+        self.keep_view(id, |view| view.zoom = (zoom * 100.0).round() as u16);
         self.with_engine(|engine| engine.set_zoom(id, zoom));
+    }
+
+    fn keep_view(&mut self, id: TabId, change: impl FnOnce(&mut PageView)) {
+        if let Some(mut view) = self.browser.tab(id).map(|tab| tab.view) {
+            change(&mut view);
+            self.browser.set_view(id, view).ok();
+        }
     }
 
     /// Hands the keyboard back to the page once nothing of Auren's needs it.
@@ -707,6 +747,10 @@ impl Shell {
             }
             EngineEvent::Started => {
                 b.set_load(id, Load::Loading).ok();
+                let muted = b.tab(id).is_some_and(|tab| tab.view.muted);
+                if muted && self.pages.get(&id).is_some_and(|page| page.fresh && !page.muted) {
+                    self.with_engine(|engine| engine.set_muted(id, true));
+                }
                 return;
             }
             EngineEvent::Icon(icon) => {
@@ -720,6 +764,7 @@ impl Shell {
                 if let Some(page) = self.pages.get_mut(&id) {
                     (page.playing, page.muted) = (playing, muted);
                 }
+                self.keep_view(id, |view| view.muted = muted);
                 return;
             }
             EngineEvent::FullScreen(on) => {
@@ -739,7 +784,18 @@ impl Shell {
                 }
                 return;
             }
-            EngineEvent::Paused { paused, edited } => {
+            EngineEvent::Trail { before, after } => {
+                b.set_engine_trail(id, before, after).ok();
+                return;
+            }
+            EngineEvent::Paused { paused, edited, scroll } => {
+                self.keep_view(id, |view| view.scroll = scroll);
+                if self.pages.get(&id).is_some_and(|page| page.leaving) {
+                    if !self.shown().contains(&id) {
+                        self.unload(id);
+                    }
+                    return;
+                }
                 if let Some(page) = self.pages.get_mut(&id).filter(|page| page.rest == Rest::Asked) {
                     page.rest = if paused { Rest::Paused { edited } } else { Rest::Running };
                     if !paused {
@@ -757,6 +813,12 @@ impl Shell {
             }
             EngineEvent::Finished => {
                 b.set_load(id, Load::Idle).ok();
+                let fresh = self.pages.get_mut(&id).is_some_and(|page| std::mem::take(&mut page.fresh));
+                let scroll = b.tab(id).map_or([0, 0], |tab| tab.view.scroll);
+                if fresh && scroll != [0, 0] {
+                    self.with_engine(|engine| engine.scroll_to(id, scroll));
+                }
+                let b = &mut self.browser;
                 if let Some(tab) = b.tab(id).filter(|t| t.location().url().starts_with("http")) {
                     let (url, title) = (tab.location().url().to_owned(), tab.page_title().unwrap_or("").to_owned());
                     b.library.record_visit(&url, &title, now);

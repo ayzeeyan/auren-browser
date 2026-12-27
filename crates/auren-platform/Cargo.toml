@@ -9,6 +9,8 @@ publish.workspace = true
 auren-core.workspace = true
 auren-ui.workspace = true
 rune.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"

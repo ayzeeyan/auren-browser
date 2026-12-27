@@ -361,10 +361,11 @@ impl Engine for WebView2 {
             let core = core.clone();
             ExecuteScriptCompletedHandler::create(Box::new(move |status, answer| {
                 // Not knowing counts as edited, so nothing typed is ever thrown away on a guess.
-                let edited = status.is_err() || answer != "false";
+                let answer = status.ok().and_then(|()| serde_json::from_str::<(bool, i32, i32)>(&answer).ok());
+                let (edited, x, y) = answer.unwrap_or((true, 0, 0));
                 let shared = shared.clone();
                 let done = TrySuspendCompletedHandler::create(Box::new(move |status, paused| {
-                    let event = EngineEvent::Paused { paused: status.is_ok() && paused, edited };
+                    let event = EngineEvent::Paused { paused: status.is_ok() && paused, edited, scroll: [x, y] };
                     note(&shared, |s| s.events.push_back((tab, event)));
                     Ok(())
                 }));
@@ -373,7 +374,26 @@ impl Engine for WebView2 {
             }))
         };
         // SAFETY: as above. The script only reads, and its answer is only compared.
-        unsafe { core.ExecuteScript(&HSTRING::from(EDITED), &look).ok() };
+        let script = format!("[{EDITED}, Math.round(scrollX), Math.round(scrollY)]");
+        // SAFETY: as above.
+        unsafe { core.ExecuteScript(&HSTRING::from(script), &look).ok() };
+    }
+
+    fn forget_trails(&mut self) {
+        for tab in self.tabs.keys().copied().collect::<Vec<_>>() {
+            let Some((_, core)) = self.page(tab) else { continue };
+            let ignore = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+            let (method, none) = (windows::core::w!("Page.resetNavigationHistory"), windows::core::w!("{}"));
+            // SAFETY: as above.
+            unsafe { core.CallDevToolsProtocolMethod(method, none, &ignore).ok() };
+        }
+    }
+
+    fn scroll_to(&mut self, tab: TabId, [x, y]: [i32; 2]) {
+        let Some((_, core)) = self.page(tab) else { return };
+        let ignore = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+        // SAFETY: as above. The script is Auren's own, with two whole numbers filled in.
+        unsafe { core.ExecuteScript(&HSTRING::from(format!("({SCROLL})({x}, {y})")), &ignore).ok() };
     }
 
     fn processes(&self) -> Vec<Process> {
@@ -570,6 +590,39 @@ const EDITED: &str = "(() => {
   return [...document.querySelectorAll('input, textarea, select')].some(changed)
     || [...document.querySelectorAll('[contenteditable]')].some(rich);
 })()";
+
+/// Returns to a place, trying again for three seconds while the page grows, unless the person has
+/// begun to scroll or type.
+const SCROLL: &str = "(x, y) => {
+  let tries = 0, taken = false;
+  for (const kind of ['wheel', 'keydown', 'pointerdown', 'touchstart'])
+    addEventListener(kind, () => { taken = true; }, { once: true, passive: true });
+  const go = () => {
+    if (taken) return;
+    scrollTo({ left: x, top: y, behavior: 'instant' });
+    if (Math.abs(scrollY - y) > 2 && ++tries < 30) setTimeout(go, 100);
+  };
+  go();
+}";
+
+/// The addresses either side of the current one, from the runtime's own list.
+fn trail(answer: &str) -> Option<EngineEvent> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct History {
+        current_index: usize,
+        entries: Vec<Entry>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        url: String,
+    }
+    let history: History = serde_json::from_str(answer).ok()?;
+    let mut before: Vec<String> = history.entries.into_iter().map(|entry| entry.url).collect();
+    let after = before.split_off((history.current_index + 1).min(before.len()));
+    before.pop();
+    Some(EngineEvent::Trail { before, after })
+}
 
 fn profile(core: &ICoreWebView2) -> Result<ICoreWebView2Profile> {
     // SAFETY: a live page on its own thread.
@@ -911,7 +964,19 @@ fn prepare(composition: ICoreWebView2CompositionController, tab: TabId, shared: 
                 core.CanGoForward(&mut forward)?;
                 let event = EngineEvent::History { back: back.as_bool(), forward: forward.as_bool() };
                 note(&events, |s| s.events.push_back((tab, event)));
-                Ok(())
+                let events = events.clone();
+                let list = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |status, answer| {
+                    if let Some(event) = status.ok().and_then(|()| trail(&answer)) {
+                        note(&events, |s| s.events.push_back((tab, event)));
+                    }
+                    Ok(())
+                }));
+                // Read in process. No debugging port is opened.
+                core.CallDevToolsProtocolMethod(
+                    windows::core::w!("Page.getNavigationHistory"),
+                    windows::core::w!("{}"),
+                    &list,
+                )
             })),
             &mut token,
         )?;

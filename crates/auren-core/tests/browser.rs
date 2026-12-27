@@ -367,3 +367,51 @@ fn invariants_hold_under_arbitrary_operations() {
         tabs.extend(b.all_tabs().map(|t| t.id()).filter(|t| !tabs.contains(t)).collect::<Vec<_>>());
     }
 }
+
+fn strings(urls: &[&str]) -> Vec<String> {
+    urls.iter().map(|url| (*url).to_owned()).collect()
+}
+
+#[test]
+fn history_outlives_the_page_that_made_it() {
+    let (mut b, t) = with_tabs(1);
+    let url = |b: &Browser| b.tab(t[0]).unwrap().location().url().to_owned();
+    b.set_web_url(t[0], "https://c.example").unwrap();
+    b.set_engine_history(t[0], true, true).unwrap();
+    b.set_engine_trail(t[0], strings(&["https://a.example", "https://b.example"]), strings(&["https://d.example"]))
+        .unwrap();
+    assert_eq!(b.go_back(t[0]), Some(Step::Engine), "a living page moves by itself");
+
+    b.rest_tab(t[0]).unwrap();
+    assert!(b.tab(t[0]).unwrap().can_go_back() && b.tab(t[0]).unwrap().can_go_forward());
+    assert_eq!(b.go_back(t[0]), Some(Step::Reopened));
+    assert_eq!(url(&b), "https://b.example");
+    assert_eq!(b.go_forward(t[0]), Some(Step::Reopened));
+    assert_eq!(b.go_forward(t[0]), Some(Step::Reopened));
+    assert_eq!(url(&b), "https://d.example");
+    assert_eq!(b.go_forward(t[0]), None);
+
+    // A new page takes over at the current address and is then used.
+    b.go_back(t[0]);
+    b.set_engine_history(t[0], false, false).unwrap();
+    b.set_engine_trail(t[0], Vec::new(), Vec::new()).unwrap();
+    assert!(b.tab(t[0]).unwrap().can_go_forward(), "loading it again loses nothing");
+    b.set_web_url(t[0], "https://new.example").unwrap();
+    b.set_engine_history(t[0], true, false).unwrap();
+    b.set_engine_trail(t[0], strings(&["https://c.example"]), Vec::new()).unwrap();
+    assert!(!b.tab(t[0]).unwrap().can_go_forward(), "going somewhere new ends the old way forward");
+    b.rest_tab(t[0]).unwrap();
+    for expected in ["https://c.example", "https://b.example", "https://a.example"] {
+        assert_eq!(b.go_back(t[0]), Some(Step::Reopened));
+        assert_eq!(url(&b), expected);
+    }
+    valid(&b);
+}
+
+#[test]
+fn a_sleeping_tab_sent_elsewhere_can_come_back() {
+    let (mut b, t) = with_tabs(1);
+    b.navigate(t[0], web("https://other.example")).unwrap();
+    assert_eq!(b.go_back(t[0]), Some(Step::Reopened));
+    assert_eq!(b.tab(t[0]).unwrap().location().url(), "https://0.example");
+}

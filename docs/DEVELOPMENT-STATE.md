@@ -6,7 +6,7 @@ updates of its own.
 ## Now: phases 4A to 9B
 Order: 4A glass, 4B type and layout, 4C motion, 5A tab restore, 5B downloads and permissions, 5C groups,
 6A–C resources and benchmarks, 7A–B security and access, 8A features, 8B engine study, 9A–B release and review.
-**Current: 5A.** Done: 4A, 4B's first pass, and 4C's travelling selection. The window is real Windows Acrylic with live pages in it;
+**Current: 5B.** Done: 4A, 4B's first pass, 4C's travelling selection, and 5A. The window is real Windows Acrylic with live pages in it;
 five materials, Reduce transparency, Inter, address and pinned tiles in the sidebar, or a top bar.
 - A transparent window needs `composition_topmost(true)`, or pages load without appearing.
 - Debug builds need the 8 MB stack set in `crates/auren-app/build.rs`.
@@ -15,7 +15,10 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
 - Panels over pages are opaque. Rune's `backdrop_blur` sees only Rune's own drawing, and at 94% cover
   the page's text showed through (seen in the app).
 - Rune springs sizes set with `animated_height`; absolute places and plain heights jump (measured in a test).
-- Next: 5A, history and scroll kept through unloading. Later in 4C: workspace switching, closing rows. Internal pages still need
+- A tab keeps 25 addresses each way, its scroll position, zoom and mute through unloading and restarts. Scroll is
+  noted when a page pauses, so the page open at exit starts at its top. Going back past an unload loads the address
+  again; forms are never re-sent. Clearing history clears these too. Seen in the app: unload, back, forward, restart.
+- Next: 5B, downloads and site permissions. Later in 4C: workspace switching, closing rows. Internal pages still need
   their own design pass (new tab, history, bookmarks). `reference.png` stays out of Git.
 
 ## Works, seen in the real app
@@ -29,7 +32,7 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
 - The portable package, run from another folder. No engine processes were left after any run.
 
 ## Tested only without a window
-Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. There are 71 tests.
+Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. There are 76 tests.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.
@@ -39,7 +42,6 @@ Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges
 - Memory over hours of use; heavy sites.
 
 ## Known limits
-- Unloading a tab loses its scroll position and back history.
 - The check for typed text cannot see into frames from other sites.
 - The list of downloads lasts until Auren closes. Closing ends running downloads without asking.
 - A focus ring can stay on a toolbar button after the page has taken the keyboard.

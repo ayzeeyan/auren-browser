@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::{InternalPage, Location, display_url};
 
 /// Identifies a tab for the life of the profile. Ids are never reused, so a stale id can only miss.
@@ -26,7 +28,30 @@ pub enum Step {
     Engine,
     /// The tab moved to another of its locations.
     Moved,
+    /// The place is from an earlier life of the page, so it needs a new one. It is loaded by its
+    /// address alone: a form sent back then is not sent again.
+    Reopened,
 }
+
+/// How a page was being looked at, kept while the tab has no page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageView {
+    pub scroll: [i32; 2],
+    /// In percent.
+    pub zoom: u16,
+    pub muted: bool,
+}
+
+impl Default for PageView {
+    fn default() -> Self {
+        Self { scroll: [0, 0], zoom: 100, muted: false }
+    }
+}
+
+/// Pages kept on each side of the current one, and the longest address worth keeping.
+const KEPT: usize = 25;
+const KEPT_URL: usize = 4096;
 
 /// Longest trail of locations a tab keeps.
 const TRAIL: usize = 32;
@@ -46,6 +71,14 @@ pub struct Tab {
     pub load: Load,
     engine_back: bool,
     engine_forward: bool,
+    /// Addresses the engine holds behind and ahead of the current one, nearest last and first.
+    engine_trail: (Vec<String>, Vec<String>),
+    /// The same from earlier lives of the page, beyond what the engine holds.
+    before: Vec<String>,
+    after: Vec<String>,
+    /// No engine page stands behind this tab.
+    resting: bool,
+    pub view: PageView,
 }
 
 impl Tab {
@@ -59,6 +92,11 @@ impl Tab {
             load: Load::Idle,
             engine_back: false,
             engine_forward: false,
+            engine_trail: Default::default(),
+            before: Vec::new(),
+            after: Vec::new(),
+            resting: true,
+            view: PageView::default(),
         }
     }
 
@@ -96,13 +134,22 @@ impl Tab {
     pub(crate) fn navigate(&mut self, location: Location) {
         self.load = Load::Idle;
         self.title = None;
+        if location != *self.location() {
+            self.view.scroll = [0, 0];
+        }
         if location.is_web() && self.location().is_web() {
+            if self.resting && location != *self.location() {
+                self.before.push(self.location().url().to_owned());
+                self.after.clear();
+                self.trim();
+            }
             self.trail[self.at] = location;
             return;
         }
         if *self.location() == location {
             return;
         }
+        self.forget_kept();
         self.trail.truncate(self.at + 1);
         self.trail.push(location);
         if self.trail.len() > TRAIL {
@@ -120,23 +167,101 @@ impl Tab {
     }
 
     pub(crate) fn set_engine_history(&mut self, back: bool, forward: bool) {
+        self.resting = false;
         self.engine_back = back;
         self.engine_forward = forward;
     }
 
+    /// What the engine says lies behind and ahead of the page it shows.
+    pub(crate) fn set_engine_trail(&mut self, before: Vec<String>, after: Vec<String>) {
+        self.resting = false;
+        // The page began at the current address, so anything behind it was visited since then, and
+        // that ends the old way forward.
+        if !before.is_empty() {
+            self.after.clear();
+        }
+        self.engine_trail = (before, after);
+    }
+
+    /// The engine's page is gone: what it knew becomes the tab's to keep.
+    pub(crate) fn rest(&mut self) {
+        let (before, mut after) = std::mem::take(&mut self.engine_trail);
+        self.before.extend(before);
+        after.append(&mut self.after);
+        self.after = after;
+        self.trim();
+        (self.engine_back, self.engine_forward, self.resting) = (false, false, true);
+    }
+
+    fn trim(&mut self) {
+        let keep = |url: &String| url.len() <= KEPT_URL && Location::from_url(url).is_some_and(|l| l.is_web());
+        self.before.retain(keep);
+        self.after.retain(keep);
+        self.before.drain(..self.before.len().saturating_sub(KEPT));
+        self.after.truncate(KEPT);
+    }
+
+    /// Forgets where the tab has been, but not where it is.
+    pub(crate) fn forget_trail(&mut self) {
+        self.forget_kept();
+        self.engine_trail = Default::default();
+        self.trail = vec![self.location().clone()];
+        self.at = 0;
+        (self.engine_back, self.engine_forward) = (false, false);
+    }
+
+    fn forget_kept(&mut self) {
+        self.before.clear();
+        self.after.clear();
+    }
+
+    /// Every address behind and ahead of this one, for saving.
+    pub(crate) fn kept(&self) -> (Vec<String>, Vec<String>) {
+        let mut all = self.clone();
+        all.rest();
+        if self.location().is_web() { (all.before, all.after) } else { Default::default() }
+    }
+
+    pub(crate) fn restore_kept(&mut self, before: Vec<String>, after: Vec<String>, view: PageView) {
+        (self.before, self.after) = (before, after);
+        self.view = PageView { zoom: view.zoom.clamp(25, 500), ..view };
+        self.trim();
+    }
+
+    /// Moves to a kept address, leaving the current one on the other side.
+    fn reopen(&mut self, back: bool) -> Option<Step> {
+        self.rest();
+        let url = if back { self.before.pop() } else { (!self.after.is_empty()).then(|| self.after.remove(0)) }?;
+        let here = self.location().url().to_owned();
+        if back {
+            self.after.insert(0, here)
+        } else {
+            self.before.push(here)
+        }
+        self.trail[self.at] = Location::from_url(&url)?;
+        self.load = Load::Idle;
+        self.title = None;
+        self.view.scroll = [0, 0];
+        Some(Step::Reopened)
+    }
+
     pub fn can_go_back(&self) -> bool {
-        self.at > 0 || (self.location().is_web() && self.engine_back)
+        self.at > 0 || (self.location().is_web() && (self.engine_back || !self.before.is_empty()))
     }
 
     pub fn can_go_forward(&self) -> bool {
-        self.at + 1 < self.trail.len() || (self.location().is_web() && self.engine_forward)
+        self.at + 1 < self.trail.len() || (self.location().is_web() && (self.engine_forward || !self.after.is_empty()))
     }
 
     pub(crate) fn go_back(&mut self) -> Option<Step> {
         if self.location().is_web() && self.engine_back {
             return Some(Step::Engine);
         }
+        if self.location().is_web() && !self.before.is_empty() {
+            return self.reopen(true);
+        }
         self.at = self.at.checked_sub(1)?;
+        self.forget_kept();
         self.load = Load::Idle;
         Some(Step::Moved)
     }
@@ -145,10 +270,14 @@ impl Tab {
         if self.location().is_web() && self.engine_forward {
             return Some(Step::Engine);
         }
+        if self.location().is_web() && !self.after.is_empty() {
+            return self.reopen(false);
+        }
         if self.at + 1 >= self.trail.len() {
             return None;
         }
         self.at += 1;
+        self.forget_kept();
         self.load = Load::Idle;
         Some(Step::Moved)
     }

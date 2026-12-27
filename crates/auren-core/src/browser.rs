@@ -1,6 +1,8 @@
 use std::fmt;
 
-use crate::{Library, Load, Location, Preferences, Split, Step, Tab, TabId, WindowFrame, Workspace, WorkspaceId};
+use crate::{
+    Library, Load, Location, PageView, Preferences, Split, Step, Tab, TabId, WindowFrame, Workspace, WorkspaceId,
+};
 
 /// The id was never issued, or what it named has closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,6 +265,28 @@ impl Browser {
 
     pub fn set_engine_history(&mut self, id: TabId, back: bool, forward: bool) -> Result<(), NotFound> {
         self.tab_mut(id)?.set_engine_history(back, forward);
+        Ok(())
+    }
+
+    pub fn set_engine_trail(&mut self, id: TabId, before: Vec<String>, after: Vec<String>) -> Result<(), NotFound> {
+        self.tab_mut(id)?.set_engine_trail(before, after);
+        Ok(())
+    }
+
+    /// The tab's page is gone. It keeps its history and how it was being looked at.
+    pub fn rest_tab(&mut self, id: TabId) -> Result<(), NotFound> {
+        self.tab_mut(id)?.rest();
+        Ok(())
+    }
+
+    /// Forgets where every tab has been, and which tabs were closed.
+    pub fn forget_trails(&mut self) {
+        self.closed.clear();
+        self.workspaces.iter_mut().flat_map(|w| &mut w.tabs).for_each(Tab::forget_trail);
+    }
+
+    pub fn set_view(&mut self, id: TabId, view: PageView) -> Result<(), NotFound> {
+        self.tab_mut(id)?.view = view;
         Ok(())
     }
 

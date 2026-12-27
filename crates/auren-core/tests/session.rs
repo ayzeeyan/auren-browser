@@ -1,6 +1,6 @@
 use auren_core::{
-    Appearance, Browser, Library, LibraryFile, Location, Preferences, SearchProvider, SessionFile, Startup,
-    ThemePreference,
+    Appearance, Browser, Library, LibraryFile, Location, PageView, Preferences, SearchProvider, SessionFile, Startup,
+    Step, ThemePreference,
 };
 
 fn web(url: &str) -> Location {
@@ -119,4 +119,40 @@ fn theme_cycles_and_resolves() {
     }
     assert_eq!(System.resolve(true), Appearance::Dark);
     assert_eq!(System.resolve(false), Appearance::Light);
+}
+
+#[test]
+fn history_and_place_survive_a_restart_within_bounds() {
+    let mut b = Browser::default();
+    let id = b.open_tab(web("https://here.example"));
+    let mut before: Vec<String> = (0..60).map(|i| format!("https://{i}.example")).collect();
+    before.push("data:text/html,secret".to_owned());
+    before.push(format!("https://long.example/{}", "x".repeat(5000)));
+    b.set_engine_trail(id, before, vec!["https://next.example".to_owned()]).unwrap();
+    b.set_view(id, PageView { scroll: [0, 900], zoom: 125, muted: true }).unwrap();
+    let mut r = reload(&b);
+    let id = r.active();
+    assert_eq!(r.tab(id).unwrap().view, PageView { scroll: [0, 900], zoom: 125, muted: true });
+    assert!(r.tab(id).unwrap().can_go_forward());
+    let mut steps = Vec::new();
+    while r.go_back(id) == Some(Step::Reopened) {
+        steps.push(r.tab(id).unwrap().location().url().to_owned());
+    }
+    assert_eq!(steps.len(), 25);
+    assert_eq!(steps[0], "https://59.example");
+}
+
+#[test]
+fn forgetting_leaves_no_old_address_in_the_file() {
+    let mut b = Browser::default();
+    let id = b.open_tab(web("https://here.example"));
+    b.set_engine_trail(id, vec!["https://secret.example/a".to_owned()], Vec::new()).unwrap();
+    b.rest_tab(id).unwrap();
+    let gone = b.open_tab(web("https://secret.example/b"));
+    b.close_tab(gone).unwrap();
+    assert!(serde_json::to_string(&b.session()).unwrap().contains("secret"));
+    b.forget_trails();
+    let file = serde_json::to_string(&b.session()).unwrap();
+    assert!(!file.contains("secret") && file.contains("here.example"));
+    assert!(!b.tab(id).unwrap().can_go_back());
 }

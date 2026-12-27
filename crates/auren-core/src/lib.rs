@@ -18,5 +18,5 @@ pub use library::{Bookmark, Library, Visit};
 pub use location::{InternalPage, Location, SearchProvider, display_url, resolve};
 pub use prefs::{Appearance, Layout, Material, Memory, Motion, Preferences, Startup, ThemePreference, WindowFrame};
 pub use session::{LibraryFile, SessionFile};
-pub use tab::{Load, Step, Tab, TabId};
+pub use tab::{Load, PageView, Step, Tab, TabId};
 pub use workspace::{Split, Workspace, WorkspaceId};

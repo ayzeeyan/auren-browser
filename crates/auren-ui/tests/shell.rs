@@ -415,6 +415,12 @@ impl Engine for Fake {
     fn set_muted(&mut self, tab: TabId, muted: bool) {
         self.note(format!("mute {} {muted}", tab.get()));
     }
+    fn forget_trails(&mut self) {
+        self.note("forget-trails".into());
+    }
+    fn scroll_to(&mut self, tab: TabId, [x, y]: [i32; 2]) {
+        self.note(format!("scroll {} {x} {y}", tab.get()));
+    }
     fn print(&mut self, _: TabId) {}
     fn find(&mut self, _: TabId, text: &str) {
         self.note(format!("find {text}"));
@@ -579,13 +585,35 @@ fn a_paused_page_is_unloaded_later_and_loads_again_when_selected() {
     let (mut rt, log, id) = one_page();
     hide_page(&mut rt, Memory::Saver);
     pass(&mut rt, 100);
-    tell(&mut rt, &log, id, EngineEvent::Paused { paused: true, edited: false });
+    tell(&mut rt, &log, id, EngineEvent::Paused { paused: true, edited: false, scroll: [0, 640] });
     assert_eq!(count(&log, "close"), 0);
     pass(&mut rt, 1000);
     assert_eq!(count(&log, "close"), 1);
     assert_eq!(count(&log, "navigate"), 0);
     rt.update(|s, tx| s.run(Command::SelectTab(id), tx));
     assert_eq!(count(&log, "navigate"), 1);
+    tell(&mut rt, &log, id, EngineEvent::Finished);
+    assert!(log.borrow().orders.contains(&format!("scroll {} 0 640", id.get())), "back where it was");
+    tell(&mut rt, &log, id, EngineEvent::Finished);
+    assert_eq!(count(&log, "scroll"), 1, "only once");
+}
+
+#[test]
+fn going_back_past_an_unload_makes_a_new_page() {
+    let (mut rt, log, id) = one_page();
+    let before = vec!["https://earlier.example/".to_owned()];
+    tell(&mut rt, &log, id, EngineEvent::History { back: true, forward: false });
+    tell(&mut rt, &log, id, EngineEvent::Trail { before, after: Vec::new() });
+    ctrl(&mut rt, 't');
+    rt.update(|s, tx| s.run(Command::Unload(id), tx));
+    rt.frame(FRAME);
+    assert_eq!((count(&log, "pause"), count(&log, "close")), (1, 0), "first it says where it was");
+    tell(&mut rt, &log, id, EngineEvent::Paused { paused: false, edited: true, scroll: [0, 10] });
+    rt.update(|s, tx| s.run(Command::SelectTab(id), tx));
+    rt.update(|s, tx| s.run(Command::Back, tx));
+    rt.frame(FRAME);
+    assert_eq!(url(&rt), "https://earlier.example/");
+    assert_eq!(log.borrow().orders.last().unwrap(), &format!("navigate {} https://earlier.example/", id.get()));
 }
 
 #[test]
@@ -593,7 +621,7 @@ fn a_page_with_something_typed_is_never_unloaded() {
     let (mut rt, log, id) = one_page();
     hide_page(&mut rt, Memory::Saver);
     pass(&mut rt, 100);
-    tell(&mut rt, &log, id, EngineEvent::Paused { paused: true, edited: true });
+    tell(&mut rt, &log, id, EngineEvent::Paused { paused: true, edited: true, scroll: [0, 640] });
     pass(&mut rt, 10_000);
     assert_eq!(count(&log, "close"), 0);
 }
@@ -604,7 +632,7 @@ fn a_pinned_page_is_never_unloaded() {
     rt.update(|s, tx| s.run(Command::SetPinned(id, true), tx));
     hide_page(&mut rt, Memory::Saver);
     pass(&mut rt, 100);
-    tell(&mut rt, &log, id, EngineEvent::Paused { paused: true, edited: false });
+    tell(&mut rt, &log, id, EngineEvent::Paused { paused: true, edited: false, scroll: [0, 640] });
     pass(&mut rt, 10_000);
     assert_eq!(count(&log, "close"), 0);
 }

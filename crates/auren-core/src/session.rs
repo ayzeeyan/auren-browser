@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::browser::Closed;
 use crate::{
-    Bookmark, Browser, Library, Location, Preferences, Split, Startup, Tab, TabId, Visit, WindowFrame, Workspace,
-    WorkspaceId,
+    Bookmark, Browser, Library, Location, PageView, Preferences, Split, Startup, Tab, TabId, Visit, WindowFrame,
+    Workspace, WorkspaceId,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -42,6 +42,17 @@ struct TabEntry {
     title: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pinned: bool,
+    /// Addresses behind and ahead of this one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    before: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    after: Vec<String>,
+    #[serde(skip_serializing_if = "is_plain")]
+    view: PageView,
+}
+
+fn is_plain(view: &PageView) -> bool {
+    *view == PageView::default()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,10 +109,16 @@ impl Browser {
                     tabs: w
                         .tabs
                         .iter()
-                        .map(|t| TabEntry {
-                            url: t.location().clone(),
-                            title: t.page_title().map(str::to_owned),
-                            pinned: t.pinned(),
+                        .map(|t| {
+                            let (before, after) = t.kept();
+                            TabEntry {
+                                url: t.location().clone(),
+                                title: t.page_title().map(str::to_owned),
+                                pinned: t.pinned(),
+                                before,
+                                after,
+                                view: t.view,
+                            }
                         })
                         .collect(),
                 })
@@ -181,6 +198,7 @@ impl Browser {
             self.next_id += 1;
             tab.pinned = saved.pinned;
             tab.set_title(saved.title.as_deref().unwrap_or_default());
+            tab.restore_kept(saved.before, saved.after, saved.view);
             tabs.push(Some(tab));
         }
         let at = |index: usize| tabs.get(index).and_then(|t| t.as_ref()).map(Tab::id);

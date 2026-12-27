@@ -26,6 +26,11 @@ pub enum EngineEvent {
         back: bool,
         forward: bool,
     },
+    /// The addresses behind and ahead of the page, in order.
+    Trail {
+        before: Vec<String>,
+        after: Vec<String>,
+    },
     /// The page asked for a new window; Auren opens a tab instead.
     OpenTab(String),
     /// A browser shortcut pressed while the page had the keyboard.
@@ -46,6 +51,7 @@ pub enum EngineEvent {
     Paused {
         paused: bool,
         edited: bool,
+        scroll: [i32; 2],
     },
     /// Which match is current, from 1, and how many there are.
     Matches {
@@ -124,6 +130,8 @@ pub trait Engine {
     fn stop(&mut self, tab: TabId);
     fn set_zoom(&mut self, tab: TabId, factor: f64);
     fn set_muted(&mut self, tab: TabId, muted: bool);
+    /// Scrolls a page to where it was left, waiting a little for it to grow that long.
+    fn scroll_to(&mut self, tab: TabId, to: [i32; 2]);
     fn print(&mut self, tab: TabId);
 
     /// Marks every match of `text` in the page. Empty text clears the marks.
@@ -146,6 +154,9 @@ pub trait Engine {
 
     /// Forgets cookies, storage and caches of every site.
     fn clear_site_data(&mut self);
+
+    /// Makes every page forget where it has been.
+    fn forget_trails(&mut self);
 
     /// Gives the page the keyboard.
     fn focus(&mut self, tab: TabId);
