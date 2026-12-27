@@ -7,6 +7,9 @@ use crate::{InternalPage, Location, display_url};
 pub struct TabId(pub(crate) u64);
 
 impl TabId {
+    /// Never issued: stands for no tab in particular.
+    pub const NONE: Self = Self(0);
+
     pub fn get(self) -> u64 {
         self.0
     }

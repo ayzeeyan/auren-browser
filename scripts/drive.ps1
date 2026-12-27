@@ -4,6 +4,7 @@
 #
 # Steps, separated by spaces, with _ for a space inside text:
 #   size:W,H   click:X,Y   middle:X,Y   right:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
+#   press:NAME (a button in one of the engine's own prompts)
 #   ctrl:K     shift:K (Ctrl and Shift)   key:VIRTUAL_KEY   wait:SECONDS   minimize   restore
 # K is a capital letter, a digit or the number of a virtual key, such as ctrl:9 for the digit
 # and ctrl:187 for plus.
@@ -121,6 +122,25 @@ public static class Drive {
 '@
 # A letter or digit, or the number of any other virtual key.
 function Code([string]$key) { if ($key.Length -eq 1) { [int][char]$key } else { [int]$key } }
+# The engine's prompts are windows of their own, which posted clicks do not reach.
+function Press([string]$name) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $auto = [System.Windows.Automation.AutomationElement]
+    $named = [System.Windows.Automation.PropertyCondition]::new($auto::NameProperty, $name)
+    $engine = Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+        Where-Object { $_.CommandLine -like "*auren-drive-$PID*" }
+    foreach ($id in @($engine.ProcessId) + $app.Id) {
+        $own = [System.Windows.Automation.PropertyCondition]::new($auto::ProcessIdProperty, [int]$id)
+        foreach ($top in $auto::RootElement.FindAll('Children', $own)) {
+            $button = $top.FindFirst('Descendants', $named)
+            if ($button) {
+                $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                return
+            }
+        }
+    }
+    Write-Warning "No button called $name."
+}
 [void][Drive]::SetProcessDpiAwarenessContext([IntPtr](-4))
 
 if ($Session) { Copy-Item $Session "$data\session.json" }
@@ -157,6 +177,7 @@ try {
             'ctrl' { [Drive]::Key($window, (Code $rest), $true, $false) }
             'shift' { [Drive]::Key($window, (Code $rest), $true, $true) }
             'key' { [Drive]::Key($window, [int]$rest, $false, $false) }
+            'press' { Press $rest.Replace('_', ' ') }
             'minimize' { [void][Drive]::ShowWindow($window, 6) }
             'restore' { [void][Drive]::ShowWindow($window, 9) }
             'wait' { Start-Sleep ([int]$rest) }

@@ -1,4 +1,4 @@
-use auren_core::{InternalPage, Location, SearchProvider, display_url, resolve};
+use auren_core::{InternalPage, Location, SearchProvider, display_url, resolve, site};
 
 fn go(input: &str) -> String {
     resolve(input, SearchProvider::DuckDuckGo).map(|l| l.url().to_owned()).unwrap_or_default()
@@ -70,4 +70,7 @@ fn display() {
     assert_eq!(display_url("https://www.example.com/"), "example.com");
     assert_eq!(display_url("https://example.com/a/"), "example.com/a/");
     assert_eq!(display_url("http://example.com/"), "http://example.com/");
+    assert_eq!(site("http://127.0.0.1:8765/a?b"), "127.0.0.1:8765");
+    assert_eq!(site("https://me@example.com"), "example.com");
+    assert_eq!(site("file:///C:/a.html"), "");
 }

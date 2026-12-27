@@ -9,6 +9,7 @@ use crate::glyph::{Glyph, glyph};
 use crate::theme::{BODY, GUTTER, HEADING, INPUT, LABEL, RADIUS, SMALL, TOOLBAR_H, Theme};
 use crate::widgets::{button, field, hairline, keys, overlay, runs};
 use crate::{Shell, toolbar};
+use auren_core::site;
 
 pub enum Overlay {
     Finder(Box<Finder>),
@@ -316,9 +317,22 @@ fn confirm_card(command: &Command, b: &Browser, t: &Theme) -> El {
             "You will be signed out of websites, and their caches are emptied.".to_owned(),
             "Clear data",
         ),
+        Command::ClearThisSite => {
+            let site = site(b.active_tab().location().url());
+            (
+                format!("Clear data for {site}?"),
+                "You will be signed out of this site, and what it stored here is removed. Other sites are left alone.".to_owned(),
+                "Clear data",
+            )
+        }
+        Command::Quit => (
+            "Close and cancel downloads?".to_owned(),
+            "Files are still arriving. Closing Auren cancels them and removes the unfinished parts.".to_owned(),
+            "Cancel and close",
+        ),
         _ => (
             "Clear all history?".to_owned(),
-            "Every visit Auren has recorded is removed. Bookmarks and open tabs stay.".to_owned(),
+            "Every recorded visit, the list of closed tabs and each tab’s way back are removed. Bookmarks and open tabs stay.".to_owned(),
             "Clear history",
         ),
     };
@@ -326,7 +340,7 @@ fn confirm_card(command: &Command, b: &Browser, t: &Theme) -> El {
         .key("confirm")
         .role("alertdialog")
         .label(title.clone())
-        .w(380.0)
+        .w(if *command == Command::Quit { 460.0 } else { 380.0 })
         .padding(22.0)
         .modal_tx(true, dismiss)
         .child(text(title).font(HEADING).color(t.text).wrap())
@@ -337,7 +351,17 @@ fn confirm_card(command: &Command, b: &Browser, t: &Theme) -> El {
                 .mt(20.0)
                 .gap(8.0)
                 .justify_end()
-                .child(button("cancel", "Cancel", t.text, Command::Dismiss, t))
+                .children((*command == Command::Quit).then(|| {
+                    let see = Command::ShowPage(auren_core::InternalPage::Downloads);
+                    button("see-downloads", "See downloads", t.text, see, t)
+                }))
+                .child(button(
+                    "cancel",
+                    if *command == Command::Quit { "Keep open" } else { "Cancel" },
+                    t.text,
+                    Command::Dismiss,
+                    t,
+                ))
                 .child(
                     row()
                         .key("proceed")

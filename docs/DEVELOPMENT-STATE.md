@@ -6,7 +6,7 @@ updates of its own.
 ## Now: phases 4A to 9B
 Order: 4A glass, 4B type and layout, 4C motion, 5A tab restore, 5B downloads and permissions, 5C groups,
 6A–C resources and benchmarks, 7A–B security and access, 8A features, 8B engine study, 9A–B release and review.
-**Current: 5B.** Done: 4A, 4B's first pass, 4C's travelling selection, and 5A. The window is real Windows Acrylic with live pages in it;
+**Current: 5C.** Done: 4A, 4B's first pass, 4C's travelling selection, 5A and 5B. The window is real Windows Acrylic with live pages in it;
 five materials, Reduce transparency, Inter, address and pinned tiles in the sidebar, or a top bar.
 - A transparent window needs `composition_topmost(true)`, or pages load without appearing.
 - Debug builds need the 8 MB stack set in `crates/auren-app/build.rs`.
@@ -18,7 +18,12 @@ five materials, Reduce transparency, Inter, address and pinned tiles in the side
 - A tab keeps 25 addresses each way, its scroll position, zoom and mute through unloading and restarts. Scroll is
   noted when a page pauses, so the page open at exit starts at its top. Going back past an unload loads the address
   again; forms are never re-sent. Clearing history clears these too. Seen in the app: unload, back, forward, restart.
-- Next: 5B, downloads and site permissions. Later in 4C: workspace switching, closing rows. Internal pages still need
+- Closing with downloads running asks first; Windows shutting down is never held up. Pause, resume, speed and time left
+  were seen in the app; the folder setting only in tests. File links leave the page as it was.
+- `auren://permissions` lists what the engine remembers; Block, then Ask again, were seen in the app. The runtime does
+  not remember answers given to `file:` pages. One site's data can be cleared from the palette.
+- `drive.ps1` has `press:NAME` for the engine's own prompts, which posted clicks do not reach.
+- Next: 5C, tab groups, workspaces and search. Later in 4C: workspace switching, closing rows. Internal pages still need
   their own design pass (new tab, history, bookmarks). `reference.png` stays out of Git.
 
 ## Works, seen in the real app
@@ -43,7 +48,7 @@ Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges
 
 ## Known limits
 - The check for typed text cannot see into frames from other sites.
-- The list of downloads lasts until Auren closes. Closing ends running downloads without asking.
+- The list of downloads lasts until Auren closes, on purpose: it is one less record kept on disk. Closing ends running downloads, after asking.
 - A focus ring can stay on a toolbar button after the page has taken the keyboard.
 - The driver's Esc does not reach the print dialog; Cancel does. Try Esc by hand.
 - Printing uses the engine's own dialog, as do permission prompts and page context menus.
@@ -52,6 +57,6 @@ Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges
 
 ## Next
 1. Work through "Not checked" by hand.
-2. Per-site permissions page; keep scroll position across unloading.
+2. Tab groups and wider search.
 3. Try Servo behind `Engine` on a branch (ENGINE-OPTIONS.md).
 4. Signing and an update path, before anyone else uses it.

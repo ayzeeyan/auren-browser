@@ -1,7 +1,7 @@
 //! The floating field behind the address bar and the command palette: what it offers, and for what
 //! typing. Drawing it is `overlay`'s job.
 
-use auren_core::{Browser, InternalPage, Location, SearchProvider, ThemePreference, display_url, resolve};
+use auren_core::{Browser, InternalPage, Location, SearchProvider, ThemePreference, display_url, resolve, site};
 use rune::TextEdit;
 
 use crate::command::Command;
@@ -186,6 +186,9 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
         all.push(offer(Glyph::Search, "Find in page", "Ctrl F", Command::Find));
         all.push(offer(Glyph::Page, "Print", "Ctrl P", Command::Print));
         all.push(offer(Glyph::Page, "Copy address", "", Command::CopyAddress(active)));
+        if !site(browser.active_tab().location().url()).is_empty() {
+            all.push(offer(Glyph::Lock, "Clear this site’s data", "", Command::ClearThisSite));
+        }
     }
     for page in InternalPage::ALL.into_iter().filter(|&p| p != InternalPage::NewTab) {
         all.push(offer(page_glyph(page), page.title(), "Page", Command::ShowPage(page)));
@@ -225,6 +228,7 @@ fn page_glyph(page: InternalPage) -> Glyph {
         InternalPage::History => Glyph::History,
         InternalPage::Bookmarks => Glyph::Bookmark,
         InternalPage::Downloads => Glyph::Download,
+        InternalPage::Permissions => Glyph::Lock,
         InternalPage::Resources => Glyph::Gauge,
         InternalPage::About => Glyph::Info,
     }

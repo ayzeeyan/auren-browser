@@ -9,13 +9,22 @@ pub enum InternalPage {
     History,
     Bookmarks,
     Downloads,
+    Permissions,
     Resources,
     About,
 }
 
 impl InternalPage {
-    pub const ALL: [Self; 7] =
-        [Self::NewTab, Self::Settings, Self::History, Self::Bookmarks, Self::Downloads, Self::Resources, Self::About];
+    pub const ALL: [Self; 8] = [
+        Self::NewTab,
+        Self::Settings,
+        Self::History,
+        Self::Bookmarks,
+        Self::Downloads,
+        Self::Permissions,
+        Self::Resources,
+        Self::About,
+    ];
 
     pub fn url(self) -> &'static str {
         match self {
@@ -24,6 +33,7 @@ impl InternalPage {
             Self::History => "auren://history",
             Self::Bookmarks => "auren://bookmarks",
             Self::Downloads => "auren://downloads",
+            Self::Permissions => "auren://permissions",
             Self::Resources => "auren://resources",
             Self::About => "auren://about",
         }
@@ -36,6 +46,7 @@ impl InternalPage {
             Self::History => "History",
             Self::Bookmarks => "Bookmarks",
             Self::Downloads => "Downloads",
+            Self::Permissions => "Site permissions",
             Self::Resources => "Resources",
             Self::About => "About Auren",
         }
@@ -214,4 +225,11 @@ pub fn display_url(url: &str) -> &str {
         Some(host) if !host.contains('/') => host,
         _ => shown,
     }
+}
+
+/// The site a URL belongs to, with its port: `example.com`, `127.0.0.1:8000`. Nothing for files.
+pub fn site(url: &str) -> &str {
+    let rest = url.split_once("://").filter(|(scheme, _)| *scheme != "file").map_or("", |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    host.rsplit_once('@').map_or(host, |(_, host)| host)
 }

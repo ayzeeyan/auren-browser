@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use auren_core::{Location, TabId};
-use auren_ui::{Download, DownloadState, Engine, EngineEvent, Placed, Process};
+use auren_ui::{Download, DownloadState, Engine, EngineEvent, Grant, Permission, Placed, Process};
 use rune::{NativeView, Waker};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -61,6 +61,8 @@ struct Ready {
     bounds: Cell<[i32; 4]>,
 }
 
+type ProfileOrder = Box<dyn FnOnce(&ICoreWebView2Profile)>;
+
 /// What callbacks may touch. They run on the interface thread, from its message loop, so they only
 /// leave notes here and wake Auren to read them.
 #[derive(Default)]
@@ -68,6 +70,10 @@ struct Shared {
     /// Downloads in progress, which keeps them going and lets them be cancelled.
     downloads: HashMap<u64, ICoreWebView2DownloadOperation>,
     next_download: u64,
+    /// The profile every page shares, from the first page on.
+    profile: Option<ICoreWebView2Profile>,
+    /// Orders for the profile that came before there was one.
+    waiting: Vec<ProfileOrder>,
     /// The keyboard is Auren's until a page is pressed or handed it.
     typing: bool,
     events: VecDeque<(TabId, EngineEvent)>,
@@ -111,6 +117,25 @@ impl WebView2 {
             View::Ready(ready) => Some((&ready.controller, &ready.core)),
             _ => None,
         }
+    }
+
+    /// Gives an order to the profile, now or as soon as a first page brings it.
+    fn with_profile(&self, order: impl FnOnce(&ICoreWebView2Profile) + 'static) {
+        let profile = self.shared.borrow().profile.clone();
+        match profile {
+            Some(profile) => order(&profile),
+            None => self.shared.borrow_mut().waiting.push(Box::new(order)),
+        }
+    }
+
+    fn clear(&self, kinds: COREWEBVIEW2_BROWSING_DATA_KINDS) {
+        self.with_profile(move |profile| {
+            let done = ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(())));
+            if let Ok(profile) = profile.cast::<ICoreWebView2Profile2>() {
+                // SAFETY: a live profile on its own thread.
+                unsafe { profile.ClearBrowsingData(kinds, &done).ok() };
+            }
+        });
     }
 
     /// Moves everything that is waiting one step on.
@@ -209,6 +234,14 @@ impl WebView2 {
             }
         }
         prefer(&ready.core, self.dark).ok();
+        if let Ok(profile) = profile(&ready.core) {
+            let waiting = {
+                let mut shared = self.shared.borrow_mut();
+                shared.profile = Some(profile.clone());
+                std::mem::take(&mut shared.waiting)
+            };
+            waiting.into_iter().for_each(|order| order(&profile));
+        }
         page.view = View::Ready(ready);
     }
 }
@@ -413,9 +446,26 @@ impl Engine for WebView2 {
     }
 
     fn cancel_download(&mut self, id: u64) {
-        if let Some(download) = self.shared.borrow().downloads.get(&id) {
+        let download = self.shared.borrow().downloads.get(&id).cloned();
+        if let Some(download) = download {
             // SAFETY: a live download on its own thread.
             unsafe { download.Cancel().ok() };
+        }
+    }
+
+    fn pause_download(&mut self, id: u64) {
+        let download = self.shared.borrow().downloads.get(&id).cloned();
+        if let Some(download) = download {
+            // SAFETY: a live download on its own thread.
+            unsafe { download.Pause().ok() };
+        }
+    }
+
+    fn resume_download(&mut self, id: u64) {
+        let download = self.shared.borrow().downloads.get(&id).cloned();
+        if let Some(download) = download {
+            // SAFETY: a live download on its own thread.
+            unsafe { download.Resume().ok() };
         }
     }
 
@@ -426,17 +476,65 @@ impl Engine for WebView2 {
         std::process::Command::new("explorer.exe").raw_arg(select).spawn().ok();
     }
 
-    fn clear_site_data(&mut self) {
-        let ready = self.tabs.keys().find_map(|&tab| self.page(tab));
-        let Some((_, core)) = ready else { return };
-        let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE;
-        let done = ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(())));
-        if let Ok(profile) = profile(core)
-            && let Ok(profile) = profile.cast::<ICoreWebView2Profile2>()
-        {
-            // SAFETY: a live profile on its own thread.
-            unsafe { profile.ClearBrowsingData(kinds, &done).ok() };
+    fn clear_site(&mut self, tab: TabId) {
+        let Some((_, core)) = self.page(tab) else { return };
+        let mut source = PWSTR::null();
+        // SAFETY: a live page on its own thread, writing to a local.
+        if unsafe { core.Source(&mut source) }.is_err() {
+            return;
         }
+        let url = take_pwstr(source);
+        let Some((scheme, rest)) = url.split_once("://").filter(|(scheme, _)| scheme.starts_with("http")) else {
+            return;
+        };
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let order = serde_json::json!({ "origin": format!("{scheme}://{host}"), "storageTypes": "all" });
+        let ignore = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        let method = windows::core::w!("Storage.clearDataForOrigin");
+        // SAFETY: as above.
+        unsafe { core.CallDevToolsProtocolMethod(method, &HSTRING::from(order.to_string()), &ignore).ok() };
+    }
+
+    fn clear_cache(&mut self) {
+        self.clear(COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE);
+    }
+
+    fn clear_site_data(&mut self) {
+        self.clear(COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE);
+    }
+
+    fn set_download_folder(&mut self, folder: Option<&Path>) {
+        // Nothing puts the runtime's own folder back.
+        let folder = HSTRING::from(folder.map(Path::as_os_str).unwrap_or_default());
+        self.with_profile(move |profile| {
+            // SAFETY: a live profile on its own thread.
+            unsafe { profile.SetDefaultDownloadFolderPath(&folder).ok() };
+        });
+    }
+
+    fn list_grants(&mut self) {
+        let shared = self.shared.clone();
+        self.with_profile(move |profile| {
+            list_grants(profile, &shared).ok();
+        });
+    }
+
+    fn set_grant(&mut self, origin: &str, permission: Permission, allowed: Option<bool>) {
+        let state = match allowed {
+            Some(true) => COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+            Some(false) => COREWEBVIEW2_PERMISSION_STATE_DENY,
+            None => COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+        };
+        let Some(&(kind, _)) = PERMISSIONS.iter().find(|(_, known)| *known == permission) else { return };
+        let (origin, shared) = (HSTRING::from(origin), self.shared.clone());
+        self.with_profile(move |profile| {
+            let again = profile.clone();
+            let done = SetPermissionStateCompletedHandler::create(Box::new(move |_| list_grants(&again, &shared)));
+            if let Ok(profile) = profile.cast::<ICoreWebView2Profile4>() {
+                // SAFETY: a live profile on its own thread. COM keeps the handler.
+                unsafe { profile.SetPermissionState(kind, &origin, state, &done).ok() };
+            }
+        });
     }
 
     fn set_zoom(&mut self, tab: TabId, factor: f64) {
@@ -531,7 +629,7 @@ impl Engine for WebView2 {
             .into_iter()
             .filter(|(tab, event)| {
                 // A download outlives the tab it began in.
-                self.tabs.contains_key(tab) || matches!(event, EngineEvent::Download(_))
+                self.tabs.contains_key(tab) || matches!(event, EngineEvent::Download(_) | EngineEvent::Grants(_))
             })
             .collect()
     }
@@ -622,6 +720,54 @@ fn trail(answer: &str) -> Option<EngineEvent> {
     let after = before.split_off((history.current_index + 1).min(before.len()));
     before.pop();
     Some(EngineEvent::Trail { before, after })
+}
+
+const PERMISSIONS: [(COREWEBVIEW2_PERMISSION_KIND, Permission); 12] = [
+    (COREWEBVIEW2_PERMISSION_KIND_CAMERA, Permission::Camera),
+    (COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, Permission::Microphone),
+    (COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION, Permission::Location),
+    (COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, Permission::Notifications),
+    (COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, Permission::Clipboard),
+    (COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS, Permission::Sensors),
+    (COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE, Permission::Files),
+    (COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS, Permission::Fonts),
+    (COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, Permission::Autoplay),
+    (COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS, Permission::ManyDownloads),
+    (COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES, Permission::Midi),
+    (COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT, Permission::Windows),
+];
+
+/// Reads every answer the runtime remembers, and reports them.
+fn list_grants(profile: &ICoreWebView2Profile, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let shared = shared.clone();
+    let done = GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |status, list| {
+        status?;
+        let Some(list) = list else { return Ok(()) };
+        let mut grants = Vec::new();
+        // SAFETY: a live list on its own thread, writing to locals.
+        unsafe {
+            let mut count = 0;
+            list.Count(&mut count)?;
+            for index in 0..count {
+                let setting = list.GetValueAtIndex(index)?;
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                let mut state = COREWEBVIEW2_PERMISSION_STATE::default();
+                let mut origin = PWSTR::null();
+                setting.PermissionKind(&mut kind)?;
+                setting.PermissionState(&mut state)?;
+                setting.PermissionOrigin(&mut origin)?;
+                let origin = take_pwstr(origin);
+                if let Some(&(_, permission)) = PERMISSIONS.iter().find(|(known, _)| *known == kind) {
+                    grants.push(Grant { origin, permission, allowed: state == COREWEBVIEW2_PERMISSION_STATE_ALLOW });
+                }
+            }
+        }
+        // They belong to no tab.
+        note(&shared, |s| s.events.push_back((TabId::NONE, EngineEvent::Grants(grants))));
+        Ok(())
+    }));
+    // SAFETY: a live profile on its own thread. COM keeps the handler.
+    unsafe { profile.cast::<ICoreWebView2Profile4>()?.GetNonDefaultPermissionSettings(&done) }
 }
 
 fn profile(core: &ICoreWebView2) -> Result<ICoreWebView2Profile> {
@@ -812,6 +958,7 @@ fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: TabId, shared: &Rc<R
     let (mut received, mut total) = (0, 0);
     let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
     let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+    let mut resumable = BOOL::default();
     // SAFETY: a live download on its own thread, writing to locals.
     unsafe {
         d.ResultFilePath(&mut path)?;
@@ -820,10 +967,13 @@ fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: TabId, shared: &Rc<R
         d.TotalBytesToReceive(&mut total)?;
         d.State(&mut state)?;
         d.InterruptReason(&mut reason)?;
+        d.CanResume(&mut resumable)?;
     }
     let state = match state {
         COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS => DownloadState::Running,
         COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => DownloadState::Done,
+        // The runtime calls a paused download interrupted.
+        _ if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED => DownloadState::Paused,
         _ if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED => DownloadState::Cancelled,
         _ => DownloadState::Failed,
     };
@@ -834,9 +984,11 @@ fn report(d: &ICoreWebView2DownloadOperation, id: u64, tab: TabId, shared: &Rc<R
         received: u64::try_from(received).unwrap_or(0),
         total: u64::try_from(total).ok().filter(|&n| n > 0),
         state,
+        resumable: resumable.as_bool() && matches!(state, DownloadState::Paused | DownloadState::Failed),
     };
+    let over = !event.resumable && !matches!(state, DownloadState::Running | DownloadState::Paused);
     note(shared, |s| {
-        if state != DownloadState::Running {
+        if over {
             s.downloads.remove(&id);
         }
         s.events.push_back((tab, EngineEvent::Download(event)));

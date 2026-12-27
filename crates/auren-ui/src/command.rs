@@ -1,5 +1,6 @@
 //! Everything the user can do, and the keys that do it.
 
+use crate::engine::Permission;
 use auren_core::{
     InternalPage, Layout, Location, Material, Memory, Motion, SearchProvider, Startup, TabId, ThemePreference,
     WorkspaceId,
@@ -60,8 +61,19 @@ pub enum Command {
     ClearLastHour,
     RemoveVisit(String, u64),
     ClearSiteData,
+    ClearCache,
+    /// Clears what the site in the active tab has stored.
+    ClearThisSite,
     CancelDownload(u64),
     RevealDownload(u64),
+    PauseDownload(u64),
+    ResumeDownload(u64),
+    ChooseDownloadFolder,
+    ResetDownloadFolder,
+    /// Changes a site's remembered answer; `None` has it ask again.
+    SetGrant(String, Permission, Option<bool>),
+    /// Closes Auren, asking first if that would end a download.
+    Quit,
     ClearDownloads,
     // Window.
     ToggleSidebar,

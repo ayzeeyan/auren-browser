@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::SearchProvider;
@@ -201,6 +203,8 @@ pub struct Preferences {
     pub search: SearchProvider,
     pub clock: bool,
     pub memory: Memory,
+    /// Where downloads go; the runtime's usual folder if unset.
+    pub download_folder: Option<PathBuf>,
     pub sidebar_open: bool,
     /// Width of the open sidebar, in points.
     pub sidebar_width: f32,
@@ -218,6 +222,7 @@ impl Default for Preferences {
             search: SearchProvider::default(),
             clock: true,
             memory: Memory::default(),
+            download_folder: None,
             sidebar_open: true,
             sidebar_width: Self::SIDEBAR_DEFAULT,
         }

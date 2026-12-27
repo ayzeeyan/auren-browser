@@ -26,6 +26,7 @@ pub fn view(page: InternalPage, s: &Shell, t: &Theme) -> El {
         InternalPage::History => history(s, t),
         InternalPage::Bookmarks => bookmarks(s, t),
         InternalPage::Downloads => downloads(s, t),
+        InternalPage::Permissions => permissions(s, t),
         InternalPage::Resources => resources(s, t),
         InternalPage::About => about(s, t),
     }
@@ -211,6 +212,7 @@ fn all_settings(p: &Preferences, t: &Theme) -> Vec<(&'static str, Vec<Setting>)>
                 ),
             ],
         ),
+        ("Downloads", vec![("Save files to", "Auren never opens a downloaded file by itself.", download_folder(p, t))]),
         (
             "Memory",
             vec![(
@@ -233,6 +235,16 @@ fn all_settings(p: &Preferences, t: &Theme) -> Vec<(&'static str, Vec<Setting>)>
             "Privacy",
             vec![
                 ("History", "Stored only on this PC.", danger("clear-history", "Clear history", Command::ClearHistory)),
+                (
+                    "Site permissions",
+                    "Camera, microphone, location and other things sites may ask for.",
+                    button("permissions", "Review", t.text, Command::ShowPage(InternalPage::Permissions), t),
+                ),
+                (
+                    "Cache",
+                    "Copies of pages and pictures that make sites open faster. Clearing them signs you out of nothing.",
+                    button("clear-cache", "Clear cache", t.text, Command::ClearCache, t),
+                ),
                 (
                     "Cookies and site data",
                     "Kept in Auren’s own folder, apart from other browsers.",
@@ -455,25 +467,111 @@ fn downloads(s: &Shell, t: &Theme) -> El {
                 .child(top)
                 .child(empty("Files you download are listed here until Auren closes. They stay in your folder.", t));
         }
-        if s.downloads.iter().any(|d| d.state != DownloadState::Running) {
+        if s.downloads.iter().any(|d| !matches!(d.state, DownloadState::Running | DownloadState::Paused)) {
             top = top.child(button("clear-downloads", "Clear list", t.text, Command::ClearDownloads, t));
         }
         column = column.child(top.mb(12.0));
         for download in s.downloads.iter().rev() {
-            column = column.child(download_row(download, t));
+            column = column.child(download_row(download, s.speeds.get(&download.id).and_then(|speed| speed.rate), t));
         }
         column
     })
 }
 
-fn download_row(d: &Download, t: &Theme) -> El {
+fn download_folder(p: &Preferences, t: &Theme) -> El {
+    let name = p.download_folder.as_ref().map(|path| {
+        path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+    });
+    let shown = name.unwrap_or_else(|| "Downloads".to_owned());
+    row()
+        .gap(8.0)
+        .center_y()
+        .child(text(shown).font(LABEL).color(t.muted).max_w(180.0).truncate())
+        .children(
+            p.download_folder
+                .is_some()
+                .then(|| button("folder-reset", "Reset", t.text, Command::ResetDownloadFolder, t)),
+        )
+        .child(button("folder", "Change", t.text, Command::ChooseDownloadFolder, t))
+}
+
+/// Time left, in words.
+fn left(seconds: f64) -> String {
+    match seconds.ceil() as u64 {
+        s @ 0..60 => format!("{s} s left"),
+        s @ 60..3600 => format!("{} min left", s.div_ceil(60)),
+        s => format!("{} h {} min left", s / 3600, s % 3600 / 60),
+    }
+}
+
+fn permissions(s: &Shell, t: &Theme) -> El {
+    page("Site permissions", |column| {
+        let column = column.child(heading("Site permissions", t));
+        let column = column.child(
+            text("What you have allowed or blocked. A site not listed here has to ask.")
+                .font(BODY)
+                .color(t.muted)
+                .wrap()
+                .mt(8.0),
+        );
+        let Some(grants) = &s.grants else {
+            return column
+                .child(empty("Open any website first. The list is kept by the web engine, which starts with it.", t));
+        };
+        if grants.is_empty() {
+            return column.child(empty("No site has been allowed or blocked.", t));
+        }
+        let mut column = column;
+        let mut last = "";
+        for (i, grant) in grants.iter().enumerate() {
+            if grant.origin != last {
+                last = &grant.origin;
+                column = column.child(section(display_url(last), t));
+            }
+            let set = |allowed| Command::SetGrant(grant.origin.clone(), grant.permission, allowed);
+            let (state, other, command) = if grant.allowed {
+                ("Allowed", "Block", set(Some(false)))
+            } else {
+                ("Blocked", "Allow", set(Some(true)))
+            };
+            column = column.child(
+                row()
+                    .key(format!("grant-{i}"))
+                    .w_full()
+                    .py(10.0)
+                    .gap(8.0)
+                    .center_y()
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .child(text(grant.permission.name()).font(BODY).color(t.text).truncate())
+                            .child(text(state).font(SMALL).color(if grant.allowed { t.accent } else { t.muted })),
+                    )
+                    .child(button("switch", other, t.text, command, t))
+                    .child(button("reset", "Ask again", t.text, set(None), t)),
+            );
+        }
+        column
+    })
+}
+
+fn download_row(d: &Download, rate: Option<f64>, t: &Theme) -> El {
     let name = d.path.file_name().map_or_else(|| d.url.clone(), |n| n.to_string_lossy().into_owned());
     let progress = match d.total.filter(|&total| total > 0) {
         Some(total) => format!("{} of {}", size(d.received), size(total)),
         None => size(d.received),
     };
     let status = match d.state {
-        DownloadState::Running => progress,
+        DownloadState::Running => match (rate.filter(|&rate| rate >= 1.0), d.total) {
+            (Some(rate), Some(total)) => {
+                let time = left(total.saturating_sub(d.received) as f64 / rate);
+                format!("{progress} · {}/s · {time}", size(rate as u64))
+            }
+            (Some(rate), None) => format!("{progress} · {}/s", size(rate as u64)),
+            _ => progress,
+        },
+        DownloadState::Paused => format!("Paused at {progress}"),
         DownloadState::Done => size(d.received),
         DownloadState::Cancelled => "Cancelled".to_owned(),
         DownloadState::Failed => "Didn’t finish".to_owned(),
@@ -495,12 +593,28 @@ fn download_row(d: &Download, t: &Theme) -> El {
                 .child(text(about).font(SMALL).color(t.muted).truncate()),
         );
     line = match d.state {
-        DownloadState::Running => line.child(button("cancel", "Cancel", t.text, Command::CancelDownload(d.id), t)),
+        DownloadState::Running | DownloadState::Paused => {
+            let (key, label, command) = if d.state == DownloadState::Running {
+                ("pause", "Pause", Command::PauseDownload(d.id))
+            } else {
+                ("resume", "Resume", Command::ResumeDownload(d.id))
+            };
+            line.child(button(key, label, t.text, command, t)).child(button(
+                "cancel",
+                "Cancel",
+                t.text,
+                Command::CancelDownload(d.id),
+                t,
+            ))
+        }
+        DownloadState::Failed if d.resumable => {
+            line.child(button("resume", "Resume", t.text, Command::ResumeDownload(d.id), t))
+        }
         DownloadState::Done => line.child(button("reveal", "Show in folder", t.text, Command::RevealDownload(d.id), t)),
         _ => line,
     };
     let done = d.total.filter(|&total| total > 0).map_or(0.0, |total| d.received as f32 / total as f32);
-    let rule = if d.state == DownloadState::Running {
+    let rule = if matches!(d.state, DownloadState::Running | DownloadState::Paused) {
         row()
             .w_full()
             .h(2.0)

@@ -14,6 +14,7 @@ mod toolbar;
 mod widgets;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
@@ -22,12 +23,12 @@ use auren_core::{
 };
 use rune::tok::motion;
 use rune::{
-    App, AppSpec, ColorScheme, Cx, El, Key, KeyEvent, NativeView, NativeViewDraw, Pixels, TextEdit, Titlebar, Tx,
-    WindowPlacement, col, row,
+    App, AppSpec, ColorScheme, Cx, El, FileDialogOptions, Key, KeyEvent, NativeView, NativeViewDraw, Pixels,
+    QuitReason, QuitResponse, TextEdit, Titlebar, Tx, WindowPlacement, col, row,
 };
 
 pub use command::{Command, ZoomStep};
-pub use engine::{Download, DownloadState, Engine, EngineEvent, Icon, Placed, Process};
+pub use engine::{Download, DownloadState, Engine, EngineEvent, Grant, Icon, Permission, Placed, Process};
 use find::Find;
 use finder::Finder;
 use overlay::{Menu, MenuKind, Overlay};
@@ -46,6 +47,30 @@ pub trait Store {
     fn save(&mut self, browser: &Browser);
 }
 
+/// How fast something arrives, smoothed so the figure can be read.
+struct Speed {
+    at: f64,
+    received: u64,
+    /// Bytes a second, once two readings are far enough apart.
+    rate: Option<f64>,
+}
+
+impl Speed {
+    fn new(at: f64, received: u64) -> Self {
+        Self { at, received, rate: None }
+    }
+
+    fn note(&mut self, now: f64, received: u64) {
+        let elapsed = now - self.at;
+        if elapsed < 0.5 {
+            return;
+        }
+        let latest = received.saturating_sub(self.received) as f64 / elapsed;
+        self.rate = Some(self.rate.map_or(latest, |rate| rate * 0.6 + latest * 0.4));
+        (self.at, self.received) = (now, received);
+    }
+}
+
 /// A web page's place in the window.
 struct Page {
     slot: NativeView,
@@ -57,6 +82,8 @@ struct Page {
     /// When the page left the screen.
     hidden_since: Option<f64>,
     rest: Rest,
+    /// What it was last sent to turned out to be a file, so it stays where it was.
+    became_file: bool,
     /// Not yet put back to how its tab was left.
     fresh: bool,
     /// To be closed once it has said where it was scrolled to.
@@ -84,6 +111,7 @@ impl Page {
             muted: false,
             hidden_since: None,
             rest: Rest::Running,
+            became_file: false,
             fresh: true,
             leaving: false,
         }
@@ -114,6 +142,11 @@ pub struct Shell {
     find: Option<Find>,
     /// This session's downloads, oldest first.
     downloads: Vec<Download>,
+    /// How fast each running download has been going.
+    speeds: HashMap<u64, Speed>,
+    /// What sites were allowed or refused, once the engine has said.
+    grants: Option<Vec<Grant>>,
+    grants_shown: bool,
     /// The tab whose page has the whole screen.
     immersed: Option<TabId>,
     /// When a page is next due to be paused or unloaded.
@@ -188,6 +221,8 @@ impl Shell {
         let asks = match &command {
             Command::ClearHistory => self.browser.library.visits().next().is_some(),
             Command::ClearSiteData => self.has_engine(),
+            Command::ClearThisSite => self.pages.contains_key(&self.browser.active()),
+            Command::Quit => self.downloading(),
             Command::DeleteWorkspace(id) => self
                 .browser
                 .workspaces()
@@ -347,6 +382,11 @@ impl Shell {
             }
             Command::RemoveVisit(url, at) => b.library.remove_visit(&url, at),
             Command::ClearSiteData => self.with_engine(|engine| engine.clear_site_data()),
+            Command::ClearCache => self.with_engine(|engine| engine.clear_cache()),
+            Command::ClearThisSite => {
+                let tab = b.active();
+                self.with_engine(|engine| engine.clear_site(tab));
+            }
             Command::CancelDownload(id) => self.with_engine(|engine| engine.cancel_download(id)),
             Command::RevealDownload(id) => {
                 let done = |d: &&Download| d.id == id && d.state == DownloadState::Done;
@@ -354,7 +394,30 @@ impl Shell {
                     self.with_engine(|engine| engine.reveal(&path));
                 }
             }
-            Command::ClearDownloads => self.downloads.retain(|d| d.state == DownloadState::Running),
+            Command::ClearDownloads => {
+                // One that could go on is let go of first.
+                for d in self.downloads.iter().filter(|d| d.state == DownloadState::Failed && d.resumable) {
+                    if let Some(engine) = &mut self.engine {
+                        engine.cancel_download(d.id);
+                    }
+                }
+                self.downloads.retain(|d| matches!(d.state, DownloadState::Running | DownloadState::Paused));
+            }
+            Command::PauseDownload(id) => self.with_engine(|engine| engine.pause_download(id)),
+            Command::ResumeDownload(id) => self.with_engine(|engine| engine.resume_download(id)),
+            Command::ChooseDownloadFolder => {
+                let options = FileDialogOptions::new();
+                tx.open_folder(options, |s: &mut Shell, answer, tx| {
+                    if let Ok(Some(folder)) = answer {
+                        s.set_download_folder(Some(folder), tx);
+                    }
+                });
+            }
+            Command::ResetDownloadFolder => self.set_download_folder(None, tx),
+            Command::SetGrant(origin, permission, allowed) => {
+                self.with_engine(|engine| engine.set_grant(&origin, permission, allowed));
+            }
+            Command::Quit => tx.quit(),
 
             Command::ToggleSidebar => {
                 b.prefs.sidebar_open = !b.prefs.sidebar_open;
@@ -544,7 +607,7 @@ impl Shell {
     fn rest_pages(&mut self, now: f64, tx: &mut Tx) {
         let shown = self.shown();
         let memory = self.browser.prefs.memory;
-        let busy = self.downloads.iter().any(|d| d.state == DownloadState::Running);
+        let busy = self.downloading();
         let (mut pause, mut unload) = (Vec::new(), Vec::new());
         let mut next = f64::INFINITY;
         for (&id, page) in &mut self.pages {
@@ -594,6 +657,16 @@ impl Shell {
             self.browser.rest_tab(id).ok();
             self.with_engine(|engine| engine.close(id));
         }
+    }
+
+    fn downloading(&self) -> bool {
+        self.downloads.iter().any(|d| matches!(d.state, DownloadState::Running | DownloadState::Paused))
+    }
+
+    fn set_download_folder(&mut self, folder: Option<PathBuf>, tx: &mut Tx) {
+        self.with_engine(|engine| engine.set_download_folder(folder.as_deref()));
+        self.browser.prefs.download_folder = folder;
+        self.changed(tx);
     }
 
     /// Whether an internal page is on screen.
@@ -747,6 +820,9 @@ impl Shell {
             }
             EngineEvent::Started => {
                 b.set_load(id, Load::Loading).ok();
+                if let Some(page) = self.pages.get_mut(&id) {
+                    page.became_file = false;
+                }
                 let muted = b.tab(id).is_some_and(|tab| tab.view.muted);
                 if muted && self.pages.get(&id).is_some_and(|page| page.fresh && !page.muted) {
                     self.with_engine(|engine| engine.set_muted(id, true));
@@ -777,10 +853,33 @@ impl Shell {
                 }
                 return;
             }
+            EngineEvent::Grants(mut grants) => {
+                grants.sort_by(|a, b| a.origin.cmp(&b.origin).then(a.permission.name().cmp(b.permission.name())));
+                self.grants = Some(grants);
+                return;
+            }
             EngineEvent::Download(download) => {
+                if download.state == DownloadState::Running {
+                    let now = tx.clock();
+                    self.speeds
+                        .entry(download.id)
+                        .or_insert(Speed::new(now, download.received))
+                        .note(now, download.received);
+                } else {
+                    self.speeds.remove(&download.id);
+                }
                 match self.downloads.iter_mut().find(|d| d.id == download.id) {
                     Some(known) => *known = download,
-                    None => self.downloads.push(download),
+                    None => {
+                        // The engine calls the visit a failure, before or after it says this.
+                        if let Some(page) = self.pages.get_mut(&id) {
+                            page.became_file = true;
+                        }
+                        if b.tab(id).is_some_and(|tab| matches!(tab.load, Load::Failed(_))) {
+                            b.set_load(id, Load::Idle).ok();
+                        }
+                        self.downloads.push(download);
+                    }
                 }
                 return;
             }
@@ -825,7 +924,10 @@ impl Shell {
                 }
             }
             EngineEvent::Stopped => drop(b.set_load(id, Load::Idle)),
-            EngineEvent::Failed(reason) => drop(b.set_load(id, Load::Failed(reason))),
+            EngineEvent::Failed(reason) => {
+                let file = self.pages.get(&id).is_some_and(|page| page.became_file);
+                b.set_load(id, if file { Load::Idle } else { Load::Failed(reason) }).ok();
+            }
             EngineEvent::History { back, forward } => drop(b.set_engine_history(id, back, forward)),
             EngineEvent::OpenTab(url) => {
                 // Only a page from this PC may open another file on it.
@@ -961,6 +1063,15 @@ fn on_key(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+/// Closing the window would end downloads, so it asks. Windows shutting down is never held up.
+fn on_quit(s: &mut Shell, reason: QuitReason, tx: &mut Tx) -> QuitResponse {
+    if reason.is_session_end() || !s.downloading() {
+        return QuitResponse::Quit;
+    }
+    s.run(Command::Quit, tx);
+    QuitResponse::Defer
+}
+
 fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     if !s.started {
@@ -969,7 +1080,15 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
         let theme = s.browser.prefs.theme;
         tx.set_color_scheme(scheme(theme));
         s.with_engine(|engine| engine.set_dark(page_scheme(theme)));
+        if let Some(folder) = s.browser.prefs.download_folder.clone() {
+            s.with_engine(|engine| engine.set_download_folder(Some(&folder)));
+        }
     }
+    let grants_shown = s.shows(InternalPage::Permissions);
+    if grants_shown && !s.grants_shown {
+        s.with_engine(|engine| engine.list_grants());
+    }
+    s.grants_shown = grants_shown;
     if let Some(Overlay::Finder(finder)) = &mut s.overlay {
         changed |= finder.notice_typing();
     }
@@ -1014,7 +1133,10 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         Motion::Reduced => cx.reduced_motion(true),
     }
     if let Some(slot) = s.immersed.filter(|&id| id == s.browser.active()).and_then(|id| s.slot(id)) {
-        return stage::alone(slot);
+        return match overlay::view(s, 0.0, cx.chrome_insets(), &t) {
+            Some(overlay) => row().w_full().h_full().child(stage::alone(slot)).child(overlay),
+            None => stage::alone(slot),
+        };
     }
     if s.focus {
         let stage = stage::view(s, cx.window_size().0, 0.0, &t);
@@ -1097,6 +1219,7 @@ pub fn app(init: impl FnOnce() -> Shell + 'static, opening: Opening) -> App<Shel
     .titlebar(Titlebar::new(theme::TOOLBAR_H))
     .on_key_capture(on_key_capture)
     .on_placement(on_placement)
+    .on_quit_request_with_reason(on_quit)
     .on_frame_drawn(|rt| rt.state.place_pages(rt.native_views()));
     match opening {
         Opening::At(frame) => app.window_placement(WindowPlacement {

@@ -47,6 +47,8 @@ pub enum EngineEvent {
     FullScreen(bool),
     /// A download began or moved on.
     Download(Download),
+    /// Every remembered answer about permissions.
+    Grants(Vec<Grant>),
     /// Whether the page agreed to be paused, and whether someone has typed something into it.
     Paused {
         paused: bool,
@@ -78,14 +80,61 @@ pub struct Download {
     /// Unknown until the server says.
     pub total: Option<u64>,
     pub state: DownloadState,
+    /// Whether it can go on from where it stopped.
+    pub resumable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DownloadState {
     Running,
+    Paused,
     Done,
     Cancelled,
     Failed,
+}
+
+/// Something a site may ask to use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    Camera,
+    Microphone,
+    Location,
+    Notifications,
+    Clipboard,
+    Sensors,
+    Files,
+    Fonts,
+    Autoplay,
+    ManyDownloads,
+    Midi,
+    Windows,
+}
+
+impl Permission {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Camera => "Camera",
+            Self::Microphone => "Microphone",
+            Self::Location => "Location",
+            Self::Notifications => "Notifications",
+            Self::Clipboard => "Read the clipboard",
+            Self::Sensors => "Motion and light sensors",
+            Self::Files => "Edit files you choose",
+            Self::Fonts => "Installed fonts",
+            Self::Autoplay => "Play sound by itself",
+            Self::ManyDownloads => "Several downloads at once",
+            Self::Midi => "MIDI devices",
+            Self::Windows => "Place windows on your displays",
+        }
+    }
+}
+
+/// An answer the runtime remembers for a site.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Grant {
+    pub origin: String,
+    pub permission: Permission,
+    pub allowed: bool,
 }
 
 /// One of the processes Auren runs as.
@@ -148,12 +197,29 @@ pub trait Engine {
     fn processes(&self) -> Vec<Process>;
 
     fn cancel_download(&mut self, id: u64);
+    fn pause_download(&mut self, id: u64);
+    fn resume_download(&mut self, id: u64);
+
+    /// Where files are saved from now on.
+    fn set_download_folder(&mut self, folder: Option<&Path>);
+
+    /// Asks for [`EngineEvent::Grants`].
+    fn list_grants(&mut self);
+
+    /// Changes a remembered answer, or with `None` has the site ask again.
+    fn set_grant(&mut self, origin: &str, permission: Permission, allowed: Option<bool>);
 
     /// Shows a finished download in its folder. Auren never opens the file itself.
     fn reveal(&mut self, path: &Path);
 
     /// Forgets cookies, storage and caches of every site.
     fn clear_site_data(&mut self);
+
+    /// Empties the cache and nothing else.
+    fn clear_cache(&mut self);
+
+    /// Forgets the cookies and storage of the site a tab shows.
+    fn clear_site(&mut self, tab: TabId);
 
     /// Makes every page forget where it has been.
     fn forget_trails(&mut self);

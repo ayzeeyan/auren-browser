@@ -1,9 +1,12 @@
 //! Drives the real view headlessly: layout, input and state together.
 
-use auren_core::{Appearance, Browser, InternalPage, Layout, Location, Memory, TabId, ThemePreference};
-use auren_ui::{Command, Download, DownloadState, Engine, EngineEvent, Opening, Placed, Process, Shell, app};
+use auren_core::{Appearance, Browser, InternalPage, Layout, Load, Location, Memory, TabId, ThemePreference};
+use auren_ui::{
+    Command, Download, DownloadState, Engine, EngineEvent, Grant, Opening, Permission, Placed, Process, Shell, app,
+};
 use rune::{Env, Key, KeyEvent, Mods, NativeView, Runtime, Waker};
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -415,6 +418,21 @@ impl Engine for Fake {
     fn set_muted(&mut self, tab: TabId, muted: bool) {
         self.note(format!("mute {} {muted}", tab.get()));
     }
+    fn pause_download(&mut self, id: u64) {
+        self.note(format!("pause-download {id}"));
+    }
+    fn resume_download(&mut self, id: u64) {
+        self.note(format!("resume-download {id}"));
+    }
+    fn set_download_folder(&mut self, folder: Option<&Path>) {
+        self.note(format!("folder {folder:?}"));
+    }
+    fn list_grants(&mut self) {
+        self.note("list-grants".into());
+    }
+    fn set_grant(&mut self, origin: &str, permission: Permission, allowed: Option<bool>) {
+        self.note(format!("grant {origin} {} {allowed:?}", permission.name()));
+    }
     fn forget_trails(&mut self) {
         self.note("forget-trails".into());
     }
@@ -440,6 +458,12 @@ impl Engine for Fake {
     }
     fn reveal(&mut self, path: &std::path::Path) {
         self.note(format!("reveal {}", path.display()));
+    }
+    fn clear_cache(&mut self) {
+        self.note("clear-cache".into());
+    }
+    fn clear_site(&mut self, tab: TabId) {
+        self.note(format!("clear-site {tab:?}"));
     }
     fn clear_site_data(&mut self) {
         self.note("clear".into());
@@ -698,6 +722,7 @@ fn downloads_are_listed_cancelled_and_revealed() {
         received: 10,
         total: Some(100),
         state: DownloadState::Running,
+        resumable: false,
     };
     tell(&mut rt, &log, id, EngineEvent::Download(download.clone()));
     click(&mut rt, "downloads");
@@ -717,6 +742,9 @@ fn full_screen_video_has_the_window_to_itself() {
     let (mut rt, log, id) = one_page();
     tell(&mut rt, &log, id, EngineEvent::FullScreen(true));
     assert!(rt.find("sidebar").is_none());
+    ctrl(&mut rt, 'k');
+    assert!(rt.find("finder").is_some(), "the palette shows over the video");
+    rt.update(|s, tx| s.run(Command::Dismiss, tx));
     tell(&mut rt, &log, id, EngineEvent::FullScreen(false));
     assert!(rt.find("sidebar").is_some());
 }
@@ -742,4 +770,91 @@ fn a_website_cannot_open_files_on_this_pc() {
     }
     tell(&mut rt, &log, id, EngineEvent::OpenTab("https://b.example".into()));
     assert_eq!(tabs(&rt), 3);
+}
+
+fn arriving(received: u64, state: DownloadState) -> EngineEvent {
+    EngineEvent::Download(Download {
+        id: 7,
+        path: "C:/d/file.zip".into(),
+        url: "https://a.example/file.zip".into(),
+        received,
+        total: Some(1000),
+        state,
+        resumable: state == DownloadState::Paused,
+    })
+}
+
+#[test]
+fn quitting_during_a_download_asks_and_otherwise_does_not() {
+    let (mut rt, log, id) = one_page();
+    tell(&mut rt, &log, id, arriving(10, DownloadState::Running));
+    rt.update(|s, tx| s.run(Command::Quit, tx));
+    rt.frame(FRAME);
+    assert!(rt.find("confirm").is_some() && rt.find("see-downloads").is_some());
+    click(&mut rt, "confirm/cancel");
+    assert!(rt.find("confirm").is_none());
+    tell(&mut rt, &log, id, arriving(1000, DownloadState::Done));
+    rt.update(|s, tx| s.run(Command::Quit, tx));
+    rt.frame(FRAME);
+    assert!(rt.find("confirm").is_none());
+}
+
+#[test]
+fn a_paused_download_can_go_on() {
+    let (mut rt, log, id) = one_page();
+    tell(&mut rt, &log, id, arriving(10, DownloadState::Running));
+    ctrl(&mut rt, 'j');
+    click(&mut rt, "download-7/pause");
+    tell(&mut rt, &log, id, arriving(10, DownloadState::Paused));
+    click(&mut rt, "download-7/resume");
+    assert_eq!((count(&log, "pause-download 7"), count(&log, "resume-download 7")), (1, 1));
+    rt.update(|s, tx| s.run(Command::ClearDownloads, tx));
+    rt.frame(FRAME);
+    assert!(rt.find("download-7").is_some(), "clearing the list keeps what is not over");
+}
+
+#[test]
+fn site_permissions_are_listed_and_changed() {
+    let (mut rt, log, id) = one_page();
+    rt.update(|s, tx| s.run(Command::ShowPage(InternalPage::Permissions), tx));
+    rt.frame(FRAME);
+    assert_eq!(count(&log, "list-grants"), 1);
+    let grant = Grant { origin: "https://a.example".into(), permission: Permission::Camera, allowed: true };
+    tell(&mut rt, &log, id, EngineEvent::Grants(vec![grant]));
+    click(&mut rt, "grant-0/switch");
+    click(&mut rt, "grant-0/reset");
+    let orders = log.borrow().orders.clone();
+    assert!(orders.contains(&"grant https://a.example Camera Some(false)".to_owned()));
+    assert!(orders.contains(&"grant https://a.example Camera None".to_owned()));
+}
+
+#[test]
+fn a_link_to_a_file_leaves_the_page_as_it_was() {
+    for download_first in [true, false] {
+        let (mut rt, log, id) = one_page();
+        let mut events = vec![EngineEvent::Failed("aborted".into()), arriving(1, DownloadState::Running)];
+        if download_first {
+            events.reverse();
+        }
+        tell(&mut rt, &log, id, EngineEvent::Started);
+        for event in events {
+            tell(&mut rt, &log, id, event);
+        }
+        assert_eq!(rt.state.browser().tab(id).unwrap().load, Load::Idle);
+        // A later failure is still a failure.
+        tell(&mut rt, &log, id, EngineEvent::Started);
+        tell(&mut rt, &log, id, EngineEvent::Failed("no such site".into()));
+        assert_eq!(rt.state.browser().tab(id).unwrap().load, Load::Failed("no such site".into()));
+    }
+}
+
+#[test]
+fn one_site_can_be_cleared_after_asking() {
+    let (mut rt, log, id) = one_page();
+    rt.update(|s, tx| s.run(Command::ClearThisSite, tx));
+    rt.frame(FRAME);
+    let order = format!("clear-site {id:?}");
+    assert_eq!(count(&log, &order), 0);
+    click(&mut rt, "confirm/proceed");
+    assert_eq!(count(&log, &order), 1);
 }
