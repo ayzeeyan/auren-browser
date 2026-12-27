@@ -6,6 +6,7 @@
 //   /slow/MS     the same after a while     /hop/N   N redirects, then a page     /round   redirects without end
 //   /hang        never answers              /cut     breaks off at once           /half    breaks off midway
 //   /file        a download                 /gone    404 with a page              /hide    refuses with 403 and nothing
+//   /many/N      a page of N pictures, whose title says how many milliseconds they took
 //   /frag        a page with a fragment link         /log   what was asked for
 import { createServer } from 'node:http';
 
@@ -27,6 +28,9 @@ createServer((request, response) => {
     asked.push(pathname);
     switch (kind) {
         case 'page': return send(page(value));
+        case 'many': return send(`<!doctype html><title>...</title><body><script>const t = performance.now();
+for (let i = 0; i < ${Number(value)}; i++) { const p = new Image(16, 16); p.src = '/icon/' + i + '.svg'; document.body.append(p); }
+onload = () => { document.title = 'took ' + Math.round(performance.now() - t); };</script>`);
         case 'frag': return send(page('frag'));
         case 'slow': return setTimeout(() => send(page(`slow${value}`)), Number(value));
         case 'hop':

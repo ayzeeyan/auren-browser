@@ -9,14 +9,13 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use auren_core::{Browser, LibraryFile, Portable, SessionFile, Taken};
+use auren_core::{Browser, Library, LibraryFile, Portable, SessionFile, Taken};
 use auren_ui::Icon;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 const SESSION: &str = "session.json";
@@ -24,9 +23,8 @@ const LIBRARY: &str = "library.json";
 const ICONS: &str = "icons.bin";
 
 pub struct Store {
-    session: Written,
-    library: Written,
-    icons: PathBuf,
+    /// Bookmarks and history as they were last sent to be written. They are large and seldom change.
+    library: Option<Library>,
     snapshots: PathBuf,
     writer: Option<(Sender<Job>, JoinHandle<()>)>,
     /// What went wrong and has not been told yet.
@@ -34,8 +32,9 @@ pub struct Store {
 }
 
 enum Job {
-    /// A file and what it should hold.
-    Write(PathBuf, Vec<u8>),
+    Session(Box<SessionFile>),
+    Library(Box<LibraryFile>),
+    Icons(Vec<u8>),
     /// Answers once everything before it is written.
     Done(Sender<()>),
 }
@@ -76,33 +75,20 @@ impl Store {
         let library = read(&library_path, LibraryFile::VERSION, |f: &LibraryFile| f.version, &trouble);
         let (sender, jobs) = channel::<Job>();
         let told = trouble.clone();
-        let writer = std::thread::Builder::new().name("auren-store".into()).spawn(move || {
-            for job in jobs {
-                match job {
-                    Job::Write(path, bytes) => {
-                        if let Err(error) = replace(&path, &bytes) {
-                            tell(&told, format!("Auren cannot save to {}. {error}", path.display()));
-                        }
-                    }
-                    Job::Done(answer) => drop(answer.send(())),
-                }
-            }
-        })?;
-        let store = Self {
-            session: Written { path: session_path, last: Vec::new() },
-            library: Written { path: library_path, last: Vec::new() },
-            icons: dir.join(ICONS),
-            snapshots,
-            writer: Some((sender, writer)),
-            trouble,
-        };
+        let files = [session_path, library_path, dir.join(ICONS)];
+        let writer =
+            std::thread::Builder::new().name("auren-store".into()).spawn(move || write_all(&jobs, files, &told))?;
+        let store = Self { library: None, snapshots, writer: Some((sender, writer)), trouble };
         Ok((store, Browser::restore(session, library)))
     }
 
     fn write(&mut self, browser: &Browser) {
         let Some((sender, _)) = &self.writer else { return };
-        send(sender, &mut self.session, &browser.session());
-        send(sender, &mut self.library, &browser.library_file());
+        sender.send(Job::Session(Box::new(browser.session()))).ok();
+        if self.library.as_ref() != Some(&browser.library) {
+            sender.send(Job::Library(Box::new(browser.library_file()))).ok();
+            self.library = Some(browser.library.clone());
+        }
     }
 }
 
@@ -113,7 +99,7 @@ impl auren_ui::Store for Store {
 
     fn save_icons(&mut self, icons: &[(&str, &Icon)]) {
         if let Some((sender, _)) = &self.writer {
-            sender.send(Job::Write(self.icons.clone(), encode_icons(icons))).ok();
+            sender.send(Job::Icons(encode_icons(icons))).ok();
         }
     }
 
@@ -262,15 +248,53 @@ impl Drop for Store {
     }
 }
 
-/// Queues `value` unless it is what was written last.
-fn send(sender: &Sender<Job>, file: &mut Written, value: &impl Serialize) {
-    match serde_json::to_vec(value) {
-        Ok(bytes) if bytes != file.last => {
-            file.last.clone_from(&bytes);
-            sender.send(Job::Write(file.path.clone(), bytes)).ok();
+/// Writes what is sent, on a thread of its own. If the disk is slow and several versions of a file wait, only the
+/// newest is written.
+fn write_all(jobs: &Receiver<Job>, [session, library, icons]: [PathBuf; 3], trouble: &Mutex<Option<String>>) {
+    let mut session = Written { path: session, last: Vec::new() };
+    let mut library = Written { path: library, last: Vec::new() };
+    let mut icons = Written { path: icons, last: Vec::new() };
+    while let Ok(first) = jobs.recv() {
+        let (mut newest_session, mut newest_library, mut newest_icons) = (None, None, None);
+        let mut waiting = Vec::new();
+        for job in std::iter::once(first).chain(jobs.try_iter()) {
+            match job {
+                Job::Session(value) => newest_session = Some(value),
+                Job::Library(value) => newest_library = Some(value),
+                Job::Icons(bytes) => newest_icons = Some(bytes),
+                Job::Done(answer) => waiting.push(answer),
+            }
         }
-        Ok(_) => {}
-        Err(error) => eprintln!("auren: cannot encode {}: {error}", file.path.display()),
+        if let Some(value) = newest_library {
+            library.put(serde_json::to_vec(&value), trouble);
+        }
+        if let Some(value) = newest_session {
+            session.put(serde_json::to_vec(&value), trouble);
+        }
+        if let Some(bytes) = newest_icons {
+            icons.put(Ok(bytes), trouble);
+            // Only sent when some have changed, so there is nothing to compare the next with.
+            icons.last = Vec::new();
+        }
+        for answer in waiting {
+            answer.send(()).ok();
+        }
+    }
+}
+
+impl Written {
+    /// Writes unless it is what was written last. What failed is tried again with the next change.
+    fn put(&mut self, bytes: serde_json::Result<Vec<u8>>, trouble: &Mutex<Option<String>>) {
+        let written = bytes.map_err(io::Error::from).and_then(|bytes| {
+            if bytes != self.last {
+                replace(&self.path, &bytes)?;
+                self.last = bytes;
+            }
+            Ok(())
+        });
+        if let Err(error) = written {
+            tell(trouble, format!("Auren cannot save to {}. {error}", self.path.display()));
+        }
     }
 }
 
@@ -348,6 +372,41 @@ mod tests {
         assert_eq!(restored.session(), browser.session());
         assert_eq!(restored.library, browser.library);
         assert!(!dir.0.join("session.tmp").exists());
+    }
+
+    /// Run by hand: `cargo test --release -p auren-app what_a_save_costs -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn what_a_save_costs() {
+        use auren_ui::Store as _;
+        let dir = Dir::new("cost");
+        let (mut store, mut browser) = Store::open(&dir.0).unwrap();
+        let address = |i: usize| format!("https://site-{}.example/a/fairly/long/path/{i}?page={i}", i % 300);
+        let marks = (0..5000).map(|i| auren_core::Bookmark {
+            url: address(i),
+            title: format!("A bookmarked page with a title {i}"),
+            folder: String::new(),
+        });
+        browser.library.add_bookmarks(marks.collect());
+        for i in 0..2000 {
+            browser.library.record_visit(&address(i), "A page somebody has been to", 1_700_000_000 + i as u64 * 4000);
+        }
+        for i in 0..100 {
+            browser.open_tab(Location::from_url(&address(i)).unwrap());
+        }
+        store.save(&browser);
+        store.finish();
+        let mut times: Vec<f64> = (0..100)
+            .map(|i| {
+                let tab = browser.workspace().tabs()[i % 100].id();
+                browser.select_tab(tab).unwrap();
+                let start = std::time::Instant::now();
+                store.save(&browser);
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!("on the interface's thread: median {:.2} ms, 95% {:.2} ms", times[50], times[95]);
     }
 
     #[test]
@@ -436,14 +495,18 @@ mod tests {
     #[test]
     fn unchanged_state_is_not_written_again() {
         let dir = Dir::new("unchanged");
-        let (mut store, browser) = Store::open(&dir.0).unwrap();
+        let (mut store, mut browser) = Store::open(&dir.0).unwrap();
+        let files = [SESSION, LIBRARY].map(|name| dir.0.join(name));
         store.write(&browser);
+        auren_ui::Store::finish(&mut store);
+        // Written again, these would come back.
+        files.iter().for_each(|file| fs::remove_file(file).unwrap());
         store.write(&browser);
-        drop(store);
-        let (mut store, browser) = Store::open(&dir.0).unwrap();
+        auren_ui::Store::finish(&mut store);
+        assert!(files.iter().all(|file| !file.exists()));
+        browser.library.toggle_bookmark("https://a.example", "A");
         store.write(&browser);
-        let first = store.session.last.clone();
-        store.write(&browser);
-        assert_eq!(store.session.last, first);
+        auren_ui::Store::finish(&mut store);
+        assert_eq!(files.map(|file| file.exists()), [false, true], "only the one that changed");
     }
 }

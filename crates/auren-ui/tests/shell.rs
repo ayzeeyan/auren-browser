@@ -2303,3 +2303,51 @@ fn the_address_field_does_sums_and_searches_with_own_engines() {
     drive(&mut rt, Command::RemoveEngine("w".into()));
     assert_eq!(rt.state.browser().prefs.search_name(), "DuckDuckGo");
 }
+
+/// Run by hand: `cargo test --release -p auren-ui --test shell what_a_frame_costs -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn what_a_frame_costs() {
+    for tabs in [5, 50, 500] {
+        let mut b = Browser::default();
+        let marks = (0..5000).map(|i| auren_core::Bookmark {
+            url: format!("https://site-{i}.example/page"),
+            title: format!("Bookmark {i}"),
+            folder: String::new(),
+        });
+        b.library.add_bookmarks(marks.collect());
+        for i in 0..2000 {
+            b.library.record_visit(&format!("https://site-{i}.example/page"), "A page", i * 4000);
+        }
+        for i in 0..tabs {
+            b.open_tab(web(&format!("https://site-{i}.example/page")));
+        }
+        let (mut rt, _) = with_engine(b);
+        rest(&mut rt);
+        let time = |rt: &mut Runtime<Shell>, act: &mut dyn FnMut(&mut Runtime<Shell>, usize)| {
+            let mut times: Vec<f64> = (0..200)
+                .map(|i| {
+                    act(rt, i);
+                    let start = std::time::Instant::now();
+                    rt.frame(FRAME);
+                    start.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            (times[100], times[190])
+        };
+        let ids: Vec<TabId> = rt.state.browser().workspace().tabs().iter().map(|tab| tab.id()).collect();
+        let fold = time(&mut rt, &mut |rt, i| {
+            if i % 40 == 0 {
+                rt.update(|s: &mut Shell, tx| s.run(Command::ToggleSidebar, tx));
+            }
+        });
+        let switch = time(&mut rt, &mut |rt, i| {
+            rt.update(|s: &mut Shell, tx| s.run(Command::SelectTab(ids[i % ids.len()]), tx));
+        });
+        println!(
+            "{tabs} tabs: sidebar moving {:.2} ms, 95% {:.2}; switching {:.2}, 95% {:.2}",
+            fold.0, fold.1, switch.0, switch.1
+        );
+    }
+}

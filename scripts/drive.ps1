@@ -26,6 +26,7 @@ param(
     [string]$Icons,     # an icons.bin with the icons of sites; each run leaves its own in artifacts\drive
     [switch]$Release,
     [string]$Exe,       # another copy of auren.exe, such as a packaged one
+    [string]$Look,      # afterwards names every file of the profile that holds this text
     [int]$Pause = 3     # seconds after each step
 )
 $ErrorActionPreference = 'Stop'
@@ -292,6 +293,14 @@ finally {
     if ($app.WaitForExit(10000)) { "Exit code $($app.ExitCode)" }
     else { Write-Warning 'Auren did not close by itself.'; Stop-Process -Id $app.Id }
     Start-Sleep 3
+    if ($Look) {
+        $found = @(Get-ChildItem -Recurse -File $data | Where-Object {
+                try { $all = [IO.File]::ReadAllBytes($_.FullName) } catch { return $false }
+                $texts = [Text.Encoding]::GetEncoding(28591).GetString($all), [Text.Encoding]::Unicode.GetString($all)
+                $texts[0].Contains($Look) -or $texts[1].Contains($Look)
+            })
+        "Files holding ${Look}: $($found.Count) $(@($found | ForEach-Object { $_.FullName.Substring($data.Length) }) -join ', ')"
+    }
     Copy-Item "$data\Shield\shield.json" "$out\$Name-shield.json" -ErrorAction SilentlyContinue
 }
 $left = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
