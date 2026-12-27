@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{InternalPage, Location, display_url};
+use crate::{GroupId, InternalPage, Location, display_url};
 
 /// Identifies a tab for the life of the profile. Ids are never reused, so a stale id can only miss.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -68,6 +68,7 @@ const TRAIL: usize = 32;
 pub struct Tab {
     id: TabId,
     pub(crate) pinned: bool,
+    pub(crate) group: Option<GroupId>,
     trail: Vec<Location>,
     at: usize,
     title: Option<String>,
@@ -89,6 +90,7 @@ impl Tab {
         Self {
             id,
             pinned: false,
+            group: None,
             trail: vec![location],
             at: 0,
             title: None,
@@ -105,6 +107,10 @@ impl Tab {
 
     pub fn id(&self) -> TabId {
         self.id
+    }
+
+    pub fn group(&self) -> Option<GroupId> {
+        self.group
     }
 
     pub fn pinned(&self) -> bool {

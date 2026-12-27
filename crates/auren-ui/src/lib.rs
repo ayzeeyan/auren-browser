@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
-    Browser, InternalPage, Load, Location, Motion, PageView, Preferences, Step, TabId, ThemePreference, WindowFrame,
-    WorkspaceId,
+    Arrangement, Browser, GroupId, InternalPage, Load, Location, Motion, PageView, Preferences, Step, Tab, TabId,
+    ThemePreference, WindowFrame, WorkspaceId,
 };
 use rune::tok::motion;
 use rune::{
@@ -118,9 +118,18 @@ impl Page {
     }
 }
 
+/// Something in the sidebar with a name to change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Named {
+    Workspace(WorkspaceId),
+    Group(GroupId),
+}
+
 struct TabDrag {
+    /// Its line in the list, or its place among the pinned tabs.
     from: usize,
     start: [f32; 2],
+    was: Arrangement,
 }
 
 /// The window's state. Rune owns it on the UI thread; nothing is shared or locked.
@@ -128,7 +137,7 @@ struct TabDrag {
 pub struct Shell {
     browser: Browser,
     overlay: Option<Overlay>,
-    rename: Option<(WorkspaceId, TextEdit)>,
+    rename: Option<(Named, TextEdit)>,
     /// What the history and bookmarks pages are filtered by.
     filter: TextEdit,
     tab_drag: Option<TabDrag>,
@@ -264,6 +273,36 @@ impl Shell {
             Command::SetPinned(id, pinned) => drop(b.set_pinned(id, pinned)),
             Command::ReopenTab => drop(b.reopen_tab()),
             Command::MoveToWorkspace(id, workspace) => drop(b.move_to_workspace(id, workspace)),
+            Command::Reopen(index) => drop(b.reopen(index)),
+            Command::NewGroup(id) => {
+                if let Ok(group) = b.new_group(id) {
+                    self.start_rename(Named::Group(group), tx);
+                }
+            }
+            Command::GroupActive => {
+                let tab = b.active();
+                if b.active_tab().group().is_some() {
+                    b.set_group(tab, None).ok();
+                } else if let Ok(group) = b.new_group(tab) {
+                    self.start_rename(Named::Group(group), tx);
+                }
+            }
+            Command::SetGroup(id, group) => drop(b.set_group(id, group)),
+            Command::NewTabIn(group) => {
+                let last = b.workspace().members(group).last().map(Tab::id);
+                if let Some(id) = last.and_then(|last| b.open_behind(last, Location::default()).ok()) {
+                    b.set_collapsed(group, false).ok();
+                    b.select_tab(id).ok();
+                }
+            }
+            Command::RenameGroup(id) => self.start_rename(Named::Group(id), tx),
+            Command::SetGroupAccent(id, accent) => drop(b.set_group_accent(id, accent)),
+            Command::SetCollapsed(id, collapsed) => {
+                b.set_collapsed(id, collapsed).ok();
+                tx.motion(motion::SNAP);
+            }
+            Command::Ungroup(id) => drop(b.ungroup(id)),
+            Command::CloseGroup(id) => drop(b.close_group(id)),
 
             Command::Open(location) => self.go(active, location),
             Command::OpenInNewTab(location) => drop(b.open_behind(active, location)),
@@ -334,7 +373,7 @@ impl Shell {
             Command::NewWorkspace => {
                 let id = b.add_workspace("New workspace");
                 b.select_workspace(id).ok();
-                self.start_rename(id, tx);
+                self.start_rename(Named::Workspace(id), tx);
             }
             Command::SelectWorkspace(id) => drop(b.select_workspace(id)),
             Command::SelectWorkspaceIndex(index) => {
@@ -342,7 +381,9 @@ impl Shell {
                     b.select_workspace(id).ok();
                 }
             }
-            Command::RenameWorkspace(id) => self.start_rename(id, tx),
+            Command::RenameWorkspace(id) => self.start_rename(Named::Workspace(id), tx),
+            Command::SetWorkspaceMaterial(id, material) => drop(b.set_workspace_material(id, material)),
+            Command::SelectWorkspaceRelative(by) => b.select_workspace_relative(by),
             Command::SetAccent(id, accent) => drop(b.set_workspace_accent(id, accent)),
             Command::MoveWorkspace(id, index) => drop(b.move_workspace(id, index)),
             Command::DeleteWorkspace(id) => drop(b.delete_workspace(id)),
@@ -354,6 +395,9 @@ impl Shell {
             }
             Command::SplitWith(id) => drop(b.split_with(id)),
             Command::ExitSplit => b.exit_split(),
+            Command::OtherPane => b.other_pane(),
+            Command::SwapPanes => b.swap_panes(),
+            Command::EvenPanes => b.set_split_ratio(0.5),
 
             Command::ToggleBookmark => {
                 let tab = b.active_tab();
@@ -511,10 +555,13 @@ impl Shell {
         tx.motion(motion::SNAP);
     }
 
-    fn start_rename(&mut self, id: WorkspaceId, tx: &mut Tx) {
-        let Some(name) = self.browser.workspaces().iter().find(|w| w.id() == id).map(|w| w.name().to_owned()) else {
-            return;
+    fn start_rename(&mut self, what: Named, tx: &mut Tx) {
+        let mut workspaces = self.browser.workspaces().iter();
+        let name = match what {
+            Named::Workspace(id) => workspaces.find(|w| w.id() == id).map(|w| w.name()),
+            Named::Group(id) => workspaces.find_map(|w| w.group(id)).map(|group| group.name()),
         };
+        let Some(name) = name.map(str::to_owned) else { return };
         if !self.browser.prefs.sidebar_open {
             self.browser.prefs.sidebar_open = true;
             tx.motion(motion::GLIDE);
@@ -523,14 +570,17 @@ impl Shell {
         let mut edit = TextEdit::new(name.as_str());
         edit.focused = true;
         edit.set_selection(0, name.len());
-        self.rename = Some((id, edit));
+        self.rename = Some((what, edit));
     }
 
     fn finish_rename(&mut self, keep: bool, tx: &mut Tx) {
-        if let Some((id, edit)) = self.rename.take()
+        if let Some((what, edit)) = self.rename.take()
             && keep
         {
-            self.browser.rename_workspace(id, &edit.text).ok();
+            match what {
+                Named::Workspace(id) => self.browser.rename_workspace(id, &edit.text).ok(),
+                Named::Group(id) => self.browser.rename_group(id, &edit.text).ok(),
+            };
             self.changed(tx);
         }
     }
@@ -1125,7 +1175,8 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
 
 fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     let prefs = &s.browser.prefs;
-    let t = Theme::new(prefs.theme.resolve(cx.system_dark()), prefs.material, prefs.solid);
+    let material = s.browser.workspace().material().unwrap_or(prefs.material);
+    let t = Theme::new(prefs.theme.resolve(cx.system_dark()), material, prefs.solid);
     cx.focus_ring(1.5, 1.0, t.accent);
     match prefs.motion {
         Motion::System => {}
@@ -1133,7 +1184,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
         Motion::Reduced => cx.reduced_motion(true),
     }
     if let Some(slot) = s.immersed.filter(|&id| id == s.browser.active()).and_then(|id| s.slot(id)) {
-        return match overlay::view(s, 0.0, cx.chrome_insets(), &t) {
+        return match overlay::view(s, 0.0, cx.window_size().1, cx.chrome_insets(), &t) {
             Some(overlay) => row().w_full().h_full().child(stage::alone(slot)).child(overlay),
             None => stage::alone(slot),
         };
@@ -1141,7 +1192,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if s.focus {
         let stage = stage::view(s, cx.window_size().0, 0.0, &t);
         let root = row().w_full().h_full().fill(t.frame).child(stage);
-        return root.children(overlay::view(s, 0.0, cx.chrome_insets(), &t));
+        return root.children(overlay::view(s, 0.0, cx.window_size().1, cx.chrome_insets(), &t));
     }
     let sidebar_w = sidebar::width(prefs);
     let stage_w = (cx.window_size().0 - sidebar_w - theme::MARGIN).max(0.0);
@@ -1160,7 +1211,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
     if prefs.sidebar_open {
         root = root.child(sidebar::resizer(sidebar_w));
     }
-    match overlay::view(s, sidebar_w, cx.chrome_insets(), &t) {
+    match overlay::view(s, sidebar_w, cx.window_size().1, cx.chrome_insets(), &t) {
         Some(overlay) => root.child(overlay),
         None => root,
     }

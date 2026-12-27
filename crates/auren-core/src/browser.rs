@@ -1,7 +1,8 @@
 use std::fmt;
 
 use crate::{
-    Library, Load, Location, PageView, Preferences, Split, Step, Tab, TabId, WindowFrame, Workspace, WorkspaceId,
+    Library, Load, Location, Material, PageView, Preferences, Split, Step, Tab, TabId, WindowFrame, Workspace,
+    WorkspaceId,
 };
 
 /// The id was never issued, or what it named has closed.
@@ -33,6 +34,7 @@ pub(crate) struct Closed {
 /// - every workspace has at least one tab, and its active tab is one of them;
 /// - pinned tabs come before the rest;
 /// - a split names two different open tabs;
+/// - a group's tabs are unpinned neighbours, and it has at least one;
 /// - ids are unique and never reused.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Browser {
@@ -96,6 +98,11 @@ impl Browser {
         self.workspaces.iter().flat_map(|w| &w.tabs)
     }
 
+    /// Closed tabs, the latest first, with the number [`Browser::reopen`] knows them by.
+    pub fn closed_tabs(&self) -> impl Iterator<Item = (usize, &str, &Location)> {
+        self.closed.iter().enumerate().rev().map(|(i, c)| (i, c.title.as_deref().unwrap_or_default(), &c.location))
+    }
+
     pub fn can_reopen(&self) -> bool {
         !self.closed.is_empty()
     }
@@ -114,8 +121,11 @@ impl Browser {
         let (w, index) = self.locate(opener)?;
         let id = self.issue_tab_id();
         let workspace = &mut self.workspaces[w];
+        let group = workspace.tabs[index].group;
         let index = (index + 1).max(workspace.pinned_len());
-        workspace.tabs.insert(index, Tab::new(id, location));
+        let mut tab = Tab::new(id, location);
+        tab.group = group;
+        workspace.tabs.insert(index, tab);
         Ok(id)
     }
 
@@ -181,7 +191,15 @@ impl Browser {
 
     /// Brings back the most recently closed tab, where it was if its workspace still exists.
     pub fn reopen_tab(&mut self) -> Option<TabId> {
-        let closed = self.closed.pop()?;
+        self.reopen(self.closed.len().checked_sub(1)?)
+    }
+
+    /// Brings back one of [`Browser::closed_tabs`].
+    pub fn reopen(&mut self, index: usize) -> Option<TabId> {
+        if index >= self.closed.len() {
+            return None;
+        }
+        let closed = self.closed.remove(index);
         let w = self.workspace_index(closed.workspace).unwrap_or(self.current_index());
         let id = self.issue_tab_id();
         let mut tab = Tab::new(id, closed.location);
@@ -191,6 +209,7 @@ impl Browser {
         let pinned = workspace.pinned_len();
         let index =
             if closed.pinned { closed.index.min(pinned) } else { closed.index.clamp(pinned, workspace.tabs.len()) };
+        tab.group = if tab.pinned { None } else { workspace.group_at(index, None) };
         workspace.tabs.insert(index, tab);
         workspace.active = id;
         self.current = workspace.id;
@@ -204,19 +223,24 @@ impl Browser {
         if workspace.tabs[index].pinned != pinned {
             let mut tab = workspace.tabs.remove(index);
             tab.pinned = pinned;
+            tab.group = None;
             workspace.tabs.insert(workspace.pinned_len(), tab);
+            workspace.settle();
         }
         Ok(())
     }
 
-    /// Moves a tab to `index` in its workspace's list, staying within its own section.
+    /// Moves a tab to `index` in its workspace's list, staying within its own section. Between two
+    /// tabs of a group it joins them.
     pub fn move_tab(&mut self, id: TabId, index: usize) -> Result<(), NotFound> {
         let (w, from) = self.locate(id)?;
         let workspace = &mut self.workspaces[w];
         let pinned = workspace.pinned_len();
-        let tab = workspace.tabs.remove(from);
+        let mut tab = workspace.tabs.remove(from);
         let to = if tab.pinned { index.min(pinned - 1) } else { index.clamp(pinned, workspace.tabs.len()) };
+        tab.group = workspace.group_at(to, tab.group);
         workspace.tabs.insert(to, tab);
+        workspace.settle();
         Ok(())
     }
 
@@ -227,6 +251,7 @@ impl Browser {
         if w != target {
             let mut tab = self.take_tab(w, index);
             tab.pinned = false;
+            tab.group = None;
             self.workspaces[target].tabs.push(tab);
         }
         Ok(())
@@ -303,9 +328,11 @@ impl Browser {
             id,
             name: clean_name(name).unwrap_or_else(|| "Workspace".to_owned()),
             accent,
+            material: None,
             tabs: vec![Tab::new(tab, Location::default())],
             active: tab,
             split: None,
+            groups: Vec::new(),
         });
         id
     }
@@ -334,6 +361,12 @@ impl Browser {
     pub fn set_workspace_accent(&mut self, id: WorkspaceId, accent: u8) -> Result<(), NotFound> {
         let index = self.workspace_index(id).ok_or(NotFound)?;
         self.workspaces[index].accent = accent % Workspace::ACCENTS;
+        Ok(())
+    }
+
+    pub fn set_workspace_material(&mut self, id: WorkspaceId, material: Option<Material>) -> Result<(), NotFound> {
+        let index = self.workspace_index(id).ok_or(NotFound)?;
+        self.workspaces[index].material = material;
         Ok(())
     }
 
@@ -389,6 +422,21 @@ impl Browser {
         self.workspace_mut().split = None;
     }
 
+    /// Gives the other pane of the split on screen the focus.
+    pub fn other_pane(&mut self) {
+        if let Some(split) = self.workspace().split() {
+            let workspace = self.workspace_mut();
+            workspace.active = if workspace.active == split.left { split.right } else { split.left };
+        }
+    }
+
+    pub fn swap_panes(&mut self) {
+        if let Some(split) = &mut self.workspace_mut().split {
+            std::mem::swap(&mut split.left, &mut split.right);
+            split.ratio = 1.0 - split.ratio;
+        }
+    }
+
     pub fn set_split_ratio(&mut self, ratio: f32) {
         if let Some(split) = &mut self.workspace_mut().split
             && ratio.is_finite()
@@ -422,6 +470,14 @@ impl Browser {
             {
                 return Err("a split names two open tabs");
             }
+            let mut settled = workspace.clone();
+            settled.settle();
+            if settled != *workspace {
+                return Err("groups are neighbours, unpinned and not empty");
+            }
+            if workspace.groups.iter().any(|group| !ids.insert(group.id.0)) {
+                return Err("ids are unique");
+            }
             for tab in &workspace.tabs {
                 if !ids.insert(tab.id().0) {
                     return Err("ids are unique");
@@ -447,16 +503,16 @@ impl Browser {
         &mut self.workspaces[index]
     }
 
-    fn locate(&self, id: TabId) -> Result<(usize, usize), NotFound> {
+    pub(crate) fn locate(&self, id: TabId) -> Result<(usize, usize), NotFound> {
         self.workspaces.iter().enumerate().find_map(|(w, ws)| Some((w, ws.index_of(id)?))).ok_or(NotFound)
     }
 
-    fn tab_mut(&mut self, id: TabId) -> Result<&mut Tab, NotFound> {
+    pub(crate) fn tab_mut(&mut self, id: TabId) -> Result<&mut Tab, NotFound> {
         let (w, index) = self.locate(id)?;
         Ok(&mut self.workspaces[w].tabs[index])
     }
 
-    fn issue_id(&mut self) -> u64 {
+    pub(crate) fn issue_id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         id
@@ -477,7 +533,7 @@ impl Browser {
         self.remember_closed(self.workspaces[w].id, index, &tab);
     }
 
-    fn close_where(&mut self, w: usize, close: impl Fn(&Tab, usize) -> bool) {
+    pub(crate) fn close_where(&mut self, w: usize, close: impl Fn(&Tab, usize) -> bool) {
         for index in (0..self.workspaces[w].tabs.len()).rev() {
             let tab = &self.workspaces[w].tabs[index];
             if !tab.pinned && close(tab, index) {
@@ -502,6 +558,7 @@ impl Browser {
                 None => workspace.tabs[index.min(workspace.tabs.len() - 1)].id(),
             };
         }
+        workspace.settle();
         tab
     }
 
@@ -522,7 +579,7 @@ impl Browser {
     }
 }
 
-fn clean_name(name: &str) -> Option<String> {
+pub(crate) fn clean_name(name: &str) -> Option<String> {
     let name: String = name.trim().chars().take(40).collect();
     (!name.is_empty()).then_some(name)
 }

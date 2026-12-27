@@ -1,4 +1,4 @@
-use crate::{Tab, TabId};
+use crate::{Group, Material, Tab, TabId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WorkspaceId(pub(crate) u64);
@@ -33,9 +33,13 @@ pub struct Workspace {
     pub(crate) name: String,
     /// Index into the interface's accent palette.
     pub(crate) accent: u8,
+    /// The window's material here, if not the usual one.
+    pub(crate) material: Option<Material>,
     pub(crate) tabs: Vec<Tab>,
     pub(crate) active: TabId,
     pub(crate) split: Option<Split>,
+    /// In no particular order. Each has at least one tab.
+    pub(crate) groups: Vec<Group>,
 }
 
 impl Workspace {
@@ -51,6 +55,10 @@ impl Workspace {
 
     pub fn accent(&self) -> u8 {
         self.accent
+    }
+
+    pub fn material(&self) -> Option<Material> {
+        self.material
     }
 
     /// Pinned tabs first, then the rest, in display order. Never empty.

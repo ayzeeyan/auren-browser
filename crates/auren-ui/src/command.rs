@@ -2,7 +2,7 @@
 
 use crate::engine::Permission;
 use auren_core::{
-    InternalPage, Layout, Location, Material, Memory, Motion, SearchProvider, Startup, TabId, ThemePreference,
+    GroupId, InternalPage, Layout, Location, Material, Memory, Motion, SearchProvider, Startup, TabId, ThemePreference,
     WorkspaceId,
 };
 use rune::{Key, KeyEvent};
@@ -23,6 +23,19 @@ pub enum Command {
     SetPinned(TabId, bool),
     ReopenTab,
     MoveToWorkspace(TabId, WorkspaceId),
+    /// Brings back one of the closed tabs.
+    Reopen(usize),
+    // Groups.
+    NewGroup(TabId),
+    /// Groups the active tab, or takes it out of its group.
+    GroupActive,
+    SetGroup(TabId, Option<GroupId>),
+    NewTabIn(GroupId),
+    RenameGroup(GroupId),
+    SetGroupAccent(GroupId, u8),
+    SetCollapsed(GroupId, bool),
+    Ungroup(GroupId),
+    CloseGroup(GroupId),
     // Navigation.
     Open(Location),
     OpenInNewTab(Location),
@@ -47,12 +60,18 @@ pub enum Command {
     SelectWorkspaceIndex(usize),
     RenameWorkspace(WorkspaceId),
     SetAccent(WorkspaceId, u8),
+    SetWorkspaceMaterial(WorkspaceId, Option<Material>),
+    SelectWorkspaceRelative(isize),
     MoveWorkspace(WorkspaceId, usize),
     DeleteWorkspace(WorkspaceId),
     // Split view.
     SplitNew,
     SplitWith(TabId),
     ExitSplit,
+    /// Gives the other pane the focus.
+    OtherPane,
+    SwapPanes,
+    EvenPanes,
     // Library.
     ToggleBookmark,
     RemoveBookmark(String),
@@ -105,7 +124,7 @@ pub enum ZoomStep {
 
 impl Command {
     /// Listed on the About page.
-    pub const SHORTCUTS: [(&'static str, &'static str); 22] = [
+    pub const SHORTCUTS: [(&'static str, &'static str); 25] = [
         ("Ctrl T", "New tab"),
         ("Ctrl W", "Close tab"),
         ("Ctrl Shift T", "Reopen closed tab"),
@@ -125,6 +144,9 @@ impl Command {
         ("Ctrl Shift F", "Focus mode"),
         ("Ctrl B", "Toggle sidebar"),
         ("Ctrl Shift S", "Split view"),
+        ("F6", "Other pane"),
+        ("Ctrl Shift G", "Group this tab"),
+        ("Ctrl Alt ↑, ↓", "Previous, next workspace"),
         ("Alt 1–9", "Go to workspace"),
         ("Ctrl Shift L", "Change theme"),
         ("F11", "Full screen"),
@@ -135,9 +157,13 @@ impl Command {
         if mods.logo {
             return None;
         }
-        // Ctrl+Alt is AltGr, which types characters.
+        // Ctrl+Alt is AltGr, which types characters, but no arrows.
         match (mods.cmd, mods.alt) {
-            (true, true) => None,
+            (true, true) => match event.key {
+                Key::Up => Some(Self::SelectWorkspaceRelative(-1)),
+                Key::Down => Some(Self::SelectWorkspaceRelative(1)),
+                _ => None,
+            },
             (true, false) => Self::from_ctrl(&event.key, mods.shift),
             (false, true) if !mods.shift => match &event.key {
                 Key::Left => Some(Self::Back),
@@ -147,6 +173,7 @@ impl Command {
             },
             (false, false) if !mods.shift => match event.key {
                 Key::Function(5) => Some(Self::Reload),
+                Key::Function(6) => Some(Self::OtherPane),
                 Key::Function(11) => Some(Self::ToggleFullScreen),
                 Key::BrowserBack => Some(Self::Back),
                 Key::BrowserForward => Some(Self::Forward),
@@ -175,6 +202,7 @@ impl Command {
             (Key::Command('d'), false) => Self::ToggleBookmark,
             (Key::Command('r'), _) => Self::Reload,
             (Key::Command('s'), true) => Self::SplitNew,
+            (Key::Command('g'), true) => Self::GroupActive,
             (Key::Command('='), _) | (Key::Command('+'), _) => Self::Zoom(ZoomStep::In),
             (Key::Command('-'), _) => Self::Zoom(ZoomStep::Out),
             (Key::Command('0'), false) => Self::Zoom(ZoomStep::Reset),

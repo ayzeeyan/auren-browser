@@ -325,6 +325,7 @@ fn closing_one_pane_leaves_the_other_active() {
 fn invariants_hold_under_arbitrary_operations() {
     let mut b = Browser::default();
     let mut tabs = vec![b.active()];
+    let mut gone = b.new_group(b.active()).unwrap();
     let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
     for _ in 0..30_000 {
         // xorshift64
@@ -335,7 +336,10 @@ fn invariants_hold_under_arbitrary_operations() {
         let id = tabs[n % tabs.len()];
         let ws = b.workspaces()[n % b.workspaces().len()].id();
         let crowded = b.all_tabs().count() > 40;
-        match seed % 24 {
+        let some = b.workspaces().iter().flat_map(|w| w.groups()).map(|g| g.id()).nth(n % 7);
+        let group = some.unwrap_or(gone);
+        gone = group;
+        match seed % 32 {
             0..=3 if !crowded => drop(b.open_tab(web("https://a.example"))),
             4 if !crowded => drop(b.open_behind(id, Location::default())),
             5 if !crowded => drop(b.duplicate_tab(id)),
@@ -357,6 +361,19 @@ fn invariants_hold_under_arbitrary_operations() {
             22 if n.is_multiple_of(32) => {
                 b = Browser::restore(b.session(), b.library_file());
                 tabs.clear();
+            }
+            23 | 24 => gone = b.new_group(id).unwrap_or(gone),
+            25 => drop(b.set_group(id, some)),
+            26 => drop(b.move_group(group, n % 50)),
+            27 => drop(b.set_collapsed(group, n.is_multiple_of(2))),
+            28 if n.is_multiple_of(4) => drop(b.ungroup(group)),
+            29 if n.is_multiple_of(4) => drop(b.close_group(group)),
+            30 => {
+                let was = b.arrangement();
+                let before = b.clone();
+                b.move_tab(b.active(), n % 50).ok();
+                b.rearrange(was);
+                assert_eq!(b.workspace(), before.workspace());
             }
             _ => drop(b.go_back(id)),
         }

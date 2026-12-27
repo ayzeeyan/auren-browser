@@ -24,6 +24,8 @@ pub struct Finder {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
+    /// How well it fits what was typed; the lowest first.
+    pub rank: u32,
     pub icon: Glyph,
     pub title: String,
     pub detail: String,
@@ -109,28 +111,33 @@ fn address_offers(typed: &str, query: &str, untouched: bool, browser: &Browser) 
     let library = browser.library.bookmarks().iter().map(|b| (Glyph::Bookmark, &b.url, &b.title));
     let library = library.chain(browser.library.visits().map(|v| (Glyph::History, &v.url, &v.title)));
     for (icon, url, title) in library {
-        if offers.len() >= MOST {
-            break;
-        }
-        if !matches(query, title, url) || seen.contains(url) {
+        // Something recent that fits is enough while nothing better can be told from the list.
+        if (query.is_empty() && offers.len() >= MOST) || seen.contains(url) {
             continue;
         }
+        let Some(rank) = rank(query, title, url) else { continue };
         let Some(location) = Location::from_url(url) else { continue };
         seen.push(url.clone());
         let name = if title.is_empty() { display_url(url) } else { title };
         offers.push(Offer {
+            rank,
             icon,
             title: name.to_owned(),
             detail: display_url(url).to_owned(),
             command: Command::Open(location),
         });
     }
+    // What was typed stays on top, open tabs next, and the rest by fit.
+    let first = offers.iter().take_while(|o| !matches!(o.icon, Glyph::Bookmark | Glyph::History)).count();
+    offers[first..].sort_by_key(|o| o.rank);
+    offers.truncate(MOST);
     offers
 }
 
 fn typed_offer(typed: &str, location: Location, search: SearchProvider) -> Offer {
     let searching = location.url() == search.search_url(typed);
     Offer {
+        rank: 0,
         icon: if searching { Glyph::Search } else { Glyph::Globe },
         title: if searching { typed.to_owned() } else { display_url(location.url()).to_owned() },
         detail: if searching { format!("Search {}", search.name()) } else { "Open address".to_owned() },
@@ -144,10 +151,10 @@ fn tab_offers<'a>(query: &'a str, browser: &'a Browser) -> impl Iterator<Item = 
         .workspaces()
         .iter()
         .flat_map(|w| w.tabs().iter().map(move |t| (w, t)))
-        .filter(move |(_, t)| {
-            t.id() != browser.active() && !t.is_blank() && matches(query, t.title(), t.location().url())
-        })
-        .map(move |(w, t)| Offer {
+        .filter(|(_, t)| t.id() != browser.active() && !t.is_blank())
+        .filter_map(move |(w, t)| Some((rank(query, t.title(), t.location().url())?, w, t)))
+        .map(move |(rank, w, t)| Offer {
+            rank,
             icon: location_glyph(t.location()),
             title: t.title().to_owned(),
             detail: if several { format!("Open tab in {}", w.name()) } else { "Open tab".to_owned() },
@@ -159,6 +166,7 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
     let active = browser.active();
     let workspace = browser.workspace();
     let offer = |icon, title: &str, detail: &str, command| Offer {
+        rank: 0,
         icon,
         title: title.to_owned(),
         detail: detail.to_owned(),
@@ -204,12 +212,44 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
     for w in browser.workspaces().iter().filter(|w| w.id() != workspace.id()) {
         all.push(offer(Glyph::Forward, &format!("Go to {}", w.name()), "Workspace", Command::SelectWorkspace(w.id())));
     }
-    all.retain(|o| matches(query, &o.title, ""));
-    if !query.is_empty() {
-        // Names that start with what was typed come first; the sort is stable.
-        all.sort_by_key(|o| !o.title.to_lowercase().starts_with(query));
+    for g in workspace.groups() {
+        let (name, fold) = if g.collapsed() { ("Unfold", false) } else { ("Fold", true) };
+        all.push(offer(Glyph::Chevron, &format!("{name} {}", g.name()), "Group", Command::SetCollapsed(g.id(), fold)));
     }
+    if workspace.split().is_some() {
+        all.push(offer(Glyph::Split, "Go to other pane", "F6", Command::OtherPane));
+        all.push(offer(Glyph::Split, "Swap panes", "", Command::SwapPanes));
+        all.push(offer(Glyph::Split, "Even panes", "", Command::EvenPanes));
+    }
+    let grouped = browser.active_tab().group().is_some();
+    let name = if grouped { "Remove tab from group" } else { "Group this tab" };
+    all.push(offer(Glyph::More, name, "Ctrl Shift G", Command::GroupActive));
+    all.retain_mut(|o| {
+        let fit = rank(query, &o.title, "");
+        o.rank = fit.unwrap_or_default();
+        fit.is_some()
+    });
     all.extend(tab_offers(query, browser));
+    if !query.is_empty() {
+        for (index, title, location) in browser.closed_tabs() {
+            let shown = if title.is_empty() { display_url(location.url()) } else { title };
+            if let Some(rank) = rank(query, title, location.url()) {
+                all.push(Offer { rank, ..offer(Glyph::History, shown, "Closed tab", Command::Reopen(index)) });
+            }
+        }
+        // The best few from the library, so it never crowds out commands and tabs that fit as well.
+        let mut library = address_offers("", query, true, browser);
+        library.retain(|o| matches!(o.icon, Glyph::Bookmark | Glyph::History));
+        for o in &mut library {
+            if let Command::Open(location) = &o.command {
+                o.command = Command::OpenInNewTab(location.clone());
+            }
+            o.rank += 1;
+        }
+        all.extend(library);
+    }
+    // Stable, so equals keep the order above.
+    all.sort_by_key(|o| o.rank);
     all.truncate(MOST);
     all
 }
@@ -242,4 +282,88 @@ pub fn matches(query: &str, title: &str, url: &str) -> bool {
     let title = title.to_lowercase();
     let url = url.to_lowercase();
     query.split_whitespace().all(|word| title.contains(word) || url.contains(word))
+}
+
+/// How well a name or address fits what was typed, the lower the better; `None` if it does not.
+/// Every word has to fit: at the start, at the start of a word, anywhere, or, in the title only,
+/// as its letters in order. `query` is already lower case.
+pub fn rank(query: &str, title: &str, url: &str) -> Option<u32> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    let title = title.to_lowercase();
+    let shown = display_url(url).to_lowercase();
+    let begins = |text: &str, word: &str| {
+        text.match_indices(word).any(|(i, _)| !text[..i].chars().next_back().is_some_and(char::is_alphanumeric))
+    };
+    query.split_whitespace().try_fold(0, |total, word| {
+        let fit = if title.starts_with(word) {
+            0
+        } else if title.split(|c: char| !c.is_alphanumeric()).any(|part| part == word) || shown.starts_with(word) {
+            1
+        } else if begins(&title, word) {
+            2
+        } else if begins(&shown, word) {
+            3
+        } else if title.contains(word) {
+            4
+        } else if shown.contains(word) {
+            5
+        } else if word.chars().count() >= 3 && in_order(word, &title) {
+            9
+        } else {
+            return None;
+        };
+        Some(total + fit)
+    })
+}
+
+/// Whether the letters of `word` come in order in `text`, from the start of one of its words and
+/// without long gaps: `dwnl` and `gthb` fit, letters scattered over a sentence do not.
+fn in_order(word: &str, text: &str) -> bool {
+    let span = word.chars().count() * 2 + 2;
+    let mut before = None;
+    let mut starts = Vec::new();
+    for (i, c) in text.char_indices() {
+        if !before.is_some_and(char::is_alphanumeric) {
+            starts.push(i);
+        }
+        before = Some(c);
+    }
+    starts.into_iter().any(|start| {
+        let mut letters = word.chars();
+        let mut wanted = letters.next();
+        for (n, c) in text[start..].chars().take(span).enumerate() {
+            if Some(c) == wanted {
+                wanted = letters.next();
+            } else if n == 0 {
+                return false;
+            }
+        }
+        wanted.is_none()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rank;
+
+    #[test]
+    fn better_fits_come_first() {
+        let order = ["Rust", "Trust the rust", "A crust"].map(|title| rank("rust", title, "").unwrap());
+        assert!(order[0] < order[1] && order[1] < order[2], "{order:?}");
+        assert!(rank("git", "Code host", "https://github.com/a") < rank("git", "My digits", ""));
+        assert!(rank("work", "Go to Work", "") < rank("work", "New workspace", ""));
+        assert_eq!(rank("", "Anything", ""), Some(0));
+    }
+
+    #[test]
+    fn letters_in_order_find_a_name_but_not_a_sentence() {
+        assert!(rank("dwnl", "Downloads", "").is_some());
+        assert!(rank("gthb", "GitHub", "").is_some());
+        assert!(rank("site prm", "Site permissions", "").is_some());
+        assert_eq!(rank("abc", "A big old tall cat", ""), None);
+        assert_eq!(rank("wls", "Downloads", ""), None);
+        assert_eq!(rank("dn", "Downloads", ""), None);
+    }
 }

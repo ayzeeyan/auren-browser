@@ -6,10 +6,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::browser::Closed;
+use crate::browser::{Closed, clean_name};
 use crate::{
-    Bookmark, Browser, Library, Location, PageView, Preferences, Split, Startup, Tab, TabId, Visit, WindowFrame,
-    Workspace, WorkspaceId,
+    Bookmark, Browser, Group, GroupId, Library, Location, Material, PageView, Preferences, Split, Startup, Tab, TabId,
+    Visit, WindowFrame, Workspace, WorkspaceId,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -29,9 +29,21 @@ pub struct SessionFile {
 struct WorkspaceEntry {
     name: String,
     accent: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    material: Option<Material>,
     tabs: Vec<TabEntry>,
     active: usize,
     split: Option<SplitEntry>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<GroupEntry>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct GroupEntry {
+    name: String,
+    accent: u8,
+    collapsed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -42,6 +54,9 @@ struct TabEntry {
     title: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pinned: bool,
+    /// Index of its group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group: Option<usize>,
     /// Addresses behind and ahead of this one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     before: Vec<String>,
@@ -102,10 +117,16 @@ impl Browser {
                 .map(|w| WorkspaceEntry {
                     name: w.name.clone(),
                     accent: w.accent,
+                    material: w.material,
                     active: w.index_of(w.active).unwrap_or(0),
                     split: w.split.and_then(|s| {
                         Some(SplitEntry { left: w.index_of(s.left)?, right: w.index_of(s.right)?, ratio: s.ratio })
                     }),
+                    groups: w
+                        .groups
+                        .iter()
+                        .map(|g| GroupEntry { name: g.name.clone(), accent: g.accent, collapsed: g.collapsed })
+                        .collect(),
                     tabs: w
                         .tabs
                         .iter()
@@ -115,6 +136,7 @@ impl Browser {
                                 url: t.location().clone(),
                                 title: t.page_title().map(str::to_owned),
                                 pinned: t.pinned(),
+                                group: w.groups.iter().position(|g| Some(g.id) == t.group),
                                 before,
                                 after,
                                 view: t.view,
@@ -187,6 +209,16 @@ impl Browser {
         let id = self.add_workspace(&entry.name);
         let last = self.workspaces.len() - 1;
         let blank = self.workspaces[last].tabs.remove(0);
+        let groups: Vec<Group> = entry
+            .groups
+            .into_iter()
+            .map(|g| Group {
+                id: GroupId(self.issue_id()),
+                name: clean_name(&g.name).unwrap_or_else(|| "Group".to_owned()),
+                accent: g.accent % Workspace::ACCENTS,
+                collapsed: g.collapsed,
+            })
+            .collect();
         // Positions refer to the file, so tabs keep theirs until the split and active tab are found.
         let mut tabs: Vec<Option<Tab>> = Vec::with_capacity(entry.tabs.len());
         for saved in entry.tabs {
@@ -197,6 +229,7 @@ impl Browser {
             let mut tab = Tab::new(TabId(self.next_id), saved.url);
             self.next_id += 1;
             tab.pinned = saved.pinned;
+            tab.group = saved.group.and_then(|index| groups.get(index)).map(|group| group.id);
             tab.set_title(saved.title.as_deref().unwrap_or_default());
             tab.restore_kept(saved.before, saved.after, saved.view);
             tabs.push(Some(tab));
@@ -217,9 +250,12 @@ impl Browser {
         let last = tabs[tabs.len() - 1].id();
         if let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == id) {
             workspace.accent = entry.accent % Workspace::ACCENTS;
+            workspace.material = entry.material;
             workspace.active = active.unwrap_or(if fresh { last } else { tabs[0].id() });
             workspace.tabs = tabs;
             workspace.split = split;
+            workspace.groups = groups;
+            workspace.settle();
         }
     }
 }

@@ -1,9 +1,9 @@
 //! Workspaces and tabs.
 
-use auren_core::{Preferences, Tab, TabId, Workspace};
+use auren_core::{Group, GroupId, Preferences, Row, Tab, TabId, Workspace};
 use rune::{
-    Color, Cursor, Drag, El, Phase, PointerPress, ScrollSpec, Side, SurfaceFit, TextEdit, Tx, col, el, row, spacer,
-    text,
+    Color, Cursor, Drag, El, Phase, PointerPress, ScrollSpec, Side, SurfaceFit, TextEdit, Transition, Tx, col, el, row,
+    spacer, text,
 };
 
 use crate::command::Command;
@@ -11,10 +11,10 @@ use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph, mark};
 use crate::overlay::MenuKind;
 use crate::theme::{
-    GUTTER, LABEL, RADIUS, RAIL_W, ROW_GAP, ROW_H, STRONG, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
+    GUTTER, LABEL, RADIUS, RAIL_W, ROW_GAP, ROW_H, SMALL, STRONG, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
 };
 use crate::widgets::{field, glass, row_button, runs};
-use crate::{SELECT, Shell, TabDrag, toolbar};
+use crate::{Named, SELECT, Shell, TabDrag, toolbar};
 
 pub fn width(prefs: &Preferences) -> f32 {
     if prefs.sidebar_open { prefs.sidebar_width } else { RAIL_W }
@@ -57,19 +57,22 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .gap(ROW_GAP)
         .shrink()
         .min_h(0.0)
-        .scroll(ScrollSpec::default());
+        .scroll(ScrollSpec::default())
+        .transition(Transition::offset(18.0, 0.0).combined(Transition::opacity()));
+    let rows = workspace.rows();
     // One piece of glass for the whole list, so the selection travels instead of blinking.
-    if let Some(row) =
-        workspace.tabs().iter().filter(|tab| !tab.pinned()).position(|tab| tab.id() == workspace.active())
-    {
+    if let Some(row) = rows.iter().position(|row| matches!(row, Row::Tab(tab) if tab.id() == workspace.active())) {
         // Rune springs sizes, not places: a spacer above pushes the slab down.
         let above =
             el().key("selection-above").w_full().animated_height(row as f32 * (ROW_H + ROW_GAP), SELECT).shrink_by(0.0);
         let slab = glass(el().key("selection").w_full().h(ROW_H).shrink_by(0.0).radius(RADIUS), t);
         tabs = tabs.child(col().key("selection-track").absolute(0.0, 0.0).w_full().child(above).child(slab));
     }
-    for tab in workspace.tabs().iter().filter(|tab| !tab.pinned()) {
-        tabs = tabs.child(tab_row(tab, s, open, t));
+    for row in rows {
+        tabs = tabs.child(match row {
+            Row::Group(group) => group_row(s, group, workspace, open, t),
+            Row::Tab(tab) => tab_row(tab, s, open, t),
+        });
     }
 
     col()
@@ -99,7 +102,7 @@ fn workspace_row(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> El 
     let dot =
         el().size(16.0, 16.0).center().child(el().size(10.0, 10.0).radius(5.0).fill(t.workspace(workspace.accent())));
     let base = row().w_full().h(ROW_H).px(10.0).gap(10.0).center_y().radius(RADIUS).mb(6.0);
-    if let Some((_, edit)) = s.rename.as_ref().filter(|(id, _)| *id == workspace.id() && open) {
+    if let Some((_, edit)) = s.rename.as_ref().filter(|(what, _)| *what == Named::Workspace(workspace.id()) && open) {
         return base.key("workspace-rename").fill(t.well).border(1.0, t.accent).child(dot).child(
             field(edit, "rename-input", "Workspace name", LABEL, t)
                 .grow(1.0)
@@ -124,6 +127,83 @@ fn workspace_row(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> El 
         .child(text(workspace.name()).key("name").font(STRONG).color(t.text).grow(1.0).truncate().opacity(shown(open)))
         .child(el().key("chevron").opacity(shown(open)).child(glyph(Glyph::Chevron, t.muted)));
     if open { row } else { row.help(workspace.name()).help_side(Side::Right) }
+}
+
+/// A group's name above its tabs. A press folds them away.
+fn group_row(s: &Shell, group: &Group, workspace: &Workspace, open: bool, t: &Theme) -> El {
+    let id = group.id();
+    let ink = t.workspace(group.accent());
+    let chip = el().size(16.0, 16.0).center().child(el().size(10.0, 10.0).radius(3.0).fill(ink));
+    let base = row().w_full().h(ROW_H).shrink_by(0.0).px(10.0).gap(10.0).center_y().radius(RADIUS);
+    if let Some((_, edit)) = s.rename.as_ref().filter(|(what, _)| *what == Named::Group(id) && open) {
+        return base.key("group-rename").fill(t.well).border(1.0, ink).child(chip).child(
+            field(edit, "rename-input", "Group name", LABEL, t)
+                .grow(1.0)
+                .on_edit_opt(rename_edit)
+                .on_submit(|s: &mut Shell, tx: &mut Tx| s.finish_rename(true, tx))
+                .on_focus_lost(|s: &mut Shell, tx: &mut Tx| s.finish_rename(true, tx)),
+        );
+    }
+    let folded = group.collapsed();
+    let count = workspace.members(id).count();
+    let state = if folded { "folded" } else { "open" };
+    let row = base
+        .key(format!("group-{}", id.get()))
+        .role("button")
+        .label(format!("Group: {}, {count} {}, {state}", group.name(), if count == 1 { "tab" } else { "tabs" }))
+        .focusable(true)
+        .press_on_return()
+        .hover(t.hover)
+        .press(t.press)
+        .on_press(runs(Command::SetCollapsed(id, !folded)))
+        .on_secondary_press(move |s: &mut Shell, at: PointerPress, tx: &mut Tx| {
+            s.open_menu(MenuKind::Group(id), [at.x, at.y], tx);
+        })
+        .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_group(s, id, d, tx))
+        .transition(Transition::opacity())
+        .child(chip)
+        .child(text(group.name()).key("name").font(STRONG).color(ink).grow(1.0).truncate().opacity(shown(open)));
+    if !open {
+        return row.help(group.name()).help_side(Side::Right);
+    }
+    row.children(folded.then(|| text(count.to_string()).key("count").font(SMALL).color(t.muted))).child(
+        el().key("chevron")
+            .rotate(if folded { -std::f32::consts::FRAC_PI_2 } else { 0.0 })
+            .child(glyph(Glyph::Chevron, t.muted)),
+    )
+}
+
+/// Moves a whole group past the other tabs and groups; Escape puts it back.
+fn drag_group(s: &mut Shell, id: GroupId, d: &mut Drag, tx: &mut Tx) {
+    let line = |s: &Shell| {
+        s.browser.workspace().rows().iter().position(|row| matches!(row, Row::Group(group) if group.id() == id))
+    };
+    match d.phase {
+        Phase::Down => {
+            let was = s.browser.arrangement();
+            s.tab_drag = line(s).map(|from| TabDrag { from, start: d.window_point(), was });
+        }
+        Phase::Move => {
+            let Some(drag) = &s.tab_drag else { return };
+            let rows = ((d.window_point()[1] - drag.start[1]) / (ROW_H + ROW_GAP)).round() as isize;
+            let to = drag.from.saturating_add_signed(rows);
+            let before = s.browser.arrangement();
+            let index = s.browser.workspace().group_place(id, to);
+            s.browser.move_group(id, index).ok();
+            if s.browser.arrangement() != before {
+                tx.animated();
+            }
+        }
+        Phase::Up => end_drag(s, d, tx),
+    }
+}
+
+fn end_drag(s: &mut Shell, d: &Drag, tx: &mut Tx) {
+    let Some(drag) = s.tab_drag.take() else { return };
+    if d.cancelled() {
+        s.browser.rearrange(drag.was);
+    }
+    s.changed(tx);
 }
 
 /// Pinned tabs, as a grid of site icons. A folded sidebar stacks them.
@@ -182,6 +262,7 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     let id = tab.id();
     let workspace = s.browser.workspace();
     let active = id == workspace.active();
+    let group = tab.group().and_then(|id| workspace.group(id));
     let beside = !active && workspace.split().is_some_and(|split| split.contains(id));
     let title = text(tab.title())
         .key("title")
@@ -213,6 +294,13 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         })
         .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_tab(s, id, d, tx))
         .hover_group()
+        .transition(Transition::offset(-8.0, 0.0).combined(Transition::opacity()))
+        .children(group.map(|group| {
+            // The group's colour runs down beside its tabs.
+            let left = if open { 17.0 } else { 2.0 };
+            el().key("group-line").absolute(left, 0.0).w(2.0).h_full().radius(1.0).fill(t.workspace(group.accent()))
+        }))
+        .children((open && group.is_some()).then(|| el().key("indent").w(12.0).shrink_by(0.0)))
         .child(site_icon(tab, s, active, t))
         .child(title);
     if active {
@@ -235,16 +323,24 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
 
 /// Rows trade places as the pointer passes them; Escape puts the tab back.
 fn drag_tab(s: &mut Shell, id: TabId, d: &mut Drag, tx: &mut Tx) {
-    let index = |s: &Shell| s.browser.workspace().tabs().iter().position(|tab| tab.id() == id);
+    let pinned = s.browser.tab(id).is_some_and(|tab| tab.pinned());
+    let index = |s: &Shell| {
+        let workspace = s.browser.workspace();
+        if pinned {
+            workspace.tabs().iter().position(|tab| tab.id() == id)
+        } else {
+            workspace.rows().iter().position(|row| matches!(row, Row::Tab(tab) if tab.id() == id))
+        }
+    };
     match d.phase {
         Phase::Down => {
-            s.tab_drag = index(s).map(|from| TabDrag { from, start: d.window_point() });
+            let was = s.browser.arrangement();
+            s.tab_drag = index(s).map(|from| TabDrag { from, start: d.window_point(), was });
         }
         Phase::Move => {
             let Some(drag) = &s.tab_drag else { return };
             let [x, y] = d.window_point();
             let (dx, dy) = (x - drag.start[0], y - drag.start[1]);
-            let pinned = s.browser.tab(id).is_some_and(|tab| tab.pinned());
             let rows = if pinned && s.browser.prefs.sidebar_open {
                 let across = (s.browser.prefs.sidebar_width - 2.0 * GUTTER + TILE_GAP) / TILES as f32;
                 (dx / across).round() as isize + (dy / (TILE_H + TILE_GAP)).round() as isize * TILES as isize
@@ -255,17 +351,16 @@ fn drag_tab(s: &mut Shell, id: TabId, d: &mut Drag, tx: &mut Tx) {
             };
             let to = drag.from.saturating_add_signed(rows);
             if index(s).is_some_and(|now| now != to) {
-                s.browser.move_tab(id, to).ok();
+                if pinned {
+                    s.browser.move_tab(id, to).ok();
+                } else {
+                    let (index, group) = s.browser.workspace().tab_place(id, to);
+                    s.browser.place_tab(id, index, group).ok();
+                }
                 tx.animated();
             }
         }
-        Phase::Up => {
-            let Some(drag) = s.tab_drag.take() else { return };
-            if d.cancelled() {
-                s.browser.move_tab(id, drag.from).ok();
-            }
-            s.changed(tx);
-        }
+        Phase::Up => end_drag(s, d, tx),
     }
 }
 

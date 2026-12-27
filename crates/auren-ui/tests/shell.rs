@@ -858,3 +858,76 @@ fn one_site_can_be_cleared_after_asking() {
     click(&mut rt, "confirm/proceed");
     assert_eq!(count(&log, &order), 1);
 }
+
+#[test]
+fn a_group_is_made_named_folded_and_dissolved() {
+    let (mut rt, tabs) = with_tabs(2);
+    let b = tabs[1];
+    ctrl_shift(&mut rt, 'g');
+    type_text(&mut rt, "Work");
+    plain(&mut rt, Key::Enter);
+    let group = rt.state.browser().workspace().groups()[0].clone();
+    assert_eq!(group.name(), "Work");
+    let row = format!("group-{}", group.id().get());
+    let tab = format!("tab-{}", b.get());
+
+    // The active tab stays in sight when its group folds.
+    click(&mut rt, &row);
+    assert!(rt.state.browser().workspace().groups()[0].collapsed());
+    assert!(rt.find(&tab).is_some());
+    rt.update(|s, tx| s.run(Command::SelectTab(tabs[0]), tx));
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert!(rt.find(&tab).is_none());
+
+    rt.update(|s, tx| s.run(Command::Ungroup(group.id()), tx));
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert!(rt.find(&row).is_none() && rt.find(&tab).is_some());
+}
+
+#[test]
+fn the_palette_finds_closed_tabs_history_and_loose_spellings() {
+    let (mut rt, log, id) = one_page();
+    tell(&mut rt, &log, id, EngineEvent::Title("Quarterly numbers".into()));
+    rt.update(|s, tx| s.run(Command::CloseTab(id), tx));
+    ctrl(&mut rt, 'k');
+    type_text(&mut rt, "quarterly");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.browser().active_tab().title(), "Quarterly numbers");
+    ctrl(&mut rt, 'k');
+    type_text(&mut rt, "dwnl");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(url(&rt), "auren://downloads");
+}
+
+#[test]
+fn f6_moves_between_panes() {
+    let mut rt = open(SIZE);
+    rt.update(|s, tx| s.run(Command::SplitNew, tx));
+    let split = rt.state.browser().workspace().split().unwrap();
+    assert_eq!(rt.state.browser().active(), split.right);
+    plain(&mut rt, Key::Function(6));
+    assert_eq!(rt.state.browser().active(), split.left);
+    rt.update(|s, tx| s.run(Command::SwapPanes, tx));
+    let swapped = rt.state.browser().workspace().split().unwrap();
+    assert_eq!((swapped.left, swapped.right), (split.right, split.left));
+}
+
+#[test]
+fn menus_stay_inside_the_window() {
+    for size in [SIZE, (900.0, 420.0)] {
+        let mut rt = open(size);
+        rt.update(|s, tx| s.run(Command::OpenInNewTab(web("https://a.example")), tx));
+        rt.frame(FRAME);
+        rest(&mut rt);
+        let id = rt.state.browser().active();
+        let (x, y) = rt.find(&format!("tab-{}", id.get())).unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(FRAME);
+        rest(&mut rt);
+        let [_, top, _, h] = rt.presented("menu").unwrap().0;
+        assert!(top >= 0.0 && top + h <= size.1, "{top} + {h} in {size:?}");
+    }
+}

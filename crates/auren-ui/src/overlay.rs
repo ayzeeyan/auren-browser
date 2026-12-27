@@ -1,7 +1,7 @@
 //! What floats above the window: the finder, menus and confirmations. One at a time.
 
-use auren_core::{Browser, TabId, Workspace, WorkspaceId};
-use rune::{Align, ChromeInsets, El, Side, TextEdit, Tx, col, el, row, text};
+use auren_core::{Browser, GroupId, Material, TabId, Workspace, WorkspaceId};
+use rune::{Align, ChromeInsets, El, ScrollSpec, Side, TextEdit, Tx, col, el, row, text};
 
 use crate::command::Command;
 use crate::finder::{Finder, FinderMode};
@@ -32,6 +32,7 @@ pub struct Menu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuKind {
     Tab(TabId),
+    Group(GroupId),
     Workspaces,
 }
 
@@ -43,13 +44,24 @@ pub struct MenuItem {
     checked: bool,
     danger: bool,
     pub command: Command,
-    /// Starts a new group.
+    /// Starts a new section.
     divided: bool,
+    /// One of a row of colours to choose from.
+    swatch: bool,
 }
 
 impl MenuItem {
     fn new(label: impl Into<String>, command: Command) -> Self {
-        Self { label: label.into(), detail: "", accent: None, checked: false, danger: false, command, divided: false }
+        Self {
+            label: label.into(),
+            detail: "",
+            accent: None,
+            checked: false,
+            danger: false,
+            command,
+            divided: false,
+            swatch: false,
+        }
     }
 
     fn keys(mut self, keys: &'static str) -> Self {
@@ -71,6 +83,7 @@ impl Menu {
     pub fn items(&self, b: &Browser) -> Vec<MenuItem> {
         match self.kind {
             MenuKind::Tab(id) => tab_items(id, self.muted, self.idle, b),
+            MenuKind::Group(id) => group_items(id, b),
             MenuKind::Workspaces => workspace_items(b),
         }
     }
@@ -100,13 +113,31 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
     if idle {
         items.push(MenuItem::new("Unload", Command::Unload(id)));
     }
+    let own = tab.group();
+    let mut group = MenuItem::new("New group", Command::NewGroup(id)).divided();
+    if id == b.active() && own.is_none() {
+        group = group.keys("Ctrl Shift G");
+    }
+    items.push(group);
+    for group in b.workspace().groups().iter().filter(|group| own != Some(group.id())) {
+        let mut item = MenuItem::new(format!("Add to {}", group.name()), Command::SetGroup(id, Some(group.id())));
+        item.accent = Some(group.accent());
+        items.push(item);
+    }
+    if own.is_some() {
+        items.push(MenuItem::new("Remove from group", Command::SetGroup(id, None)));
+    }
+    let split = items.len();
     if b.workspace().split().is_some_and(|s| s.contains(id)) {
+        items.push(MenuItem::new("Swap panes", Command::SwapPanes));
+        items.push(MenuItem::new("Even panes", Command::EvenPanes));
         items.push(MenuItem::new("Leave split view", Command::ExitSplit));
     } else if id == b.active() {
         items.push(MenuItem::new("Split view", Command::SplitNew).keys("Ctrl Shift S"));
     } else {
         items.push(MenuItem::new("Open beside current tab", Command::SplitWith(id)));
     }
+    items[split].divided = true;
     for (i, w) in b.workspaces().iter().filter(|w| w.id() != b.workspace().id()).enumerate() {
         let mut item = MenuItem::new(format!("Move to {}", w.name()), Command::MoveToWorkspace(id, w.id()));
         item.divided = i == 0;
@@ -127,6 +158,35 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
     items
 }
 
+/// A row of colours, the current one ticked.
+fn swatches(current: u8, command: impl Fn(u8) -> Command) -> impl Iterator<Item = MenuItem> {
+    const NAMES: [&str; Workspace::ACCENTS as usize] = ["Sand", "Coral", "Green", "Teal", "Blue", "Rose"];
+    (0..Workspace::ACCENTS).map(move |accent| {
+        let mut item = MenuItem::new(NAMES[usize::from(accent)], command(accent));
+        item.accent = Some(accent);
+        item.checked = accent == current;
+        item.divided = accent == 0;
+        item.swatch = true;
+        item
+    })
+}
+
+fn group_items(id: GroupId, b: &Browser) -> Vec<MenuItem> {
+    let Some(group) = b.workspace().group(id) else { return Vec::new() };
+    let folded = group.collapsed();
+    let mut items = vec![
+        MenuItem::new("New tab in group", Command::NewTabIn(id)),
+        MenuItem::new(if folded { "Unfold" } else { "Fold" }, Command::SetCollapsed(id, !folded)),
+        MenuItem::new("Rename", Command::RenameGroup(id)),
+    ];
+    items.extend(swatches(group.accent(), |accent| Command::SetGroupAccent(id, accent)));
+    items.push(MenuItem::new("Ungroup", Command::Ungroup(id)).divided());
+    let mut close = MenuItem::new("Close group", Command::CloseGroup(id));
+    close.danger = true;
+    items.push(close);
+    items
+}
+
 fn workspace_items(b: &Browser) -> Vec<MenuItem> {
     let current = b.workspace();
     let id = current.id();
@@ -142,10 +202,19 @@ fn workspace_items(b: &Browser) -> Vec<MenuItem> {
         .collect();
     items.push(MenuItem::new("New workspace", Command::NewWorkspace).divided());
     items.push(MenuItem::new("Rename", Command::RenameWorkspace(id)).divided());
-    items.push(MenuItem::new("Change colour", Command::SetAccent(id, (current.accent() + 1) % Workspace::ACCENTS)));
+    let (next, shown) = next_material(current.material());
+    items.push(MenuItem::new(format!("Material: {shown}"), Command::SetWorkspaceMaterial(id, next)));
+    items.extend(swatches(current.accent(), |accent| Command::SetAccent(id, accent)));
+    let first = items.len();
     let index = b.workspaces().iter().position(|w| w.id() == id).unwrap_or(0);
     if index > 0 {
         items.push(MenuItem::new("Move up", Command::MoveWorkspace(id, index - 1)));
+    }
+    if index + 1 < b.workspaces().len() {
+        items.push(MenuItem::new("Move down", Command::MoveWorkspace(id, index + 1)));
+    }
+    if let Some(item) = items.get_mut(first) {
+        item.divided = true;
     }
     if b.workspaces().len() > 1 {
         let mut delete = MenuItem::new("Delete workspace", Command::DeleteWorkspace(id)).divided();
@@ -155,7 +224,14 @@ fn workspace_items(b: &Browser) -> Vec<MenuItem> {
     items
 }
 
-pub fn view(s: &Shell, sidebar_w: f32, insets: ChromeInsets, t: &Theme) -> Option<El> {
+/// The material after this one, and this one's name. After the last comes the usual one again.
+fn next_material(now: Option<Material>) -> (Option<Material>, &'static str) {
+    let Some(now) = now else { return (Some(Material::ALL[0]), "as in Settings") };
+    let index = Material::ALL.iter().position(|m| *m == now).unwrap_or(0);
+    (Material::ALL.get(index + 1).copied(), now.name())
+}
+
+pub fn view(s: &Shell, sidebar_w: f32, height: f32, insets: ChromeInsets, t: &Theme) -> Option<El> {
     let layer = || el().absolute(0.0, 0.0).w_full().h_full();
     Some(match s.overlay.as_ref()? {
         Overlay::Finder(finder) => {
@@ -181,7 +257,7 @@ pub fn view(s: &Shell, sidebar_w: f32, insets: ChromeInsets, t: &Theme) -> Optio
             }
             layer
         }
-        Overlay::Menu(menu) => layer().key("menu-layer").child(menu_card(menu, &s.browser, t)),
+        Overlay::Menu(menu) => layer().key("menu-layer").child(menu_card(menu, height, &s.browser, t)),
         Overlay::Confirm(command) => {
             layer().key("confirm-layer").fill(t.scrim).center().child(confirm_card(command, &s.browser, t))
         }
@@ -263,10 +339,19 @@ fn finder_card(finder: &Finder, b: &Browser, t: &Theme) -> El {
 }
 
 const ROW: f32 = 34.0;
+const MENU_ROW: f32 = 30.0;
+const SWATCH_ROW: f32 = 32.0;
 
-fn menu_card(menu: &Menu, b: &Browser, t: &Theme) -> El {
+fn menu_card(menu: &Menu, height: f32, b: &Browser, t: &Theme) -> El {
+    let items = menu.items(b);
+    // Moved up if it would run past the bottom, and scrolled if the window is shorter than it.
+    let swatches = items.iter().filter(|item| item.swatch).count();
+    let lines = (items.len() - swatches) as f32 * MENU_ROW + if swatches > 0 { SWATCH_ROW } else { 0.0 };
+    let tall = lines + items.iter().filter(|item| item.divided).count() as f32 * 9.0 + 12.0;
+    let top = menu.at[1].min(height - tall - 10.0).max(6.0);
     let label = match menu.kind {
         MenuKind::Tab(_) => "Tab",
+        MenuKind::Group(_) => "Group",
         MenuKind::Workspaces => "Workspaces",
     };
     let card = overlay(t)
@@ -276,11 +361,21 @@ fn menu_card(menu: &Menu, b: &Browser, t: &Theme) -> El {
         .min_w(220.0)
         .max_w(320.0)
         .padding(5.0)
-        .anchored_rect([menu.at[0], menu.at[1], 0.0, 0.0], Side::Bottom, Align::Start, 2.0)
+        .max_h(height - 14.0)
+        .scroll(ScrollSpec::default())
+        .anchored_rect([menu.at[0], top, 0.0, 0.0], Side::Bottom, Align::Start, 2.0)
         .modal_tx(true, dismiss);
-    menu.items(b).into_iter().enumerate().fold(card, |mut card, (i, item)| {
+    let mut colours = Vec::new();
+    items.into_iter().enumerate().fold(card, |mut card, (i, item)| {
         if item.divided {
             card = card.child(el().w_full().py(4.0).px(6.0).child(hairline(t)));
+        }
+        if item.swatch {
+            colours.push(swatch(i, item, menu.selected == Some(i), t));
+            if colours.len() == usize::from(Workspace::ACCENTS) {
+                card = card.child(row().w_full().shrink_by(0.0).px(4.0).children(colours.drain(..)));
+            }
+            return card;
         }
         let ink = if item.danger { t.danger } else { t.text };
         let mut line = row()
@@ -288,7 +383,8 @@ fn menu_card(menu: &Menu, b: &Browser, t: &Theme) -> El {
             .role("menuitem")
             .label(item.label.clone())
             .w_full()
-            .h(30.0)
+            .h(MENU_ROW)
+            .shrink_by(0.0)
             .px(10.0)
             .gap(10.0)
             .center_y()
@@ -390,4 +486,24 @@ fn delete_text(id: WorkspaceId, b: &Browser) -> (String, String, &'static str) {
         n => format!("Its {n} tabs close too. Reopen recent ones with Ctrl Shift T."),
     };
     (format!("Delete “{name}”?"), body, "Delete")
+}
+
+fn swatch(i: usize, item: MenuItem, chosen: bool, t: &Theme) -> El {
+    let colour = t.workspace(item.accent.unwrap_or(0));
+    let ring = el().size(20.0, 20.0).center().radius(10.0);
+    let ring = if item.checked { ring.border(1.5, colour) } else { ring };
+    let spot = el()
+        .key(format!("menu-{i}"))
+        .role("menuitemradio")
+        .label(item.label.clone())
+        .a11y_selected(item.checked)
+        .help(item.label)
+        .grow(1.0)
+        .h(SWATCH_ROW)
+        .center()
+        .radius(7.0)
+        .press(t.press)
+        .on_press(runs(item.command))
+        .child(ring.child(el().size(12.0, 12.0).radius(6.0).fill(colour)));
+    if chosen { spot.fill(t.press) } else { spot.hover(t.hover) }
 }
