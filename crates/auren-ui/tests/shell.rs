@@ -1825,12 +1825,14 @@ fn a_tab_that_plays_can_still_be_closed() {
     let controls = format!("tab-{}/controls", ids[0].get());
     click(&mut rt, &format!("tab-{}", ids[0].get()));
     click(&mut rt, &format!("tab-{}", ids[1].get()));
+    let mut column = None;
     for (playing, muted) in [(true, false), (true, true), (false, true), (false, false)] {
         tell(&mut rt, &log, ids[0], EngineEvent::Sound { playing, muted });
         let (close, _) = rt.presented(&format!("{controls}/close")).expect("close is always there");
-        assert!(close[2] >= 20.0, "wide enough to hit");
+        assert!(close[2] >= 28.0 && close[3] >= 28.0, "large enough to hit: {close:?}");
+        assert_eq!(*column.get_or_insert(close), close, "the page's sound moves nothing");
         if let Some((sound, _)) = rt.presented(&format!("{controls}/sound")) {
-            assert!(sound[0] + sound[2] <= close[0], "{sound:?} overlaps {close:?}");
+            assert!(sound[2] >= 28.0 && sound[0] + sound[2] <= close[0], "{sound:?} overlaps {close:?}");
         }
     }
     tell(&mut rt, &log, ids[0], EngineEvent::Sound { playing: true, muted: false });

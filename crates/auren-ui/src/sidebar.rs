@@ -434,8 +434,9 @@ fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         .child(site_icon(tab, s, active, t));
     let tile = if open {
         // Its own target in the corner, which leaves the rest of the tile to selecting.
-        let sound = sound_button(tab, s, t)
-            .map(|sound| row().absolute(0.0, 0.0).w_full().justify_end().padding(2.0).child(sound.size(20.0, 20.0)));
+        let sound = sound_button(tab, s, t).map(|sound| {
+            row().absolute(0.0, 0.0).w_full().justify_end().padding(2.0).child(sound.size(20.0, 20.0).radius(6.0))
+        });
         tile.help(tab.title()).help_side(Side::Bottom).children(sound)
     } else {
         flown(tile, id).children(sound_sign(tab, s, t))
@@ -448,7 +449,14 @@ fn sound_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
     let page = s.pages.get(&tab.id()).filter(|p| p.playing || p.muted)?;
     let (label, icon) = if page.muted { ("Unmute", Glyph::Muted) } else { ("Mute", Glyph::Sound) };
     let command = Command::SetMuted(tab.id(), !page.muted);
-    Some(row_button("sound", format!("{label} {}", tab.title()), icon, t.accent, command, t).help(label))
+    Some(own_target(row_button("sound", format!("{label} {}", tab.title()), icon, t.accent, command, t)).help(label))
+}
+
+/// Side of what is pressed on a tab. Every row keeps the last such square for closing.
+const TARGET: f32 = 28.0;
+
+fn own_target(button: El) -> El {
+    button.size(TARGET, TARGET).radius(7.0)
 }
 
 /// Shows on a bare icon that its page is heard or muted. The control for it is on the card beside it.
@@ -464,11 +472,11 @@ fn close_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
     let id = tab.id();
     if tab.pinned() {
         let label = format!("Unload {}", tab.title());
-        let button = row_button("close", label, Glyph::Moon, t.muted, Command::PutAway(id), t);
+        let button = own_target(row_button("close", label, Glyph::Moon, t.muted, Command::PutAway(id), t));
         return s.pages.contains_key(&id).then(|| button.help("Unload. The pin stays"));
     }
     let label = format!("Close {}", tab.title());
-    Some(row_button("close", label, Glyph::Close, t.muted, Command::CloseTab(id), t))
+    Some(own_target(row_button("close", label, Glyph::Close, t.muted, Command::CloseTab(id), t)))
 }
 
 /// What the keyboard can do to a tab it is on.
@@ -642,7 +650,7 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     }
     // Each has a place of its own. Closing is there whatever the page does: on the selected row and the
     // one under the pointer it is seen, and elsewhere its place is kept, so that nothing jumps.
-    let end = row().key("controls").gap(2.0).mr(-4.0).shrink_by(0.0).center_y().children(sound_button(tab, s, t));
+    let end = row().key("controls").gap(2.0).mr(-6.0).shrink_by(0.0).center_y().children(sound_button(tab, s, t));
     item.child(end.children(close_button(tab, s, t).map(|close| close.group_opacity(shown(active), 1.0))))
 }
 
