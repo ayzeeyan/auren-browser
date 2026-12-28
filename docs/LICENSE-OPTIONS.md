@@ -1,6 +1,7 @@
 # A licence for Auren's own code
 
-Not decided. This is advice for the owner, not legal advice, and nothing here grants a licence.
+**Decided on 29 December 2026: MPL-2.0.** The licence itself is [LICENSE](../LICENSE). This page is what the choice was made from. It is
+not legal advice.
 
 | | MPL-2.0 | Apache-2.0 |
 |---|---|---|
@@ -13,7 +14,3 @@ Not decided. This is advice for the owner, not legal advice, and nothing here gr
 
 **Recommendation: MPL-2.0,** if improvements to Auren itself should stay open while anyone may build on it. It is what Firefox and
 the filter engine use. **Apache-2.0** is the better choice if the widest use matters more than getting changes back.
-
-Either way: add `LICENSE` at the top with the unchanged text, set `license` in the workspace's `Cargo.toml`, change the
-sections on licences in README.md and CONTRIBUTING.md, and say that the name, the logo and `brand/` are not part of it. What others
-wrote keeps its own licence either way; `scripts/notices.ps1` collects those.

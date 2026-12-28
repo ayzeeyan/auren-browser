@@ -39,5 +39,7 @@ KNOWN LIMITS
   Touch, pen, screen readers, several displays and calls with a camera have not been tested.
 
 LICENCES
-  See THIRD-PARTY-LICENSES.txt, which also says where the source of the MPL parts is. The WebView2 Runtime is
+  Auren is under the Mozilla Public License 2.0: LICENSE.txt. The source of this copy is commit {commit} of
+    https://github.com/ayzeeyan/auren-browser
+  What others wrote: THIRD-PARTY-LICENSES.txt, which also says where the source of the MPL parts is. The WebView2 Runtime is
   Microsoft's and is not included.

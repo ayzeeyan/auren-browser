@@ -32,7 +32,7 @@ last commit of 0.2. The reports in `history` tell of what came before.
 6. Try Servo behind `Engine` on a branch (ENGINE-OPTIONS.md).
 
 ### For the owner to decide
-- A licence for Auren's own code, and whether to open private vulnerability reports.
+- Whether to open private vulnerability reports. The licence is decided: MPL-2.0.
 - Commits `22b11c8` to `d3b28e9`, already on `origin`, hold a compiled Python file with the name of the Windows account in a path.
   No secret was found in any commit. History was not rewritten.
 - The 0.2 package names the same account 1863 times inside `auren.exe`. It should not be published.

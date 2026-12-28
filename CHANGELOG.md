@@ -36,6 +36,7 @@ Look
 
 The program
 - Starts on a PC without the Visual C++ runtime. The executable no longer holds folder names of the PC it was built on.
+- Auren is under the Mozilla Public License 2.0.
 - The package has checksums and the licences that were missing. `install.ps1 -WhatIf` shows what installing would change.
 
 Coming from 0.2: tabs, bookmarks, history, settings and sign-ins are kept as they are.

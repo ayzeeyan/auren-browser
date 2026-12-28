@@ -23,6 +23,7 @@ Copy-Item 'brand\*.svg', 'brand\png' "$folder\brand" -Recurse
 Copy-Item 'scripts\install.ps1' $folder
 Copy-Item 'docs\SHIELD.md' "$folder\SHIELD.txt"
 Copy-Item 'CHANGELOG.md' "$folder\CHANGELOG.txt"
+Copy-Item 'LICENSE' "$folder\LICENSE.txt"
 & "$PSScriptRoot\notices.ps1" -Out 'artifacts\package\Auren\THIRD-PARTY-LICENSES.txt'
 
 # Not there in a copy of the source without its history.

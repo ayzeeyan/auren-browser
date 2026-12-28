@@ -106,5 +106,6 @@ Reports of what goes wrong are welcome. Please read [CONTRIBUTING.md](CONTRIBUTI
 
 ## Licence
 
-None has been chosen for Auren's own code yet, so the usual copyright rules apply. What others wrote keeps its own licence;
-every package carries those texts, collected by `scripts\notices.ps1`.
+Auren is under the [Mozilla Public License 2.0](LICENSE): use it, change it and build on it, and publish your changes to its files if
+you pass them on. The licence gives no rights to the name or logo as trademarks. What others wrote keeps its own licence; every
+package carries those texts, collected by `scripts\notices.ps1`.

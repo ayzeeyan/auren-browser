@@ -58,7 +58,7 @@ Get-ChildItem $to -Filter 'auren.old-*.exe' | Remove-Item -Force -ErrorAction Si
 # A running copy cannot be overwritten, but it can be renamed. It goes on until it is closed.
 if (Test-Path $exe) { Rename-Item $exe "auren.old-$([DateTime]::Now.Ticks).exe" }
 Copy-Item (Join-Path $From 'auren.exe') $exe
-foreach ($name in 'README.txt', 'SHIELD.txt', 'THIRD-PARTY-LICENSES.txt') {
+foreach ($name in 'README.txt', 'LICENSE.txt', 'SHIELD.txt', 'THIRD-PARTY-LICENSES.txt') {
     if (Test-Path (Join-Path $From $name)) { Copy-Item (Join-Path $From $name) $to -Force }
 }
 Copy-Item $PSCommandPath (Join-Path $to 'install.ps1') -Force

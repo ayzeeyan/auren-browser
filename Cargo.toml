@@ -6,6 +6,7 @@ members = ["crates/auren-core", "crates/auren-shield", "crates/auren-ui", "crate
 version = "1.0.0"
 edition = "2024"
 rust-version = "1.99"
+license = "MPL-2.0"
 publish = false
 
 [workspace.dependencies]

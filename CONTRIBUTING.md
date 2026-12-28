@@ -1,7 +1,8 @@
 # Contributing
 
-**Before you write code:** Auren's own code has no licence yet, so it is not settled on what terms a contribution could be
-used. Please open an issue first. Reports of what goes wrong are welcome as they are.
+Reports of what goes wrong are welcome as they are. Before you write more than a small change, please open an issue first.
+
+Auren is under the [Mozilla Public License 2.0](LICENSE). What you contribute comes under the same licence, and has to be yours to give.
 
 ## Setting up
 
