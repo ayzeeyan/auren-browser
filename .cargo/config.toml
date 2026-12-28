@@ -5,3 +5,5 @@ jobs = 8
 # The linker bundled with rustc; faster than link.exe and nothing extra to install.
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld"
+# The C runtime goes into auren.exe: VCRUNTIME140.dll is not part of Windows, so a clean PC could not start it.
+rustflags = ["-C", "target-feature=+crt-static"]
