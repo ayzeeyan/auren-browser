@@ -5,9 +5,10 @@ mod common;
 use auren_core::{
     Appearance, Browser, InternalPage, Layout, Load, Location, Memory, SessionFile, SidebarMode, TabId, ThemePreference,
 };
-use auren_shield::Shield;
+use auren_shield::{Reason, Shield};
 use auren_ui::{
-    Command, Download, DownloadState, EngineEvent, Grant, Permission, Pick, Profile, Profiles, Shell, Store, Tally,
+    Command, Download, DownloadState, EngineEvent, Grant, Permission, Pick, Profile, Profiles, Shell, Stopped, Store,
+    Tally,
 };
 use common::*;
 use rune::{Key, KeyEvent, Mods, Runtime};
@@ -1764,9 +1765,13 @@ fn shielded() -> (Runtime<Shell>, Rc<RefCell<Log>>, TabId, Shield) {
 #[test]
 fn shield_shows_what_it_blocked_and_can_be_turned_off_for_a_site() {
     let (mut rt, log, id, shield) = shielded();
-    let tally = Tally { blocked: 12, trackers: 5, hosts: vec![("ads.example".into(), 9), ("t.example".into(), 3)] };
-    tell(&mut rt, &log, id, EngineEvent::Blocked(tally));
+    let stopped = |host: &str, why, times| Stopped { host: host.into(), why, times };
+    let hosts = vec![stopped("ads.example", Reason::Ad, 7), stopped("t.example", Reason::Tracker, 5)];
+    tell(&mut rt, &log, id, EngineEvent::Blocked(Tally { blocked: 12, trackers: 5, hosts }));
     click(&mut rt, "shield");
+    assert_eq!(std::mem::take(&mut log.borrow_mut().orders), [format!("count-hidden {}", id.get())]);
+    tell(&mut rt, &log, id, EngineEvent::Hidden(3));
+    assert!(["blocked", "trackers", "hidden"].iter().all(|figure| rt.find(figure).is_some()));
     assert!(rt.find("shield-panel").is_some());
     assert!(rt.find("blocked-hosts").is_some());
     assert!(rt.find("shield-stale").is_none());

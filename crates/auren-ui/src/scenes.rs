@@ -141,7 +141,7 @@ fn light(s: &mut Shell) {
 
 /// A page Shield blocked something on, with lists in use.
 fn shielded(s: &mut Shell) {
-    use auren_shield::{ListState, Settings, Shield};
+    use auren_shield::{ListState, Reason, Settings, Shield};
     sample(s);
     let list =
         |rules, skipped| ListState { enabled: true, updated: 1_782_000_000, rules, skipped, ..ListState::default() };
@@ -155,9 +155,11 @@ fn shielded(s: &mut Shell) {
     let id =
         tabs.iter().find(|tab| tab.location().is_web() && !tab.pinned()).map_or(s.browser.active(), |tab| tab.id());
     s.browser.select_tab(id).ok();
-    let hosts = [("ads.example", 9), ("pixel.example", 4), ("cdn.ads.example", 1)];
-    let hosts = hosts.map(|(host, times)| (host.to_owned(), times)).to_vec();
-    s.pages.entry(id).or_insert_with(crate::Page::new).tally = crate::Tally { blocked: 14, trackers: 4, hosts };
+    let hosts =
+        [("ads.example", Reason::Ad, 9), ("pixel.example", Reason::Tracker, 4), ("cdn.example", Reason::Own, 1)];
+    let hosts = hosts.map(|(host, why, times)| crate::Stopped { host: host.to_owned(), why, times }).to_vec();
+    let page = s.pages.entry(id).or_insert_with(crate::Page::new);
+    (page.tally, page.hidden) = (crate::Tally { blocked: 14, trackers: 4, hosts }, Some(3));
 }
 
 /// One tab plays and one is muted.

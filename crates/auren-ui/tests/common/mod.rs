@@ -186,6 +186,9 @@ impl Engine for Fake {
     fn cancel_pick(&mut self, tab: TabId) {
         self.note(format!("cancel-pick {}", tab.get()));
     }
+    fn count_hidden(&mut self, tab: TabId) {
+        self.note(format!("count-hidden {}", tab.get()));
+    }
     fn try_hiding(&mut self, tab: TabId, selector: Option<&str>) {
         self.note(format!("hide {} {}", tab.get(), selector.unwrap_or("nothing")));
     }

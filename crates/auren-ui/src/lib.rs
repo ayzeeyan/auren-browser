@@ -42,7 +42,7 @@ use auren_shield::Shield;
 pub use command::{Command, ZoomStep};
 pub use engine::{
     CarriedLink, Direction, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Pick, Placed,
-    PowerNow, Process, Tally,
+    PowerNow, Process, Stopped, Tally,
 };
 use find::Find;
 use finder::{Finder, FinderMode};
@@ -166,8 +166,9 @@ struct Page {
     fresh: bool,
     /// To be closed once it has said where it was scrolled to.
     leaving: bool,
-    /// What Shield stopped it from loading.
+    /// What Shield stopped it from loading, and how many of its parts were hidden when last asked.
     tally: Tally,
+    hidden: Option<u32>,
 }
 
 /// How far a page off screen has been put to rest.
@@ -197,6 +198,7 @@ impl Page {
             fresh: true,
             leaving: false,
             tally: Tally::default(),
+            hidden: None,
         }
     }
 }
@@ -1253,6 +1255,7 @@ impl Shell {
             }
             Command::ShowShield if b.active_tab().location().is_web() => {
                 self.overlay = Some(Overlay::Shield(self.under_address()));
+                self.with_engine(|engine| engine.count_hidden(active));
                 tx.motion(motion::SNAP);
             }
             Command::ShowShield => self.show_page(InternalPage::Shield),
@@ -2438,7 +2441,16 @@ impl Shell {
             }
             EngineEvent::Blocked(tally) => {
                 if let Some(page) = self.pages.get_mut(&id) {
+                    if tally.blocked == 0 {
+                        page.hidden = None;
+                    }
                     page.tally = tally;
+                }
+                return;
+            }
+            EngineEvent::Hidden(count) => {
+                if let Some(page) = self.pages.get_mut(&id) {
+                    page.hidden = Some(count);
                 }
                 return;
             }

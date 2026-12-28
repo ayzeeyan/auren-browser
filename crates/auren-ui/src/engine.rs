@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use auren_core::{TabId, Tracking};
+use auren_shield::Reason;
 use rune::{NativeView, Waker};
 
 use crate::command::Command;
@@ -69,6 +70,8 @@ pub enum EngineEvent {
     Asking,
     /// What Shield has blocked on the page so far.
     Blocked(Tally),
+    /// How many parts of the page Shield hides, for `count_hidden`.
+    Hidden(u32),
     /// A part of the page was pointed at to be hidden, or nothing was.
     Picked(Option<Pick>),
     /// The right button is being dragged from one place in the window to another, in physical pixels, or
@@ -156,8 +159,16 @@ pub struct Tally {
     pub blocked: u32,
     /// Those of them a list of trackers names.
     pub trackers: u32,
-    /// Where they were headed, and how many to each.
-    pub hosts: Vec<(String, u32)>,
+    /// Where they were headed.
+    pub hosts: Vec<Stopped>,
+}
+
+/// Requests to one host that were blocked for one reason.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stopped {
+    pub host: String,
+    pub why: Reason,
+    pub times: u32,
 }
 
 /// A part of a page somebody pointed at.
@@ -393,6 +404,9 @@ pub trait Engine {
 
     /// Calls that off.
     fn cancel_pick(&mut self, _tab: TabId) {}
+
+    /// Asks how many parts of a page are hidden.
+    fn count_hidden(&mut self, _tab: TabId) {}
 
     /// Hides what a selector fits for as long as it is being considered.
     fn try_hiding(&mut self, _tab: TabId, _selector: Option<&str>) {}

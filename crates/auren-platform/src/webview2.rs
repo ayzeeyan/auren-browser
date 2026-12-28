@@ -895,6 +895,13 @@ impl Engine for WebView2 {
         }
     }
 
+    fn count_hidden(&mut self, tab: TabId) {
+        let (shared, from) = (self.shared.clone(), self.origin(tab));
+        if let Some(guard) = self.guard(tab) {
+            guard.count_hidden(move |count| note(&shared, |s| s.tell(from, EngineEvent::Hidden(count))));
+        }
+    }
+
     fn try_hiding(&mut self, tab: TabId, selector: Option<&str>) {
         if let Some(guard) = self.guard(tab) {
             guard.try_out(selector);

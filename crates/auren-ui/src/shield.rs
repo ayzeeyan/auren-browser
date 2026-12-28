@@ -1,6 +1,6 @@
 //! What Shield did on the page being shown, and everything there is to set about it.
 
-use auren_shield::{CATALOGUE, Level, List, Look, Parts, site_of};
+use auren_shield::{CATALOGUE, Level, List, Look, Parts, Reason, site_of};
 use chrono::{DateTime, Local};
 use rune::{Align, ChromeInsets, El, ScrollSpec, Side, Tx, col, el, row, spacer, text};
 
@@ -82,6 +82,7 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
     let here = Here::of(s)?;
     let none = Tally::default();
     let tally = tally(s).unwrap_or(&none);
+    let hidden = s.pages.get(&s.browser.active()).and_then(|page| page.hidden).unwrap_or_default();
     let works = here.works();
     let _ = insets;
     let state = match (works, here.look.settings.level) {
@@ -136,7 +137,8 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
             .label(format!("{n} {what}"))
             .grow(1.0)
             .flex_basis(0.0)
-            .px(12.0)
+            .min_w(0.0)
+            .px(10.0)
             .py(10.0)
             .radius(10.0)
             .fill(t.field)
@@ -149,31 +151,31 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
             .shrink_by(0.0)
             .gap(8.0)
             .mt(14.0)
-            .child(figure(
-                "blocked",
-                tally.blocked,
-                if tally.blocked == 1 { "request blocked" } else { "requests blocked" },
-            ))
-            .child(figure(
-                "trackers",
-                tally.trackers,
-                if tally.trackers == 1 { "was a tracker" } else { "were trackers" },
-            )),
+            .child(figure("blocked", tally.blocked, "blocked"))
+            .child(figure("trackers", tally.trackers, if tally.trackers == 1 { "tracker" } else { "trackers" }))
+            .child(figure("hidden", hidden, if hidden == 1 { "part hidden" } else { "parts hidden" })),
     );
     if !tally.hosts.is_empty() {
         let mut hosts: Vec<_> = tally.hosts.iter().collect();
-        hosts.sort_by_key(|(_, times)| std::cmp::Reverse(*times));
+        hosts.sort_by_key(|stopped| std::cmp::Reverse(stopped.times));
         let more = hosts.len().saturating_sub(HOSTS);
         let mut list = col().key("blocked-hosts").w_full().shrink_by(0.0).mt(10.0).gap(1.0);
-        for (host, times) in hosts.into_iter().take(HOSTS) {
+        for stopped in hosts.into_iter().take(HOSTS) {
             list = list.child(
                 row()
                     .w_full()
                     .h(22.0)
                     .gap(10.0)
                     .center_y()
-                    .child(text(host.clone()).font(SMALL).color(t.text).grow(1.0).min_w(0.0).truncate())
-                    .child(text(times.to_string()).font(SMALL).color(t.muted)),
+                    .child(text(stopped.host.clone()).font(SMALL).color(t.text).grow(1.0).min_w(0.0).truncate())
+                    .child(text(because(stopped.why)).font(SMALL).color(t.muted))
+                    .child(
+                        row()
+                            .min_w(18.0)
+                            .shrink_by(0.0)
+                            .justify_end()
+                            .child(text(stopped.times.to_string()).font(SMALL).color(t.muted)),
+                    ),
             );
         }
         if more > 0 {
@@ -275,6 +277,16 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
         "Shield settings",
         Command::ShowPage(InternalPage::Shield),
     )))
+}
+
+/// Why a request was blocked, in the fewest words.
+fn because(why: Reason) -> &'static str {
+    match why {
+        Reason::Ad => "advertising list",
+        Reason::Tracker => "tracker list",
+        Reason::Own => "your rule",
+        Reason::Aggressive => "aggressive",
+    }
 }
 
 const HOSTS: usize = 5;

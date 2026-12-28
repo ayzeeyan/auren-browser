@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use auren_shield::{Kind, Reason, Shield, check_rule};
-use auren_ui::{Pick, Tally};
+use auren_ui::{Pick, Stopped, Tally};
 use serde_json::{Value, json};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -377,10 +377,12 @@ impl Guard {
         tally.trackers += u32::from(reason == Reason::Tracker);
         let host =
             url.split_once("://").map_or(url, |(_, rest)| rest).split(['/', '?', '#', ':']).next().unwrap_or_default();
-        let known = tally.hosts.iter().position(|(known, _)| known == host);
+        let known = tally.hosts.iter().position(|known| known.host == host && known.why == reason);
         match known {
-            Some(place) => tally.hosts[place].1 += 1,
-            None if tally.hosts.len() < MOST_HOSTS => tally.hosts.push((host.to_owned(), 1)),
+            Some(place) => tally.hosts[place].times += 1,
+            None if tally.hosts.len() < MOST_HOSTS => {
+                tally.hosts.push(Stopped { host: host.to_owned(), why: reason, times: 1 })
+            }
             None => {}
         }
         drop(tally);
@@ -520,6 +522,16 @@ impl Guard {
         self.world(move |world| evaluate(&core, Some(world), "globalThis.aurenStop?.()", |_| {}));
     }
 
+    /// Counts the parts of the page that are hidden. Nothing of them is read.
+    pub fn count_hidden(&self, told: impl Fn(u32) + 'static) {
+        let core = self.core.clone();
+        self.world(move |world| {
+            evaluate(&core, Some(world), HIDDEN, move |answer| {
+                told(answer.and_then(|answer| answer.as_u64()).unwrap_or_default() as u32);
+            });
+        });
+    }
+
     /// Hides something for as long as it is being considered.
     pub fn try_out(&self, selector: Option<&str>) {
         let sound = selector.filter(|s| check_rule(&format!("page.test##{s}")).is_ok());
@@ -604,6 +616,17 @@ const DRESS: &str = "(text) => {
   sheet.replaceSync(mark + '{}\\n' + text);
   if (!old) document.adoptedStyleSheets = [...all, sheet];
 }";
+
+/// How many elements the sheet above fits. It gives up after a while on a page with very many.
+const HIDDEN: &str = "(() => {
+  const ours = (sheet) => { try { return sheet.cssRules[0]?.selectorText === 'auren-shield'; } catch { return false; } };
+  const found = new Set(), end = performance.now() + 40;
+  for (const rule of document.adoptedStyleSheets.find(ours)?.cssRules ?? []) {
+    if (performance.now() > end) break;
+    document.querySelectorAll(rule.selectorText).forEach((e) => found.add(e));
+  }
+  return found.size;
+})()";
 
 /// Answers with the classes and ids that are new, once there are any. Only their names are read.
 const NAMES: &str = "(() => {
