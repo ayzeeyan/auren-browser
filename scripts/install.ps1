@@ -2,9 +2,11 @@
 #
 #   install.ps1                 installs, or brings an installed copy up to date
 #   install.ps1 -Uninstall      removes it again; your tabs, bookmarks and sign-ins stay
+#   -WhatIf with either         says what would be done, and changes nothing
 #
 # Afterwards Auren is in Start and in Installed apps, and Windows offers it as a browser. Making it the default is
 # your own choice in Windows' settings; no program can or should do that for you.
+[CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$From,        # the folder with auren.exe; the one of this script if not given
     [switch]$Uninstall
@@ -29,6 +31,7 @@ function Set-Key([string]$Key, [hashtable]$Values) {
 }
 
 function Send-Change {
+    if ($WhatIfPreference) { return }
     Add-Type -Namespace Auren -Name Native -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int what, uint flags, IntPtr a, IntPtr b);'
     [Auren.Native]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 }
@@ -43,6 +46,7 @@ if ($Uninstall) {
     if (Test-Path $link) { Remove-Item $link }
     if (Test-Path $to) { Remove-Item $to -Recurse -Force }
     Send-Change
+    if ($WhatIfPreference) { return 'Nothing was changed.' }
     "Auren is removed. Your data is still in $env:LOCALAPPDATA\Auren Dev."
     return
 }
@@ -60,6 +64,8 @@ foreach ($name in 'README.txt', 'SHIELD.txt', 'THIRD-PARTY-LICENSES.txt') {
 Copy-Item $PSCommandPath (Join-Path $to 'install.ps1') -Force
 Get-ChildItem $to -Filter 'auren.old-*.exe' | Remove-Item -Force -ErrorAction SilentlyContinue
 
+$version = (Get-Item (Join-Path $From 'auren.exe')).VersionInfo.ProductVersion
+$size = if (Test-Path $to) { [int]((Get-ChildItem $to -File | Measure-Object Length -Sum).Sum / 1KB) } else { 0 }
 $icon = "$exe,0"
 $open = "`"$exe`" `"%1`""
 Set-Key "$classes\AurenHTML" @{ '' = 'Auren Document' }
@@ -85,11 +91,11 @@ Set-Key $registered @{ Auren = 'Software\Clients\StartMenuInternet\Auren\Capabil
 Set-Key $path @{ '' = $exe; Path = $to }
 Set-Key $entry @{
     DisplayName     = 'Auren'
-    DisplayVersion  = (Get-Item $exe).VersionInfo.ProductVersion
+    DisplayVersion  = $version
     DisplayIcon     = $icon
     Publisher       = 'Auren (not signed)'
     InstallLocation = $to
-    EstimatedSize   = [int]((Get-ChildItem $to -File | Measure-Object Length -Sum).Sum / 1KB)
+    EstimatedSize   = $size
     UninstallString = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$to\install.ps1`" -Uninstall"
     NoModify        = 1
     NoRepair        = 1
@@ -100,7 +106,8 @@ $shortcut.TargetPath = $exe
 $shortcut.WorkingDirectory = $to
 $shortcut.IconLocation = $icon
 $shortcut.Description = 'Auren, a web browser'
+if ($WhatIfPreference) { return "Nothing was changed. Auren $version would be installed in $to." }
 $shortcut.Save()
 Send-Change
-"Auren $((Get-Item $exe).VersionInfo.ProductVersion) is installed in $to."
+"Auren $version is installed in $to."
 'To make it your browser: Settings, Apps, Default apps, Auren, Set default.'
