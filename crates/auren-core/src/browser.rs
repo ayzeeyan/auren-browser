@@ -242,7 +242,8 @@ impl Browser {
     pub fn duplicates(&self) -> Vec<TabId> {
         let workspace = self.workspace();
         let active = self.active_tab();
-        let mut seen: Vec<&str> = vec![active.location().url()];
+        // Beside a private tab the ordinary one is no copy: it is the one that is kept.
+        let mut seen: Vec<&str> = if active.private() { Vec::new() } else { vec![active.location().url()] };
         let mut out = Vec::new();
         for tab in workspace.tabs.iter().filter(|tab| tab.location().is_web() && tab.id() != active.id()) {
             let url = tab.location().url();

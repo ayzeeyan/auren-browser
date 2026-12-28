@@ -86,6 +86,18 @@ fn duplicates_leave_the_active_tab_and_what_was_put_somewhere() {
     assert_eq!(b.duplicates(), [first, again]);
     b.select_tab(other).unwrap();
     assert_eq!(b.duplicates(), [first, again, active]);
+
+    // An ordinary tab is not the copy of a private one, which will be gone.
+    let mut b = Browser::default();
+    let kept = b.open_tab(at("https://a.example"));
+    let private = b.open_private_tab();
+    b.navigate(private, at("https://a.example")).unwrap();
+    assert_eq!(b.active(), private);
+    assert!(b.duplicates().is_empty());
+    let copy = b.open_tab(at("https://a.example"));
+    b.select_tab(private).unwrap();
+    assert_eq!(b.duplicates(), [copy], "one of the two ordinary ones is");
+    assert!(b.tab(kept).is_some());
 }
 
 #[test]
