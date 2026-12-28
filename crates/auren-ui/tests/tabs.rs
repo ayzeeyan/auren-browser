@@ -236,6 +236,7 @@ fn closing_with_the_keyboard_goes_on_to_the_row_beside() {
 #[test]
 fn a_folded_tab_shows_its_wing_to_the_keyboard_too() {
     let (mut rt, t) = folded();
+    rt.window_focus(true);
     focus(&mut rt, &format!("tab-{}", t[2].get()));
     rest(&mut rt);
     assert!(rt.find(&wing(t[2], "close")).is_some() && rt.find("tab-name").is_some());
