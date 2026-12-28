@@ -90,6 +90,52 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// One step up or down from where something is, for moving it without a pointer. In and out of a group is a
+    /// step of its own.
+    pub fn nudge(&self, cargo: &Cargo, down: bool) -> Option<Place> {
+        let carried = |tab: &Tab| match cargo {
+            Cargo::Tabs(ids) => ids.contains(&tab.id()),
+            Cargo::Group(id) => tab.group == Some(*id),
+        };
+        let pinned = &self.tabs[..self.pinned_len()];
+        if let Some(first) = pinned.iter().position(carried) {
+            let last = pinned.iter().rposition(carried)?;
+            let next = if down { last + 1 } else { first.checked_sub(1)? };
+            let before = pinned.get(next + usize::from(down)).map(Tab::id);
+            let place = Place { workspace: self.id, section: Section::Pinned, before };
+            return pinned.get(next).map(|_| place);
+        }
+        let rows = self.rows();
+        let of = |row: &Row| match row {
+            Row::Group(group) => Some(group.id),
+            Row::Tab(tab) => tab.group,
+        };
+        let moves = |row: &Row| match (row, cargo) {
+            (Row::Group(group), Cargo::Group(id)) => group.id == *id,
+            (Row::Group(_), _) => false,
+            (Row::Tab(tab), _) => carried(tab),
+        };
+        let (first, last) = (rows.iter().position(moves)?, rows.iter().rposition(moves)?);
+        let own = of(&rows[if down { last } else { first }]);
+        if down && matches!(cargo, Cargo::Tabs(_)) && own.is_some() && rows.get(last + 1).and_then(of) != own {
+            return Some(self.landing(cargo, last, 2.0));
+        }
+        let next = if down { last + 1 } else { first.checked_sub(1)? };
+        let over = rows.get(next)?;
+        let (row, part) = match (cargo, of(over)) {
+            // Past all of another group.
+            (Cargo::Group(_), Some(id)) => {
+                let other = |row: &Row| of(row) == Some(id);
+                (if down { rows.iter().rposition(other)? } else { rows.iter().position(other)? }, f32::from(down))
+            }
+            (Cargo::Tabs(_), Some(id)) if !down && matches!(over, Row::Tab(_)) => (next, f32::from(own != Some(id))),
+            _ => (next, f32::from(down)),
+        };
+        Some(self.landing(cargo, row, part))
+    }
+}
+
 impl Browser {
     /// Puts tabs or a group down in one step, in the order they were in. Nothing changes if any of them, or
     /// the place, is gone. A group is not put into another one or among the pinned tabs.

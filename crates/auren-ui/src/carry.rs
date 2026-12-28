@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use auren_core::{Cargo, GroupId, Place, Row, Section, Tab, TabId, Workspace};
-use rune::{DragPayload, El, PayloadDragOutcome, PayloadHover, PointerEvent, Tx, el, row, text};
+use rune::{DragPayload, El, Key, KeyEvent, Mods, PayloadDragOutcome, PayloadHover, PointerEvent, Tx, el, row, text};
 
 use crate::command::Command;
 use crate::glyph::{Glyph, glyph};
@@ -54,11 +54,42 @@ impl Carry {
 
 /// Lets a tab be carried, and all that are chosen with it.
 pub fn tab(item: El, id: TabId, t: &Theme) -> El {
-    source(item, t, move |s| {
-        let several = s.chosen.contains(&id) && s.chosen.len() > 1;
-        Cargo::Tabs(if several { s.chosen.iter().copied().collect() } else { vec![id] })
-    })
+    source(item, t, move |s| with(s, id))
 }
+
+/// A tab, and all that are chosen if it is one of them.
+pub fn with(s: &Shell, id: TabId) -> Cargo {
+    let several = s.chosen.contains(&id) && s.chosen.len() > 1;
+    Cargo::Tabs(if several { s.chosen.iter().copied().collect() } else { vec![id] })
+}
+
+/// Alt, Shift and an arrow move it a step, and Ctrl Z takes the last move back.
+pub fn key(s: &mut Shell, cargo: Cargo, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let down = match event.key {
+        Key::Up | Key::Left => false,
+        Key::Down | Key::Right => true,
+        Key::Text(ref z) if event.mods == CTRL && z.eq_ignore_ascii_case("z") && s.undo.is_some() => {
+            s.run(Command::Undo, tx);
+            return true;
+        }
+        _ => return false,
+    };
+    if !(event.mods.alt && event.mods.shift) {
+        return false;
+    }
+    if let Some(place) = s.browser.workspace().nudge(&cargo, down) {
+        let lead = match &cargo {
+            Cargo::Tabs(ids) => ids.first().map(|id| format!("tab-{}", id.get())),
+            Cargo::Group(id) => Some(format!("group-{}", id.get())),
+        };
+        s.run(Command::Put(cargo, place), tx);
+        lead.into_iter().for_each(|key| tx.scroll_into_view(key));
+        tx.animated();
+    }
+    true
+}
+
+const CTRL: Mods = Mods { cmd: true, ..Mods::NONE };
 
 pub fn group(item: El, id: GroupId, t: &Theme) -> El {
     source(item, t, move |_| Cargo::Group(id))

@@ -5,7 +5,7 @@ mod common;
 use auren_core::{Cargo, Place, Section, TabId};
 use auren_ui::{Command, Shell};
 use common::*;
-use rune::Runtime;
+use rune::{Key, Mods, Runtime};
 
 /// The tabs of the workspace in view by their numbers, with a bar after the pinned ones and a mark on grouped ones.
 fn order(rt: &Runtime<Shell>, tabs: &[TabId]) -> String {
@@ -48,7 +48,7 @@ fn let_go(rt: &mut Runtime<Shell>, to: &str, by: f32) {
 fn nothing_moves_until_it_is_let_go() {
     let (mut rt, t) = with_tabs(5);
     drive(&mut rt, Command::NewGroup(t[1]));
-    plain(&mut rt, rune::Key::Escape);
+    plain(&mut rt, Key::Escape);
     let group = rt.state.browser().tab(t[1]).unwrap().group();
     drive(&mut rt, Command::SetGroup(t[2], group));
     let before = rt.state.browser().clone();
@@ -60,7 +60,7 @@ fn nothing_moves_until_it_is_let_go() {
     assert_eq!(*rt.state.browser(), before);
     over(&mut rt, &tab(t[0]), -9.0);
     assert_eq!(*rt.state.browser(), before);
-    plain(&mut rt, rune::Key::Escape);
+    plain(&mut rt, Key::Escape);
     rt.pointer_up(60.0, 300.0);
     rest(&mut rt);
     assert_eq!(*rt.state.browser(), before, "Escape gives it up");
@@ -121,7 +121,7 @@ fn a_tab_that_closes_on_the_way_moves_nothing() {
 fn a_group_is_carried_whole_and_a_folded_one_takes_tabs_in() {
     let (mut rt, t) = with_tabs(5);
     drive(&mut rt, Command::NewGroup(t[1]));
-    plain(&mut rt, rune::Key::Escape);
+    plain(&mut rt, Key::Escape);
     let id = rt.state.browser().tab(t[1]).unwrap().group().unwrap();
     let group = format!("group-{}", id.get());
     carry(&mut rt, &group, &tab(t[3]), 9.0);
@@ -133,6 +133,28 @@ fn a_group_is_carried_whole_and_a_folded_one_takes_tabs_in() {
     assert!(rt.find("carry-line").is_none(), "the group itself is lit");
     let_go(&mut rt, &group, 0.0);
     assert_eq!(order(&rt, &t), "| 2 3 1' 0' 4");
+}
+
+#[test]
+fn the_keyboard_moves_what_the_pointer_can() {
+    let (mut rt, t) = with_tabs(4);
+    drive(&mut rt, Command::NewGroup(t[1]));
+    plain(&mut rt, Key::Escape);
+    drive(&mut rt, Command::SetPinned(t[0], true));
+    drive(&mut rt, Command::SetPinned(t[3], true));
+    assert_eq!(order(&rt, &t), "0 3 | 1' 2");
+    let step = |rt: &mut Runtime<Shell>, what: &str, key| {
+        focus(rt, what);
+        press(rt, key, Mods { alt: true, shift: true, ..Mods::NONE });
+        assert_eq!(rt.presented_focus_key(), Some(what), "it keeps the keyboard");
+        order(rt, &t)
+    };
+    assert_eq!(step(&mut rt, &tab(t[0]), Key::Right), "3 0 | 1' 2");
+    let group = format!("group-{}", rt.state.browser().tab(t[1]).unwrap().group().unwrap().get());
+    assert_eq!(step(&mut rt, &group, Key::Down), "3 0 | 2 1'");
+    assert_eq!(step(&mut rt, &tab(t[2]), Key::Down), "3 0 | 2' 1'");
+    press(&mut rt, Key::Text("z".into()), Mods { cmd: true, ..Mods::NONE });
+    assert_eq!(order(&rt, &t), "3 0 | 2 1'");
 }
 
 #[test]

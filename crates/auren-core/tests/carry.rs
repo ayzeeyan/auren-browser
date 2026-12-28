@@ -192,3 +192,37 @@ fn a_group_lands_beside_another_never_in_it() {
         assert_eq!(here(&b, &t), still, "onto itself");
     }
 }
+
+#[test]
+fn steps_go_in_and_out_of_groups_and_stop_at_the_ends() {
+    let (mut b, t, group) = full();
+    let walk = |b: &mut Browser, cargo: &Cargo, down| {
+        let mut seen = Vec::new();
+        while let Some(place) = b.workspace().nudge(cargo, down) {
+            b.put(cargo, place).unwrap();
+            seen.push(here(b, &t).split_once("| ").unwrap().1.to_owned());
+            assert!(seen.len() < 20, "it never ends: {seen:?}");
+        }
+        seen
+    };
+    let six = Cargo::Tabs(vec![t[6]]);
+    let up = walk(&mut b, &six, false);
+    let steps = ["2 [G] 3' 4' 6 5", "2 [G] 3' 4' 6' 5", "2 [G] 3' 6' 4' 5", "2 [G] 6' 3' 4' 5"];
+    assert_eq!(up[..4], steps);
+    assert_eq!(up[4..], ["2 6 [G] 3' 4' 5", "6 2 [G] 3' 4' 5"]);
+    let mut down = walk(&mut b, &six, true);
+    assert_eq!(down.pop().unwrap(), "2 [G] 3' 4' 5 6");
+    down.reverse();
+    assert_eq!(down, up[..5], "and the same way back");
+
+    let whole = Cargo::Group(group);
+    assert_eq!(walk(&mut b, &whole, true), ["2 5 [G] 3' 4' 6", "2 5 6 [G] 3' 4'"]);
+    assert_eq!(walk(&mut b, &whole, false).len(), 3);
+    let other = b.new_group(t[5]).unwrap();
+    b.rename_group(other, "H").unwrap();
+    b.set_group(t[6], Some(other)).unwrap();
+    assert_eq!(walk(&mut b, &whole, true), ["2 [G] 3' 4' [H] 5' 6'", "2 [H] 5' 6' [G] 3' 4'"]);
+    let pin = Cargo::Tabs(vec![t[0]]);
+    assert_eq!(walk(&mut b, &pin, true).len(), 1);
+    assert_eq!(walk(&mut b, &pin, false).len(), 1);
+}

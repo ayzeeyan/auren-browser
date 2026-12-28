@@ -1,6 +1,8 @@
 //! Workspaces and tabs.
 
-use auren_core::{Group, InternalPage, Load, Motion, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace};
+use auren_core::{
+    Cargo, Group, InternalPage, Load, Motion, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace,
+};
 use rune::{
     Color, Cursor, Drag, El, Key, KeyEvent, Mods, Phase, PointerPress, ScrollSpec, Side, Spring, SurfaceFit, TextEdit,
     Transition, Tx, col, el, row, spacer, text,
@@ -324,7 +326,8 @@ fn group_row(s: &Shell, group: &Group, workspace: &Workspace, open: bool, t: &Th
         .transition(Transition::opacity())
         .child(chip)
         .child(text(group.name()).key("name").font(GROUP).color(t.text).grow(1.0).truncate().opacity(shown(open)));
-    let row = carry::group(row, id, t);
+    let row = carry::group(row, id, t)
+        .on_key(move |s: &mut Shell, key: &KeyEvent, tx: &mut Tx| carry::key(s, Cargo::Group(id), key, tx));
     let row = if s.carry.has_group(id) { row.opacity(carry::GONE) } else { row };
     let row = if s.carry.enters(group) { row.fill(ink.alpha(0.18)).border(1.0, ink) } else { row };
     if !open {
@@ -468,17 +471,7 @@ fn tab_key(s: &mut Shell, id: TabId, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::ContextMenu => s.open_menu_at_tab(id, tx),
         Key::Function(10) if event.mods.shift => s.open_menu_at_tab(id, tx),
-        Key::Up | Key::Down if event.mods.alt && event.mods.shift && !pinned => {
-            let rows = s.browser.workspace().rows();
-            let Some(at) = rows.iter().position(|row| matches!(row, Row::Tab(tab) if tab.id() == id)) else {
-                return false;
-            };
-            let to = if event.key == Key::Up { at.saturating_sub(1) } else { (at + 1).min(rows.len() - 1) };
-            let (index, group) = s.browser.workspace().tab_place(id, to);
-            s.browser.place_tab(id, index, group).ok();
-            s.changed(tx);
-        }
-        _ => return false,
+        _ => return carry::key(s, carry::with(s, id), event, tx),
     }
     true
 }
