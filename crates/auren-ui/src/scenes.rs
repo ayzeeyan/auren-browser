@@ -55,12 +55,12 @@ pub const SCENES: &[Scene] = &[
     }),
     ("palette", |s| {
         sample(s);
-        s.overlay = Some(Overlay::Finder(Box::new(Finder::palette())));
+        s.overlay = Some(Overlay::Finder(Box::new(Finder::palette(None))));
     }),
     ("palette-light", |s| {
         sample(s);
         light(s);
-        s.overlay = Some(Overlay::Finder(Box::new(Finder::palette())));
+        s.overlay = Some(Overlay::Finder(Box::new(Finder::palette(None))));
     }),
     ("menu", |s| {
         sample(s);

@@ -619,11 +619,13 @@ fn a_move_is_taken_back_whole_whoever_asked_for_it() {
     drive(&mut rt, Command::Undo);
     assert_eq!(order(&rt, &t), before);
 
-    // One that stays in sight says nothing, and is taken back all the same.
+    // One that stays in sight says nothing, and is taken back all the same, also from the palette.
     drive(&mut rt, Command::SetPinned(t[3], true));
     assert_eq!(order(&rt, &t), "3 | 0 1 2 4");
     assert!(rt.find("note").is_none());
-    drive(&mut rt, Command::Undo);
+    drive(&mut rt, Command::OpenPalette);
+    type_text(&mut rt, "undo");
+    plain(&mut rt, Key::Enter);
     assert_eq!(order(&rt, &t), before);
 
     let place = Place { workspace: home, section: Section::Loose, before: Some(t[1]) };

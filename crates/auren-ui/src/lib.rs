@@ -1400,7 +1400,8 @@ impl Shell {
                 tx.focus(FINDER_INPUT, false);
             }
             Command::OpenPalette => {
-                self.overlay = Some(Overlay::Finder(Box::new(Finder::palette())));
+                let undo = self.undo.as_ref().map(Undo::says);
+                self.overlay = Some(Overlay::Finder(Box::new(Finder::palette(undo))));
                 tx.motion(motion::SNAP);
                 tx.focus(FINDER_INPUT, false);
             }

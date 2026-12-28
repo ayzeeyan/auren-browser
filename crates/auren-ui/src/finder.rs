@@ -25,6 +25,8 @@ pub struct Finder {
     seen: String,
     /// Tabs in the order they were last used, for switching.
     recent: Vec<TabId>,
+    /// What can be taken back, in words.
+    undo: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -44,28 +46,30 @@ impl Finder {
         let url = if current.is_new_tab() { "" } else { current.url() };
         let mut edit = TextEdit::new(url);
         edit.set_selection(0, url.len());
-        Self { mode: FinderMode::Address, edit, selected: None, seen: url.to_owned(), recent: Vec::new() }
+        Self { mode: FinderMode::Address, edit, selected: None, seen: url.to_owned(), ..Self::palette(None) }
     }
 
     /// The address field already holding what was typed.
     pub fn typed(text: &str) -> Self {
         let mut edit = TextEdit::new(text);
         edit.set_selection(text.len(), text.len());
-        Self { mode: FinderMode::Address, edit, selected: Some(0), seen: text.to_owned(), recent: Vec::new() }
+        Self { mode: FinderMode::Address, edit, selected: Some(0), seen: text.to_owned(), ..Self::palette(None) }
     }
 
-    pub fn palette() -> Self {
+    /// Commands, of which one takes back what `undo` says.
+    pub fn palette(undo: Option<String>) -> Self {
         Self {
             mode: FinderMode::Palette,
             edit: TextEdit::new(""),
             selected: Some(0),
             seen: String::new(),
             recent: Vec::new(),
+            undo,
         }
     }
 
     pub fn switch(recent: Vec<TabId>) -> Self {
-        Self { mode: FinderMode::Switch, recent, ..Self::palette() }
+        Self { mode: FinderMode::Switch, recent, ..Self::palette(None) }
     }
 
     /// The tab that is chosen, if tabs are being switched between.
@@ -111,7 +115,7 @@ impl Finder {
         };
         match self.mode {
             FinderMode::Address => address_offers(&self.edit.text, &query, self.selected.is_none(), browser),
-            FinderMode::Palette => palette_offers(&query, browser),
+            FinderMode::Palette => palette_offers(&query, self.undo.as_deref(), browser),
             FinderMode::Switch => switch_offers(&query, &self.recent, browser),
         }
     }
@@ -212,7 +216,7 @@ fn switch_offers(query: &str, recent: &[TabId], browser: &Browser) -> Vec<Offer>
     offers
 }
 
-fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
+fn palette_offers(query: &str, undo: Option<&str>, browser: &Browser) -> Vec<Offer> {
     let active = browser.active();
     let workspace = browser.workspace();
     let offer = |icon, title: &str, detail: &str, command| Offer {
@@ -228,6 +232,7 @@ fn palette_offers(query: &str, browser: &Browser) -> Vec<Offer> {
         offer(Glyph::Close, "Close tab", "", Command::CloseActiveTab),
         offer(Glyph::Page, "Duplicate tab", "", Command::Duplicate(active)),
     ];
+    all.extend(undo.map(|what| offer(Glyph::Back, &format!("Undo: {what}"), "", Command::Undo)));
     all.push(offer(Glyph::Globe, "Paste and go", "Ctrl Shift V in the address", Command::PasteAndGo));
     match browser.duplicates().len() {
         0 => {}

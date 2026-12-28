@@ -43,7 +43,7 @@ pub enum Undo {
 }
 
 impl Undo {
-    fn says(&self) -> String {
+    pub fn says(&self) -> String {
         match self {
             Self::Hidden(_) => "Hidden on this site from now on".to_owned(),
             Self::Moved(what, ..) => what.clone(),
