@@ -1,8 +1,6 @@
 //! Workspaces and tabs.
 
-use auren_core::{
-    Group, GroupId, InternalPage, Load, Motion, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace,
-};
+use auren_core::{Group, InternalPage, Load, Motion, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace};
 use rune::{
     Color, Cursor, Drag, El, Key, KeyEvent, Mods, Phase, PointerPress, ScrollSpec, Side, Spring, SurfaceFit, TextEdit,
     Transition, Tx, col, el, row, spacer, text,
@@ -17,7 +15,7 @@ use crate::theme::{
     STRONG, TAB, TAB_ON, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
 };
 use crate::widgets::{field, glass, hairline, icon_button, panel, row_button, runs, sheen};
-use crate::{Named, SELECT, Shell, TabDrag, closing, toolbar, wing};
+use crate::{Named, SELECT, Shell, carry, closing, toolbar, wing};
 
 pub fn width(prefs: &Preferences) -> f32 {
     match prefs.sidebar() {
@@ -92,8 +90,8 @@ pub fn floating(s: &Shell, height: f32, t: &Theme) -> El {
 }
 
 /// Kept clear under the last row of a group: within its pane, and then below it.
-const FOOT: f32 = 5.0;
-const APART: f32 = 4.0;
+pub(crate) const FOOT: f32 = 5.0;
+pub(crate) const APART: f32 = 4.0;
 
 /// Where each row of the list begins, and where the next one would.
 pub(crate) fn tops(s: &Shell, rows: &[Row]) -> Vec<f32> {
@@ -116,15 +114,8 @@ fn ends_group(rows: &[Row], i: usize, row: &Row) -> bool {
     of(row).is_some() && rows.get(i + 1).is_none_or(|next| matches!(next, Row::Group(_)) || of(next) != of(row))
 }
 
-/// The row that a row picked up at `from` now lies on.
-fn row_under(tops: &[f32], from: usize, by: f32) -> usize {
-    let at = tops[from.min(tops.len() - 1)] + by;
-    let last = tops.len().saturating_sub(2);
-    (0..=last).min_by(|a, b| (tops[*a] - at).abs().total_cmp(&(tops[*b] - at).abs())).unwrap_or(0)
-}
-
 /// How far a group's tabs stand in from its edges.
-const INDENT: f32 = 5.0;
+pub(crate) const INDENT: f32 = 5.0;
 /// Strength of the names of tabs that are not selected, and of those whose pages are not loaded.
 const QUIET: f32 = 0.86;
 const ASLEEP: f32 = 0.62;
@@ -209,6 +200,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         let line = if i == 0 && tops[0] > 0.0 { line.mt(tops[0]) } else { line };
         tabs = tabs.child(if below > 0.0 { line.mb(below) } else { line });
     }
+    tabs = tabs.children(carry::line(s, &rows, &tops, t)).child(carry::over_list(tops[rows.len()]));
 
     col()
         .key("sidebar")
@@ -328,11 +320,13 @@ fn group_row(s: &Shell, group: &Group, workspace: &Workspace, open: bool, t: &Th
         .on_secondary_press(move |s: &mut Shell, at: PointerPress, tx: &mut Tx| {
             s.open_menu(MenuKind::Group(id), [at.x, at.y], tx);
         })
-        .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_group(s, id, d, tx))
         .focus_ring(1.5, -1.5, t.accent)
         .transition(Transition::opacity())
         .child(chip)
         .child(text(group.name()).key("name").font(GROUP).color(t.text).grow(1.0).truncate().opacity(shown(open)));
+    let row = carry::group(row, id, t);
+    let row = if s.carry.has_group(id) { row.opacity(carry::GONE) } else { row };
+    let row = if s.carry.enters(group) { row.fill(ink.alpha(0.18)).border(1.0, ink) } else { row };
     if !open {
         return row.help(group.name()).help_side(Side::Right);
     }
@@ -350,43 +344,6 @@ fn group_row(s: &Shell, group: &Group, workspace: &Workspace, open: bool, t: &Th
         )
 }
 
-/// Moves a whole group past the other tabs and groups; Escape puts it back.
-fn drag_group(s: &mut Shell, id: GroupId, d: &mut Drag, tx: &mut Tx) {
-    let line = |s: &Shell| {
-        s.browser.workspace().rows().iter().position(|row| matches!(row, Row::Group(group) if group.id() == id))
-    };
-    match d.phase {
-        Phase::Down => {
-            let was = s.browser.arrangement();
-            s.tab_drag = line(s).map(|from| TabDrag {
-                from,
-                start: d.window_point(),
-                was,
-                tops: tops(s, &s.browser.workspace().rows()),
-            });
-        }
-        Phase::Move => {
-            let Some(drag) = &s.tab_drag else { return };
-            let to = row_under(&drag.tops, drag.from, d.window_point()[1] - drag.start[1]);
-            let before = s.browser.arrangement();
-            let index = s.browser.workspace().group_place(id, to);
-            s.browser.move_group(id, index).ok();
-            if s.browser.arrangement() != before {
-                tx.animated();
-            }
-        }
-        Phase::Up => end_drag(s, d, tx),
-    }
-}
-
-fn end_drag(s: &mut Shell, d: &Drag, tx: &mut Tx) {
-    let Some(drag) = s.tab_drag.take() else { return };
-    if d.cancelled() {
-        s.browser.rearrange(drag.was);
-    }
-    s.changed(tx);
-}
-
 /// Pinned tabs, as a grid of site icons. A folded sidebar stacks them.
 fn tiles(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> Option<El> {
     let pinned: Vec<&Tab> = workspace.tabs().iter().filter(|tab| tab.pinned()).collect();
@@ -395,7 +352,7 @@ fn tiles(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> Option<El> 
     }
     let across = if open { TILES } else { 1 };
     let grid = col().key("pinned").role("tablist").label("Pinned tabs").w_full().gap(TILE_GAP).pb(10.0);
-    Some(grid.children(pinned.chunks(across).enumerate().map(|(i, line)| {
+    let grid = grid.children(pinned.chunks(across).enumerate().map(|(i, line)| {
         let row = row()
             .key(format!("line-{i}"))
             .w_full()
@@ -403,7 +360,12 @@ fn tiles(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> Option<El> 
             .children(line.iter().map(|tab| tile(tab, s, open, t)));
         // Empty places keep the last row's tiles the size of the others.
         row.children((line.len()..across).map(|_| el().grow(1.0).flex_basis(0.0)))
-    })))
+    }));
+    let width = if open { s.browser.prefs.sidebar_width } else { RAIL_W } - 2.0 * GUTTER;
+    Some(
+        grid.children(carry::tile_line(s, across, width, t))
+            .child(carry::over_tiles(across, pinned.len().div_ceil(across))),
+    )
 }
 
 fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
@@ -431,7 +393,6 @@ fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         })
         // Only its page goes. A pin is taken off by its menu, not by a stray press.
         .on_middle_press(runs(Command::PutAway(id)))
-        .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_tab(s, id, d, tx))
         .on_key(move |s: &mut Shell, key: &KeyEvent, tx: &mut Tx| tab_key(s, id, key, tx))
         .child(site_icon(tab, s, active, t));
     let tile = if open {
@@ -443,7 +404,8 @@ fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     } else {
         wing::spread(tile, id).children(sound_sign(tab, s, t))
     };
-    if active { glass(tile, t) } else { tile.fill(t.well) }
+    let tile = if s.carry.has(tab) { tile.opacity(carry::GONE) } else { tile };
+    carry::tab(if active { glass(tile, t) } else { tile.fill(t.well) }, id, t)
 }
 
 /// Mutes a tab that is heard, or lets it be heard again.
@@ -577,7 +539,6 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         .on_secondary_press(move |s: &mut Shell, at: PointerPress, tx: &mut Tx| {
             s.open_menu(MenuKind::Tab(id), [at.x, at.y], tx);
         })
-        .on_drag(move |s: &mut Shell, d: &mut Drag, tx: &mut Tx| drag_tab(s, id, d, tx))
         .on_key(move |s: &mut Shell, key: &KeyEvent, tx: &mut Tx| tab_key(s, id, key, tx))
         .hover_group()
         // Inside, since the list cuts off what reaches out of it.
@@ -589,9 +550,13 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         // Drawn within the group, as the selection is.
         item = item.w(s.browser.prefs.sidebar_width - 2.0 * (GUTTER + INDENT)).ml(INDENT).px(9.0);
     }
+    item = carry::tab(item, id, t);
+    if s.carry.has(tab) {
+        item = item.opacity(carry::GONE);
+    }
     if s.chosen.contains(&id) {
         item = item.fill(t.accent.alpha(0.14)).border(1.0, t.accent.alpha(0.55));
-    } else if active {
+    } else if active || s.carry.under_way() {
         item = item.hover(Color::TRANSPARENT);
     } else if beside {
         item = item.border(1.0, t.hairline);
@@ -609,56 +574,9 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     } else {
         0.0
     };
-    item.child(end.children(close_button(tab, s, t).map(|button| button.group_opacity(close, 1.0))))
-}
-
-/// Rows trade places as the pointer passes them; Escape puts the tab back.
-fn drag_tab(s: &mut Shell, id: TabId, d: &mut Drag, tx: &mut Tx) {
-    let pinned = s.browser.tab(id).is_some_and(|tab| tab.pinned());
-    let index = |s: &Shell| {
-        let workspace = s.browser.workspace();
-        if pinned {
-            workspace.tabs().iter().position(|tab| tab.id() == id)
-        } else {
-            workspace.rows().iter().position(|row| matches!(row, Row::Tab(tab) if tab.id() == id))
-        }
-    };
-    match d.phase {
-        Phase::Down => {
-            let was = s.browser.arrangement();
-            s.tab_drag = index(s).map(|from| TabDrag {
-                from,
-                start: d.window_point(),
-                was,
-                tops: tops(s, &s.browser.workspace().rows()),
-            });
-        }
-        Phase::Move => {
-            let Some(drag) = &s.tab_drag else { return };
-            let [x, y] = d.window_point();
-            let (dx, dy) = (x - drag.start[0], y - drag.start[1]);
-            let to = if pinned && s.browser.prefs.sidebar() != SidebarMode::Compact {
-                let across = (s.browser.prefs.sidebar_width - 2.0 * GUTTER + TILE_GAP) / TILES as f32;
-                drag.from.saturating_add_signed(
-                    (dx / across).round() as isize + (dy / (TILE_H + TILE_GAP)).round() as isize * TILES as isize,
-                )
-            } else if pinned {
-                drag.from.saturating_add_signed((dy / (TILE_H + TILE_GAP)).round() as isize)
-            } else {
-                row_under(&drag.tops, drag.from, dy)
-            };
-            if index(s).is_some_and(|now| now != to) {
-                if pinned {
-                    s.browser.move_tab(id, to).ok();
-                } else {
-                    let (index, group) = s.browser.workspace().tab_place(id, to);
-                    s.browser.place_tab(id, index, group).ok();
-                }
-                tx.animated();
-            }
-        }
-        Phase::Up => end_drag(s, d, tx),
-    }
+    // What something is carried over is a place, not a tab to close.
+    let near = if s.carry.under_way() { close } else { 1.0 };
+    item.child(end.children(close_button(tab, s, t).map(|button| button.group_opacity(close, near))))
 }
 
 fn command_row(label: &'static str, icon: Glyph, command: Command, open: bool, t: &Theme) -> El {

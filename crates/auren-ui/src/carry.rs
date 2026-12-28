@@ -1,0 +1,232 @@
+//! Carrying tabs and groups to another place.
+//!
+//! Rune hands what is carried to whatever it is let go over. Nothing moves before that: on the way there is only a
+//! line where it would go, so giving up needs nothing put back.
+
+use std::rc::Rc;
+
+use auren_core::{Cargo, GroupId, Place, Row, Section, Tab, TabId, Workspace};
+use rune::{DragPayload, El, PayloadDragOutcome, PayloadHover, PointerEvent, Tx, el, row, text};
+
+use crate::command::Command;
+use crate::glyph::{Glyph, glyph};
+use crate::sidebar::{self, FOOT, INDENT, site_icon};
+use crate::theme::{LABEL, ROW_GAP, ROW_H, SMALL, STRONG, TILE_GAP, TILE_H, Theme};
+use crate::widgets::overlay;
+use crate::{SELECT, Shell};
+
+/// Strength of what is being carried, where it still stands.
+pub const GONE: f32 = 0.4;
+
+/// What is on its way, and where it would go.
+#[derive(Default)]
+pub struct Carry {
+    cargo: Option<Cargo>,
+    /// Where on the row it was taken hold of.
+    grip: [f32; 2],
+    aim: Option<Place>,
+}
+
+impl Carry {
+    pub fn under_way(&self) -> bool {
+        self.cargo.is_some()
+    }
+
+    /// Whether a tab is among what is carried.
+    pub fn has(&self, tab: &Tab) -> bool {
+        match &self.cargo {
+            Some(Cargo::Tabs(ids)) => ids.contains(&tab.id()),
+            Some(Cargo::Group(id)) => tab.group() == Some(*id),
+            None => false,
+        }
+    }
+
+    pub fn has_group(&self, id: GroupId) -> bool {
+        self.cargo == Some(Cargo::Group(id))
+    }
+
+    /// Whether it would go into this group, and nowhere in particular in it.
+    pub fn enters(&self, group: &auren_core::Group) -> bool {
+        let into = self.aim.is_some_and(|aim| aim.section == Section::Group(group.id()) && aim.before.is_none());
+        into && group.collapsed()
+    }
+}
+
+/// Lets a tab be carried, and all that are chosen with it.
+pub fn tab(item: El, id: TabId, t: &Theme) -> El {
+    source(item, t, move |s| {
+        let several = s.chosen.contains(&id) && s.chosen.len() > 1;
+        Cargo::Tabs(if several { s.chosen.iter().copied().collect() } else { vec![id] })
+    })
+}
+
+pub fn group(item: El, id: GroupId, t: &Theme) -> El {
+    source(item, t, move |_| Cargo::Group(id))
+}
+
+fn source(item: El, t: &Theme, what: impl Fn(&Shell) -> Cargo + 'static) -> El {
+    let t = *t;
+    item.on_drag_payload(move |s: &Shell| Some(DragPayload::new(what(s))))
+        .on_payload_drag_start(|s: &mut Shell, load: &DragPayload, tx: &mut Tx| {
+            let grip = tx.active_app_drag().map_or([0.0; 2], |drag| drag.grab_offset());
+            s.carry = Carry { cargo: load.downcast_ref().cloned(), grip, aim: None };
+        })
+        .on_payload_drag_end(|s: &mut Shell, _: PayloadDragOutcome, _: &mut Tx| {
+            s.carry = Carry::default();
+            // The press that began it took the keyboard from the page.
+            s.give_back_caret();
+        })
+        .drag_preview(move |s: &Shell| preview(s, &t))
+}
+
+/// Lies over the whole list and takes what is let go there. It lets ordinary presses through.
+pub fn over_list(height: f32) -> El {
+    target("carry-list", |_| true, |s, cargo, at| place(s, cargo, at.y)).h(height)
+}
+
+/// Lies over the pinned tabs, `across` of them side by side.
+pub fn over_tiles(across: usize, lines: usize) -> El {
+    let aim = move |s: &Shell, at: PointerEvent| {
+        let part = |along: f32, size: f32| ((along + TILE_GAP / 2.0) / size).max(0.0);
+        let line = part(at.y, TILE_H + TILE_GAP);
+        // Past the middle of a tile is behind it.
+        let slot = if across > 1 {
+            line.floor() as usize * across + (part(at.x, (at.w + TILE_GAP) / across as f32) + 0.5) as usize
+        } else {
+            (line + 0.5) as usize
+        };
+        let workspace = s.browser.workspace();
+        let before = workspace.tabs().iter().filter(|tab| tab.pinned()).nth(slot).map(Tab::id);
+        Place { workspace: workspace.id(), section: Section::Pinned, before }
+    };
+    target("carry-tiles", |cargo| matches!(cargo, Cargo::Tabs(_)), move |s, _, at| aim(s, at))
+        .h(lines as f32 * (TILE_H + TILE_GAP))
+}
+
+fn target(key: &str, takes: fn(&Cargo) -> bool, aim: impl Fn(&Shell, &Cargo, PointerEvent) -> Place + 'static) -> El {
+    let aim = Rc::new(aim);
+    let to = Rc::clone(&aim);
+    el().key(key)
+        .absolute(0.0, 0.0)
+        .w_full()
+        .accepts_payload(move |_: &Shell, load: &DragPayload| load.downcast_ref().is_some_and(takes))
+        .on_payload_hover(move |s: &mut Shell, hover: &PayloadHover, tx: &mut Tx| {
+            let aim = hover.downcast_ref().zip(hover.point()).map(|(cargo, at)| aim(s, cargo, at));
+            if s.carry.aim == aim { tx.live_only() } else { s.carry.aim = aim }
+        })
+        .on_payload_drop_as(move |s: &mut Shell, cargo: &Cargo, at: PointerEvent, tx: &mut Tx| {
+            let place = to(s, cargo, at);
+            s.run(Command::Put(cargo.clone(), place), tx);
+            tx.animated();
+        })
+}
+
+/// The place `y` down the list.
+fn place(s: &Shell, cargo: &Cargo, y: f32) -> Place {
+    let workspace = s.browser.workspace();
+    let tops = sidebar::tops(s, &workspace.rows());
+    let row = tops.iter().skip(1).take_while(|top| y >= **top).count();
+    let down = y - tops[row.min(tops.len() - 1)];
+    // The pane of a group reaches a little below its last row.
+    let part = if down > ROW_H + FOOT { 2.0 } else { (down / ROW_H).clamp(0.0, 1.0) };
+    workspace.landing(cargo, row, part)
+}
+
+/// The line where it would go, drawn in the list.
+pub fn line(s: &Shell, rows: &[Row], tops: &[f32], t: &Theme) -> Option<El> {
+    let aim = s.carry.aim.filter(|aim| aim.workspace == s.browser.workspace().id())?;
+    let (y, inset) = line_at(s.browser.workspace(), rows, tops, aim)?;
+    let line = el().w_full().h(2.0).radius(1.0).fill(t.accent);
+    let above = el().key("above").w_full().animated_height(y - 1.0, SELECT).shrink_by(0.0);
+    let track = rune::col().key("carry-line").absolute(0.0, 0.0).w_full().px(inset);
+    Some(track.child(above).child(line).inert())
+}
+
+/// The same between two pinned tabs, upright where they stand side by side.
+pub fn tile_line(s: &Shell, across: usize, width: f32, t: &Theme) -> Option<El> {
+    let aim = s.carry.aim.filter(|aim| aim.section == Section::Pinned)?;
+    let pinned: Vec<TabId> = s.browser.workspace().tabs().iter().filter(|tab| tab.pinned()).map(Tab::id).collect();
+    let slot = aim.before.and_then(|id| pinned.iter().position(|other| *other == id)).unwrap_or(pinned.len());
+    let line = el().key("carry-line").radius(1.0).fill(t.accent).inert();
+    if across == 1 {
+        let y = (slot as f32 * (TILE_H + TILE_GAP) - TILE_GAP / 2.0 - 1.0).max(0.0);
+        return Some(line.absolute(2.0, y).w_full().pr(4.0).h(2.0));
+    }
+    // Behind the last of a line rather than in front of the next.
+    let (down, along) = if slot > 0 && slot.is_multiple_of(across) && slot == pinned.len() {
+        (slot / across - 1, across)
+    } else {
+        (slot / across, slot % across)
+    };
+    let x = along as f32 * (width + TILE_GAP) / across as f32 - TILE_GAP / 2.0 - 1.0;
+    let y = down as f32 * (TILE_H + TILE_GAP) + 6.0;
+    Some(line.absolute(x.clamp(0.0, width - 2.0), y).w(2.0).h(TILE_H - 12.0))
+}
+
+/// How far down the list that line is, and how far in from its edges. A folded group has no room for one.
+fn line_at(workspace: &Workspace, rows: &[Row], tops: &[f32], aim: Place) -> Option<(f32, f32)> {
+    let of = |row: &Row| match row {
+        Row::Group(group) => Some(group.id()),
+        Row::Tab(tab) => tab.group(),
+    };
+    let row = aim.before.and_then(|id| rows.iter().position(|row| matches!(row, Row::Tab(tab) if tab.id() == id)));
+    match aim.section {
+        Section::Pinned => None,
+        Section::Group(id) => {
+            let last = rows.iter().rposition(|row| of(row) == Some(id))?;
+            if row.is_none() && workspace.group(id)?.collapsed() {
+                return None;
+            }
+            let y = row.map_or(tops[last] + ROW_H + ROW_GAP / 2.0, |row| tops[row] - ROW_GAP / 2.0);
+            Some((y, INDENT + 4.0))
+        }
+        Section::Loose => {
+            // In front of a tab in a group is in front of the group.
+            let group = aim.before.and_then(|id| workspace.tabs().iter().find(|tab| tab.id() == id)?.group());
+            let head = group.and_then(|id| rows.iter().position(|row| of(row) == Some(id)));
+            let row = head.or(row).unwrap_or(rows.len());
+            let gap = if row > 0 && of(&rows[row - 1]).is_some() { ROW_GAP + sidebar::APART } else { ROW_GAP };
+            Some(((tops[row] - gap / 2.0).max(1.0), 2.0))
+        }
+    }
+}
+
+/// What follows the pointer. It hangs below it, clear of the line.
+fn preview(s: &Shell, t: &Theme) -> El {
+    let Some(cargo) = &s.carry.cargo else { return el() };
+    let [x, y] = s.carry.grip;
+    let (icon, name, count) = match cargo {
+        Cargo::Group(id) => {
+            let Some(group) = s.browser.workspaces().iter().find_map(|w| w.group(*id)) else { return el() };
+            let ink = t.workspace(group.accent());
+            let count = s.browser.workspaces().iter().map(|w| w.members(*id).count()).sum();
+            (glyph(Glyph::Folder, ink), group.name().to_owned(), count)
+        }
+        Cargo::Tabs(ids) => {
+            let Some(tab) = ids.first().and_then(|id| s.browser.tab(*id)) else { return el() };
+            (site_icon(tab, s, true, t), tab.title().to_owned(), ids.len())
+        }
+    };
+    let badge = (count > 1).then(|| {
+        let number = text(count.to_string()).font(SMALL).color(t.stage);
+        row().h(18.0).min_w(18.0).px(5.0).center().radius(9.0).fill(t.accent).shrink_by(0.0).child(number)
+    });
+    let what = s.carry.aim.map(|aim| text(verb(aim)).font(SMALL).color(t.accent).shrink_by(0.0));
+    let card = row()
+        .role("status")
+        .h(32.0)
+        .max_w(260.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .child(icon)
+        .child(text(name).font(if count > 1 { STRONG } else { LABEL }).color(t.text).shrink().min_w(0.0).truncate())
+        .children(badge)
+        .children(what);
+    row().pl(x + 14.0).pt(y + 12.0).child(overlay(t).key("carry-card").radius(10.0).child(card))
+}
+
+/// What letting go would do, in a word.
+fn verb(aim: Place) -> &'static str {
+    if aim.section == Section::Pinned { "Pin" } else { "Move" }
+}

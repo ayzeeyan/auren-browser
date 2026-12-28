@@ -141,7 +141,7 @@ impl Wing {
 
 /// The wing, and the name beyond it. `keyboard` tells whether Auren's own window has the keyboard.
 pub fn view(s: &Shell, keyboard: bool, t: &Theme) -> Vec<El> {
-    let compact = s.browser.prefs.sidebar() == SidebarMode::Compact && s.overlay.is_none() && s.tab_drag.is_none();
+    let compact = s.browser.prefs.sidebar() == SidebarMode::Compact && s.overlay.is_none() && !s.carry.under_way();
     // The icon keeps its focus while the page has the keyboard.
     let pointed = s.wing.icon != Contact::None || s.wing.wing != Contact::None || s.wing.by_touch;
     let compact = compact && (pointed || keyboard);

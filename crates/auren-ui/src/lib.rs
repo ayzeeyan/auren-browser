@@ -1,5 +1,6 @@
 //! Auren's native interface: draws [`auren_core::Browser`] with Rune and turns input into commands.
 
+mod carry;
 mod closing;
 mod command;
 mod engine;
@@ -25,10 +26,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
-    Arrangement, Browser, Cargo, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Place,
-    Portable, Power, Preferences, Quality, Rest as Due, Reveal, SearchEngine, Section, SessionFile, SidebarMode,
-    Signals, Step, Tab, TabId, Taken, ThemePreference, WindowFrame, Workset, WorkspaceId, clean_link, read_html, site,
-    write_html,
+    Browser, Cargo, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Place, Portable, Power,
+    Preferences, Quality, Rest as Due, Reveal, SearchEngine, Section, SessionFile, SidebarMode, Signals, Step, Tab,
+    TabId, Taken, ThemePreference, WindowFrame, Workset, WorkspaceId, clean_link, read_html, site, write_html,
 };
 use rune::tok::motion;
 use rune::{
@@ -230,15 +230,6 @@ enum Retitled {
     Profile(String),
 }
 
-struct TabDrag {
-    /// Its line in the list, or its place among the pinned tabs.
-    from: usize,
-    start: [f32; 2],
-    was: Arrangement,
-    /// Where each line of the list began.
-    tops: Vec<f32>,
-}
-
 /// The window's state. Rune owns it on the UI thread; nothing is shared or locked.
 #[derive(Default)]
 pub struct Shell {
@@ -251,7 +242,7 @@ pub struct Shell {
     rename: Option<(Named, TextEdit)>,
     /// What the history and bookmarks pages are filtered by.
     filter: TextEdit,
-    tab_drag: Option<TabDrag>,
+    carry: carry::Carry,
     closing: closing::Closing,
     clock: String,
     clock_due: f64,
@@ -1759,7 +1750,7 @@ impl Shell {
             let signals = Signals {
                 edge: self.over_edge,
                 panel: self.over_panel,
-                held: before && (busy || self.rename.is_some() || self.tab_drag.is_some() || self.sizing),
+                held: before && (busy || self.rename.is_some() || self.carry.under_way() || self.sizing),
                 blocked: busy,
             };
             let prefs = &self.browser.prefs;
@@ -2644,7 +2635,7 @@ fn on_key_capture(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
         s.run(Command::DropPick, tx);
         return true;
     }
-    if s.reveal.shown() && event.key == Key::Escape && s.tab_drag.is_none() {
+    if s.reveal.shown() && event.key == Key::Escape && !s.carry.under_way() {
         s.run(Command::HideSidebar, tx);
         return true;
     }

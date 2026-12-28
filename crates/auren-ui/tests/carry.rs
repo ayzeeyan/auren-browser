@@ -17,6 +17,124 @@ fn order(rt: &Runtime<Shell>, tabs: &[TabId]) -> String {
     parts.join(" | ").trim().to_owned()
 }
 
+fn tab(id: TabId) -> String {
+    format!("tab-{}", id.get())
+}
+
+/// Takes hold of something and carries it to a place beside another, `by` points below its middle.
+fn carry(rt: &mut Runtime<Shell>, what: &str, to: &str, by: f32) {
+    let (x, y) = rt.find(what).unwrap_or_else(|| panic!("no {what}"));
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y + 6.0);
+    rt.frame(FRAME);
+    over(rt, to, by);
+}
+
+fn over(rt: &mut Runtime<Shell>, to: &str, by: f32) {
+    let (x, y) = rt.find(to).unwrap_or_else(|| panic!("no {to}"));
+    rt.pointer_move(x, y + by);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+}
+
+fn let_go(rt: &mut Runtime<Shell>, to: &str, by: f32) {
+    let (x, y) = rt.find(to).unwrap_or_else(|| panic!("no {to}"));
+    rt.pointer_up(x, y + by);
+    rt.frame(FRAME);
+    rest(rt);
+}
+
+#[test]
+fn nothing_moves_until_it_is_let_go() {
+    let (mut rt, t) = with_tabs(5);
+    drive(&mut rt, Command::NewGroup(t[1]));
+    plain(&mut rt, rune::Key::Escape);
+    let group = rt.state.browser().tab(t[1]).unwrap().group();
+    drive(&mut rt, Command::SetGroup(t[2], group));
+    let before = rt.state.browser().clone();
+    assert_eq!(order(&rt, &t), "| 0 1' 2' 3 4");
+
+    carry(&mut rt, &tab(t[4]), &tab(t[1]), 9.0);
+    assert!(rt.find("carry-line").is_some(), "line");
+    assert!(rt.app_drag_preview_rect().is_some(), "card");
+    assert_eq!(*rt.state.browser(), before);
+    over(&mut rt, &tab(t[0]), -9.0);
+    assert_eq!(*rt.state.browser(), before);
+    plain(&mut rt, rune::Key::Escape);
+    rt.pointer_up(60.0, 300.0);
+    rest(&mut rt);
+    assert_eq!(*rt.state.browser(), before, "Escape gives it up");
+    assert!(rt.find("carry-line").is_none() && rt.app_drag_preview_rect().is_none());
+
+    carry(&mut rt, &tab(t[4]), &tab(t[1]), 9.0);
+    rt.window_focus(false);
+    rt.frame(FRAME);
+    let_go(&mut rt, &tab(t[1]), 9.0);
+    assert_eq!(*rt.state.browser(), before, "so does another window in front");
+    rt.window_focus(true);
+
+    carry(&mut rt, &tab(t[4]), &tab(t[1]), 9.0);
+    let_go(&mut rt, &tab(t[1]), 9.0);
+    assert_eq!(order(&rt, &t), "| 0 1' 4' 2' 3");
+    assert!(rt.find("carry-line").is_none());
+    drive(&mut rt, Command::Undo);
+    assert_eq!(order(&rt, &t), "| 0 1' 2' 3 4");
+}
+
+#[test]
+fn chosen_tabs_are_carried_together_wherever_they_are() {
+    let (mut rt, t) = with_tabs(6);
+    drive(&mut rt, Command::SetPinned(t[5], true));
+    drive(&mut rt, Command::SelectTab(t[5]));
+    for id in [t[3], t[0]] {
+        drive(&mut rt, Command::ChooseTab(id));
+    }
+    assert_eq!(order(&rt, &t), "5 | 0 1 2 3 4");
+    carry(&mut rt, &tab(t[3]), &tab(t[2]), -9.0);
+    let_go(&mut rt, &tab(t[2]), -9.0);
+    assert_eq!(order(&rt, &t), "| 1 5 0 3 2 4", "pinned and not, in the order they were listed");
+    drive(&mut rt, Command::Undo);
+    assert_eq!(order(&rt, &t), "5 | 0 1 2 3 4");
+    // Another one is carried alone.
+    carry(&mut rt, &tab(t[4]), &tab(t[1]), -9.0);
+    let_go(&mut rt, &tab(t[1]), -9.0);
+    assert_eq!(order(&rt, &t), "5 | 0 4 1 2 3");
+    // Onto the pinned ones.
+    carry(&mut rt, &tab(t[2]), &tab(t[5]), 0.0);
+    let_go(&mut rt, &tab(t[5]), 0.0);
+    assert_eq!(order(&rt, &t), "5 2 | 0 4 1 3");
+}
+
+#[test]
+fn a_tab_that_closes_on_the_way_moves_nothing() {
+    let (mut rt, t) = with_tabs(4);
+    drive(&mut rt, Command::ChooseTab(t[0]));
+    carry(&mut rt, &tab(t[0]), &tab(t[1]), 9.0);
+    let gone = t[3];
+    rt.update(move |s, tx| s.run(Command::CloseTab(gone), tx));
+    rt.frame(FRAME);
+    let_go(&mut rt, &tab(t[1]), 9.0);
+    assert_eq!(order(&rt, &t), "| 0 1 2");
+}
+
+#[test]
+fn a_group_is_carried_whole_and_a_folded_one_takes_tabs_in() {
+    let (mut rt, t) = with_tabs(5);
+    drive(&mut rt, Command::NewGroup(t[1]));
+    plain(&mut rt, rune::Key::Escape);
+    let id = rt.state.browser().tab(t[1]).unwrap().group().unwrap();
+    let group = format!("group-{}", id.get());
+    carry(&mut rt, &group, &tab(t[3]), 9.0);
+    let_go(&mut rt, &tab(t[3]), 9.0);
+    assert_eq!(order(&rt, &t), "| 0 2 3 1' 4");
+    assert!(!rt.state.browser().workspace().group(id).unwrap().collapsed(), "it was carried, not pressed");
+    drive(&mut rt, Command::SetCollapsed(id, true));
+    carry(&mut rt, &tab(t[0]), &group, 0.0);
+    assert!(rt.find("carry-line").is_none(), "the group itself is lit");
+    let_go(&mut rt, &group, 0.0);
+    assert_eq!(order(&rt, &t), "| 2 3 1' 0' 4");
+}
+
 #[test]
 fn a_move_is_taken_back_whole_whoever_asked_for_it() {
     let (mut rt, t) = with_tabs(5);

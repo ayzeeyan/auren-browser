@@ -255,10 +255,11 @@ fn pinned_tabs_make_a_grid_that_can_be_rearranged() {
     let (first, second, fifth) = (at(&rt, t[0]), at(&rt, t[1]), at(&rt, t[4]));
     assert!(first.1 == second.1 && first.0 < second.0, "side by side");
     assert!(fifth.1 > first.1 && fifth.0 == first.0, "the fifth starts a second line");
+    // Past the middle of the second is behind it.
     rt.pointer_down(first.0, first.1);
-    rt.pointer_move(second.0, second.1);
+    rt.pointer_move(second.0 + 4.0, second.1);
     rt.frame(FRAME);
-    rt.pointer_up(second.0, second.1);
+    rt.pointer_up(second.0 + 4.0, second.1);
     rt.frame(FRAME);
     let order: Vec<TabId> = rt.state.browser().workspace().tabs().iter().take(2).map(|tab| tab.id()).collect();
     assert_eq!(order, [t[1], t[0]]);
