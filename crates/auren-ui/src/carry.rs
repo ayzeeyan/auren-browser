@@ -46,6 +46,9 @@ enum Aim {
     Beside {
         left: bool,
     },
+    /// Kept as it is, while the tabs stay where they are.
+    Bookmark,
+    Workset,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,7 +82,7 @@ impl Carry {
     fn place(&self) -> Option<Place> {
         match self.aim? {
             Aim::Put(place) => Some(place),
-            Aim::Beside { .. } => None,
+            _ => None,
         }
     }
 
@@ -249,16 +252,41 @@ pub fn workspaces(s: &Shell, t: &Theme) -> Option<El> {
     Some(row().key("carry-workspaces").h(ROW_H).gap(4.0).shrink_by(0.0).children(chips))
 }
 
-/// Compact has no room for them beside each other, so there they lie next to the rail.
-pub fn beside_rail(s: &Shell, t: &Theme) -> Option<El> {
-    let compact = s.browser.prefs.sidebar() == SidebarMode::Compact;
-    let chips = workspaces(s, t).filter(|_| compact)?;
-    Some(overlay(t).key("carry-beside").radius(RADIUS + 4.0).padding(4.0).child(chips).anchored(
-        "workspace",
-        Side::Right,
-        Align::Center,
-        8.0,
-    ))
+/// What keeps a copy. The tabs stay where they are.
+pub fn shelf(s: &Shell, t: &Theme) -> Option<El> {
+    let cargo = s.carry.cargo.as_ref()?;
+    let place = |key: &str, name: &str, icon: Glyph, aim: Aim, can: bool| {
+        let lit = s.carry.aim == Some(aim);
+        let ink = if lit { t.accent } else { t.muted };
+        let (ink, words) = if can { (ink, t.text) } else { (t.disabled, t.disabled) };
+        let place = row().key(key).role("group").label(name).grow(1.0).flex_basis(0.0).h(32.0).px(10.0).gap(8.0);
+        let place = place.center_y().radius(RADIUS);
+        let place = if lit { place.fill(t.accent.alpha(0.14)).border(1.0, t.accent) } else { place.fill(t.hover) };
+        place
+            .child(glyph(icon, ink))
+            .child(text(name).font(LABEL).color(words).shrink().truncate())
+            .child(area(&format!("{key}-area"), move |_, _, _| can.then_some(aim)).h_full())
+    };
+    // Neither private tabs nor Auren's own pages are ever kept.
+    let new = !s.browser.as_bookmarks(cargo).is_empty();
+    let web = s.browser.workset_tabs().any(|tab| s.carry.has(tab));
+    let (name, icon) = if web && !new { ("Bookmarked", Glyph::Bookmarked) } else { ("Bookmark", Glyph::Bookmark) };
+    let bookmark = place("carry-bookmark", name, icon, Aim::Bookmark, new);
+    let workset = place("carry-workset", "Workset", Glyph::Stack, Aim::Workset, web);
+    Some(row().key("carry-shelf").gap(6.0).shrink_by(0.0).child(bookmark).child(workset))
+}
+
+/// Compact has no room for these, so there they lie next to the rail.
+pub fn beside_rail(s: &Shell, t: &Theme) -> Vec<El> {
+    if s.browser.prefs.sidebar() != SidebarMode::Compact {
+        return Vec::new();
+    }
+    let beside = |what: El, key: &str, to: &str| {
+        let card = overlay(t).key(key).radius(RADIUS + 4.0).padding(4.0).child(what);
+        card.anchored(to, Side::Right, Align::Center, 8.0)
+    };
+    let shelf = shelf(s, t).map(|shelf| beside(shelf.w(236.0), "carry-beside-foot", "Settings"));
+    workspaces(s, t).map(|chips| beside(chips, "carry-beside", "workspace")).into_iter().chain(shelf).collect()
 }
 
 /// The place to pin the first tab, where there is no pinned one to put it beside.
@@ -328,6 +356,8 @@ fn command(s: &Shell, cargo: &Cargo, aim: Aim) -> Option<Command> {
         (Aim::Put(place), _) => Command::Put(cargo.clone(), place),
         (Aim::Beside { left }, Cargo::Tabs(ids)) => Command::SplitAt(*ids.first()?, left),
         (Aim::Beside { .. }, Cargo::Group(_)) => return None,
+        (Aim::Bookmark, _) => Command::Bookmark(cargo.clone()),
+        (Aim::Workset, _) => Command::KeepTabs(cargo.clone()),
     })
 }
 
@@ -471,11 +501,16 @@ fn preview(s: &Shell, t: &Theme) -> El {
         .children(badge)
         .children(what);
     let card = overlay(t).key("carry-card").radius(10.0).child(card);
-    if matches!(s.carry.aim, Some(Aim::Beside { left: false })) {
-        // On the right there may be no room left in the window, so it hangs on the pointer's other side.
-        const WIDEST: f32 = 280.0;
-        let before = row().absolute(x - 14.0 - WIDEST, y + 12.0).w(WIDEST).justify_end().child(card);
-        return el().size(x + 1.0, y + 1.0).child(before);
+    // At the right and at the foot of the window there is no room left, so there it hangs on the pointer's other side.
+    const WIDEST: f32 = 280.0;
+    let at = match s.carry.aim {
+        Some(Aim::Beside { left: false }) => Some((x - 14.0 - WIDEST, y + 12.0)),
+        Some(Aim::Bookmark | Aim::Workset) => Some((x + 14.0, y - 46.0)),
+        _ => None,
+    };
+    if let Some((left, top)) = at {
+        let place = row().absolute(left, top).w(WIDEST);
+        return el().size(x + 1.0, y + 1.0).child(if left < x { place.justify_end() } else { place }.child(card));
     }
     row().pl(x + 14.0).pt(y + 12.0).child(card)
 }
@@ -485,6 +520,7 @@ fn verb(s: &Shell, aim: Aim) -> String {
     let here = s.browser.workspace();
     let place = match aim {
         Aim::Put(place) => place,
+        Aim::Bookmark | Aim::Workset => return "Save copy".to_owned(),
         Aim::Beside { .. } => {
             let there = |id: &TabId| here.split().is_some_and(|split| split.contains(*id));
             let swaps = matches!(&s.carry.cargo, Some(Cargo::Tabs(ids)) if ids.iter().any(there));

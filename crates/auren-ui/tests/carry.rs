@@ -185,7 +185,9 @@ fn a_folded_group_opens_for_what_is_held_over_it_and_folds_again() {
 #[test]
 fn held_at_the_edge_the_list_scrolls_and_the_line_with_it() {
     let (mut rt, t) = with_tabs(60);
-    let shown = |rt: &Runtime<Shell>, id| rt.find(&tab(id)).unwrap().1 < rt.find("Settings").unwrap().1 - 24.0;
+    // The tools below the list make room for the shelf while something is carried.
+    let foot = |rt: &Runtime<Shell>| rt.find("Settings").or(rt.find("carry-shelf"));
+    let shown = |rt: &Runtime<Shell>, id| rt.find(&tab(id)).unwrap().1 < foot(rt).unwrap().1 - 24.0;
     let lowest = |rt: &Runtime<Shell>| t.iter().rposition(|id| shown(rt, *id)).unwrap();
     drive(&mut rt, Command::SelectTab(t[0]));
     rest(&mut rt);
@@ -392,6 +394,55 @@ fn a_group_or_several_tabs_do_not_open_beside_the_page() {
     rest(&mut rt);
     assert!(rt.state.browser().workspace().split().is_none());
     assert_eq!(order(&rt, &t), "| 0 1 2 3");
+}
+
+#[test]
+fn let_go_over_the_shelf_a_copy_is_kept_and_the_tab_stays() {
+    let (mut rt, t) = with_tabs(4);
+    let before = order(&rt, &t);
+    let url = |rt: &Runtime<Shell>, id: TabId| rt.state.browser().tab(id).unwrap().location().url().to_owned();
+    let height = rt.find(&tab(t[0])).unwrap().1;
+    carry(&mut rt, &tab(t[1]), &tab(t[0]), 9.0);
+    assert_eq!(rt.find(&tab(t[0])).unwrap().1, height);
+    over(&mut rt, "carry-bookmark", 0.0);
+    let_go(&mut rt, "carry-bookmark", 0.0);
+    let one = url(&rt, t[1]);
+    assert!(rt.state.browser().library.is_bookmarked(&one));
+    assert!(rt.find("Settings").is_some(), "the tools are back");
+    drive(&mut rt, Command::Undo);
+    assert!(!rt.state.browser().library.is_bookmarked(&one));
+
+    // What is kept already is neither added again nor taken away.
+    drive(&mut rt, Command::Bookmark(Cargo::Tabs(vec![t[1]])));
+    carry(&mut rt, &tab(t[1]), "carry-pin", 0.0);
+    over(&mut rt, "carry-bookmark", 0.0);
+    let_go(&mut rt, "carry-bookmark", 0.0);
+    assert_eq!(rt.state.browser().library.bookmarks().len(), 1);
+
+    for id in [t[1], t[2]] {
+        drive(&mut rt, Command::ChooseTab(id));
+    }
+    carry(&mut rt, &tab(t[2]), &tab(t[0]), 9.0);
+    over(&mut rt, "carry-workset", 0.0);
+    let_go(&mut rt, "carry-workset", 0.0);
+    let sets = rt.state.browser().library.worksets();
+    assert_eq!((sets.len(), sets[0].tabs().len()), (1, 3), "with the one in use, which is chosen with them");
+    assert_eq!(order(&rt, &t), before);
+}
+
+#[test]
+fn private_tabs_are_never_kept() {
+    let (mut rt, t) = with_tabs(2);
+    drive(&mut rt, Command::NewPrivateTab);
+    drive(&mut rt, Command::Open(web("https://secret.example/")));
+    let private = rt.state.browser().active();
+    assert!(rt.state.browser().active_tab().private() && rt.state.browser().active_tab().location().is_web());
+    for place in ["carry-bookmark", "carry-workset"] {
+        carry(&mut rt, &tab(private), &tab(t[0]), 9.0);
+        over(&mut rt, place, 0.0);
+        let_go(&mut rt, place, 0.0);
+    }
+    assert!(rt.state.browser().library.bookmarks().is_empty() && rt.state.browser().library.worksets().is_empty());
 }
 
 #[test]

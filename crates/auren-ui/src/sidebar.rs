@@ -214,6 +214,13 @@ pub fn view(s: &Shell, t: &Theme) -> El {
     };
     let chips = carry::workspaces(s, t).filter(|_| open).map(|chips| chips.w_full().mb(6.0));
     let switch = chips.unwrap_or_else(|| workspace_row(s, workspace, open, t));
+    let foot = if open {
+        let line = || el().absolute(4.0, 0.0).w_full().pr(8.0).child(hairline(t));
+        let shelf = carry::shelf(s, t).map(|shelf| shelf.w_full().pt(8.0).child(line()));
+        shelf.unwrap_or_else(|| utilities(s, t))
+    } else {
+        command_row("Settings", Glyph::Gear, SETTINGS, open, t)
+    };
     tabs = tabs.children(carry::line(s, &rows, &tops, t)).child(carry::over_list(tops[rows.len()] - ROW_GAP));
 
     col()
@@ -232,7 +239,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .child(first.unwrap_or_else(|| command_row("New tab", Glyph::Plus, Command::NewTab, open, t)).mb(ROW_GAP))
         .child(tabs)
         .child(carry::below_list())
-        .child(if open { utilities(s, t) } else { command_row("Settings", Glyph::Gear, SETTINGS, open, t) })
+        .child(foot)
 }
 
 const SETTINGS: Command = Command::ShowPage(InternalPage::Settings);
