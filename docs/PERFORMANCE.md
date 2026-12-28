@@ -1,8 +1,8 @@
 # Performance
 
 Measured on 27 December 2026, release build, on an ASUS Vivobook S 14 (Core Ultra 7 255H, 16 GB, Intel graphics, 1920×1200 at 150%, 60 Hz),
-Windows 11, WebView2 159.0.4402.78. Other programs were open but nothing heavy was running. The section on 0.2 is the
-newest, from `ca07336`. "Sleek mode" and what follows it are from `67eefb4`, and the tables after that from `5bd56cd`.
+Windows 11, WebView2 159.0.4402.78. Other programs were open but nothing heavy was running. The section on 0.2 is
+from `ca07336`, and the one before it is newer. "Sleek mode" and what follows it are from `67eefb4`, and the tables after that from `5bd56cd`.
 
 "Private" is private committed memory, summed over every process of the browser and its engine. Working
 sets are given only for Auren's own process, because adding them up counts shared memory many times.
@@ -19,6 +19,43 @@ The first is Auren measuring itself; the last weighs any browser from outside. A
 Keep the desktop unlocked and leave the window uncovered: Windows slows down a window nobody can see. One series
 was thrown away for that, with every movement drawn as a single frame about 260 ms late. `benchmark.ps1` now
 keeps its window on top.
+
+## On the way to 1.0
+
+28 December 2026, the same computer. One run of each benchmark, so only large differences mean anything.
+
+**The list.** Only the rows in view and near it are built now. Switching tabs, drawn without a window (ignored test
+`what_a_frame_costs`, median / 95 % of 200):
+
+| Tabs | Every row built | Rows in view |
+|---|---|---|
+| 5 | 0.77 / 2.36 ms | 0.78 / 2.43 ms |
+| 50 | 1.38 / 2.58 ms | 1.37 / 2.76 ms |
+| 500 | 8.25 / 11.35 ms | 1.58 / 2.91 ms |
+
+At most 70 of 500 rows were built. A scroll bar pulled further than 592 points within one frame shows empty room for that frame.
+
+**The late frame after a movement** was no dropped frame. Rune's frame log (`rune/frame-profile`) names what asks for each one:
+in 20 movements there was one, 150.8 ms after the last, and the new tab page's clock had asked for it as the minute turned. A pointer
+resting over the sidebar caused none. Five runs of six had one in 0.2, more than a clock explains; that was not seen again.
+`benchmark.ps1` now counts such frames by themselves (`frames_apart_from_movements`; 0 in the run below).
+
+| | |
+|---|---|
+| First frame on the display, ms after process start | 198 |
+| Sidebar, between frames shown: median / 95 % / 99 %, ms | 16.7 / 17.0 / 33.2 |
+| Switch tab, Auren's own frame shown: median / 95 %, ms | 57 / 66 |
+| Switch between loaded pages, the page itself drawn: median / 95 %, ms | 24 / 40 |
+| Private memory: 15 tabs loaded / one loaded, rest unloaded, MB | 749 / 452 |
+| The same loaded and unloaded again / all closed / after 30 more opened and closed, MB | 318 / 114.1 / 114.1 |
+| Sleek mode, sidebar hidden, 30 s before and 30 s after the movements: frames drawn | 0 / 0 |
+| Closing Auren: with a page at rest / with one that never answers, ms (2 runs each, debug build) | 107, 193 / 379, 391 |
+
+When a page was drawn is what the page says (`fixtures/shown.html`, its second animation frame after it came into view), by
+the same clock. It does not include the way to the display, which Auren's own figure does.
+
+**A leak, mended.** Shield's part of a page outlived the page: none of 4 was let go after unloading, closing or a crash of the
+engine. All are now, also after Peek and a private tab. Counted with temporary counters in the real app.
 
 ## Version 0.2
 
@@ -38,15 +75,14 @@ With `benchmark.ps1`: the interface six times, in two series an hour apart, Slee
 
 **Nothing here got faster, and nothing clearly slower.** The differences are as large as those between the two series. A few
 frames in a run come one refresh late. In five of the six runs one more frame is drawn 150–217 ms after a movement has ended, and
-the benchmark counts the wait before it as its longest gap; the movement itself ends when it should. What asks for that frame was
-not looked for.
+the benchmark counts the wait before it as its longest gap; the movement itself ends when it should.
 
 What did get cheaper is saving. With 2,000 visits, 5,000 bookmarks and 100 tabs, the interface waited 1.87 ms (95 %: 2.28) for
 each save; it now waits 0.07 ms (0.17), because encoding moved to the thread that writes. Measured by the ignored test
 `what_a_save_costs`, in release.
 
 Drawing the list without a window (ignored test `what_a_frame_costs`), median for a switch of tabs: 0.77 ms with 5 tabs, 1.22 with 50,
-6.53 with 500. Every row is laid out, seen or not, so many hundreds of tabs will be felt.
+6.53 with 500. Every row was laid out then, seen or not.
 
 ### Shield
 

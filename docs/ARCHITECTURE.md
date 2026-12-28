@@ -50,6 +50,13 @@ something holds it open, something forbids it. It keeps one timer and is tested 
 Pages hear about the pointer first, so `Placed::watched` names the strip at the edge and the panel:
 there the interface hears about it too. Presses in the strip still belong to the page.
 
+## The list of tabs
+
+`sight.rs` decides which rows are built: those in view, about a view's height on each side, and wherever they are the active tab,
+the row with the keyboard, what is being carried and a group being renamed. Empty room stands for the rest, so the list
+scrolls and is measured as if every row were there. Rune's own virtual lists are not used: one holds a removed row for
+some frames, which delays closing, and the other places rows without gliding.
+
 ## Carrying tabs, groups and links
 
 What is on its way is one of `Cargo`, by stable ids. While it moves, `carry.rs` in `auren-ui` only keeps an `Aim`: where
@@ -92,6 +99,12 @@ The interface hands over a copy, and a thread of its own encodes and writes it. 
 is written, and the library only if it changed. Files are replaced whole. The first start of a day keeps a copy of the
 session in `snapshots`.
 
+A file that is damaged or from a newer Auren is set aside as `.unreadable`. One that cannot be read, because another
+program holds it, is waited for up to a second. After that the window saves nothing and says so, rather than write over
+it. Shield does the same with its settings.
+
+Before quitting, `leaving.rs` asks the running pages where they are scrolled to and waits 0.3 s at most.
+
 ## The life of a page
 
 | State | When | What it keeps |
@@ -107,6 +120,7 @@ A page that plays sound is left running, and so is every page while a download r
 refuse to pause a page; Auren then waits as long again. Pinned tabs and pages where something was
 typed are never unloaded, and a tab or a whole site can be kept awake by choice. That last check is a script that only reads form fields. It cannot see into
 frames from other sites or into editors that draw their own text.
+Closing several tabs at once asks the same of their pages first (`care.rs`), because Undo cannot bring back typed text.
 
 ## Security
 

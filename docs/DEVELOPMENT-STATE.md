@@ -12,10 +12,11 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
 | 22 Closing, muting and choosing tabs | Done. Seen in the real window and filmed. |
 | 23 Drag and drop throughout | Done, up to `bc973a9`. Seen in the real window; by finger only in tests. |
 | 24 Shield 1.0 | Done, up to `d78caea`. Coverage and video tests on local servers; YouTube seen briefly, its in-video advertisements are not blocked. |
-| 25 Core and state | Next. Took over from 22: ask before closing several tabs when a page holds typed text. |
-| 26 Brand, 27 Repository, 28 Release | Waiting. |
+| 25 Core and state | Done, up to `b5a9e3d`. A profile made by the 0.2 package opened with nothing lost, also after a hard stop. |
+| 26 Brand | Next. |
+| 27 Repository, 28 Release | Waiting. |
 
-    .\scripts\verify.ps1            formatting, lints, 274 tests
+    .\scripts\verify.ps1            formatting, lints, 285 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
     .\scripts\package.ps1           artifacts\package\Auren-0.2-Fluid-portable.zip
@@ -24,6 +25,9 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
 - Closing with the pointer goes through `closing::close`: it keeps room where a group ends, and passes the folded sidebar's
   wing (`wing.rs`) to the tab that comes next. `Contact` lingers 180 ms, because Rune forgets the pointer when the window
   loses the focus to a page; `input::remind` tells it again. A press on another tab's button gives the caret back.
+- A handler that waits for a page's answer must hold what it needs weakly: a page that closes never answers, and the runtime
+  keeps the handler.
+- `drive.ps1`: `roll:NOTCHES` turns the real wheel under the real pointer, which is the only one Auren's own lists hear.
 - A closed tab remembers its group (`Closed::group`), also in `session.json`. `Browser::undo_close` takes back several.
 - Shield: SHIELD.md. `scripts/shield-coverage.mjs` and `shield-video.mjs` run Auren and fail when something gets through or
   breaks; go through both after touching `guard.rs`. `shield-fixture.mjs` is a page to look at by hand.
@@ -51,7 +55,7 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
 - Rune springs sizes set with `animated_height`. Plain heights jump. The place of a keyed element glides in a frame that
   animates, absolute ones too; what must stand still needs a key for its place.
 - A tab keeps 25 addresses each way, its scroll position, zoom and mute through unloading and restarts. Scroll is
-  noted when a page pauses, so the page open at exit starts at its top. Going back past an unload loads the address
+  noted when a page pauses and when Auren quits, not after a crash. Going back past an unload loads the address
   again; forms are never re-sent. Clearing history clears these too. Seen in the app: unload, back, forward, restart.
 - Closing with downloads running asks first; Windows shutting down is never held up. Pause, resume, speed and time left
   were seen in the app, and so was the folder setting. File links leave the page as it was.
@@ -122,7 +126,7 @@ and exporting bookmarks, folders, paste and go, closing duplicates, carrying tab
 - Memory over hours of use; heavy sites.
 
 ## Known limits
-- The check for typed text cannot see into frames from other sites.
+- The check for typed text cannot see into frames from other sites. Closing a single tab does not ask, nor does quitting.
 - The list of downloads lasts until Auren closes, on purpose: it is one less record kept on disk. Closing ends running downloads, after asking.
 - A focus ring can stay on a toolbar button after the page has taken the keyboard.
 - The driver's Esc does not reach the print dialog; Cancel does. Try Esc by hand.
