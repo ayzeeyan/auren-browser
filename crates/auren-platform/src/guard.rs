@@ -423,8 +423,7 @@ impl Guard {
             return;
         }
         self.dress();
-        let (guard, visit) = (self.clone(), self.visit.get());
-        self.world(move |world| guard.listen(world, visit, 0));
+        self.attune();
     }
 
     fn hides(&self) -> bool {
@@ -440,9 +439,17 @@ impl Guard {
         }
         self.dress();
         if self.hides() && self.names.borrow().0.is_empty() {
-            let (guard, visit) = (self.clone(), self.visit.get());
-            self.world(move |world| guard.listen(world, visit, 0));
+            self.attune();
         }
+    }
+
+    fn attune(self: &Rc<Self>) {
+        let (weak, visit) = (Rc::downgrade(self), self.visit.get());
+        self.world(move |world| {
+            if let Some(guard) = weak.upgrade() {
+                guard.listen(world, visit, 0);
+            }
+        });
     }
 
     /// Brings the page's style sheet up to date.
@@ -476,14 +483,12 @@ impl Guard {
         if visit != self.visit.get() || round >= MOST_ROUNDS {
             return;
         }
-        let guard = self.clone();
+        // A page that closes never answers, and the runtime does not let go of the question either.
+        let weak = Rc::downgrade(self);
         self.evaluate(world, NAMES, move |answer| {
             // No answer means that the page is gone.
-            let Some((classes, ids)) =
-                answer.and_then(|a| serde_json::from_value::<(Vec<String>, Vec<String>)>(a).ok())
-            else {
-                return;
-            };
+            let names = answer.and_then(|a| serde_json::from_value::<(Vec<String>, Vec<String>)>(a).ok());
+            let (Some(guard), Some((classes, ids))) = (weak.upgrade(), names) else { return };
             if visit != guard.visit.get() {
                 return;
             }
