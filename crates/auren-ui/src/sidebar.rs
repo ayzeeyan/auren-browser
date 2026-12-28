@@ -139,8 +139,9 @@ pub fn view(s: &Shell, t: &Theme) -> El {
     let brand = row()
         .key("brand")
         .h(TOOLBAR_H)
-        .px(8.0)
-        .gap(10.0)
+        // The mark, larger than an icon, is centred over them, and its name begins where theirs do.
+        .px(7.0)
+        .gap(7.0)
         .center_y()
         .child(mark(22.0, t))
         .child(text("Auren").key("wordmark").font(WORDMARK).color(t.text).opacity(shown(open)));
@@ -149,7 +150,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
     let brand = if sleek { brand } else { brand.window_drag() };
     let brand = if holds_address {
         let pin = if sleek { toolbar::pin(t) } else { toolbar::sidebar_toggle(t) };
-        brand.gap(8.0).pr(0.0).child(row().grow(1.0).justify_end().children(toolbar::navigation(s, t)).child(pin))
+        brand.pr(2.0).child(row().grow(1.0).justify_end().children(toolbar::navigation(s, t)).child(pin))
     } else {
         brand
     };
@@ -161,6 +162,8 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .label("Tabs")
         .w_full()
         .gap(ROW_GAP)
+        // The list cuts off what reaches out of it. This leaves the selected row its shadow at the end.
+        .pb(10.0)
         .shrink()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
@@ -280,6 +283,7 @@ fn utilities(s: &Shell, t: &Theme) -> El {
         .w_full()
         .shrink_by(0.0)
         .pt(8.0)
+        .px(2.0)
         .gap(6.0)
         .center_y()
         .child(el().absolute(4.0, 0.0).w_full().pr(8.0).child(hairline(t)))
@@ -295,15 +299,20 @@ fn utilities(s: &Shell, t: &Theme) -> El {
 fn under_workspace(s: &Shell) -> f32 {
     let open = s.browser.prefs.sidebar() != SidebarMode::Compact;
     let tiles = tile_room(s.browser.workspace(), open);
-    let address = if toolbar::in_sidebar(s) { 40.0 } else { 0.0 };
+    let address = if toolbar::in_sidebar(s) { 42.0 } else { 0.0 };
     TOOLBAR_H + address + tiles + ROW_H + 4.0
 }
 
 /// The height of a workspace's pinned tabs, with the gap below them.
 fn tile_room(workspace: &Workspace, open: bool) -> f32 {
     let pinned = workspace.tabs().iter().filter(|tab| tab.pinned()).count();
-    let lines = pinned.div_ceil(if open { TILES } else { 1 }) as f32;
+    let lines = pinned.div_ceil(across(pinned, open)) as f32;
     if pinned > 0 { lines * (TILE_H + TILE_GAP) - TILE_GAP + 10.0 } else { 0.0 }
+}
+
+/// How many tiles share a line. Few of them fill it.
+fn across(pinned: usize, open: bool) -> usize {
+    if open { pinned.clamp(1, TILES) } else { 1 }
 }
 
 fn rename_edit(s: &mut Shell) -> Option<&mut TextEdit> {
@@ -397,34 +406,37 @@ fn group_row(s: &Shell, group: &Group, workspace: &Workspace, open: bool, t: &Th
         )
 }
 
-/// Pinned tabs, as a grid of site icons. A folded sidebar stacks them.
+/// Pinned tabs, as a grid of site icons; one alone has room for its name. A folded sidebar stacks them.
 fn tiles(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> Option<El> {
     let pinned: Vec<&Tab> = workspace.tabs().iter().filter(|tab| tab.pinned()).collect();
     if pinned.is_empty() {
         return None;
     }
-    let across = if open { TILES } else { 1 };
+    let across = across(pinned.len(), open);
     let grid = col().key("pinned").role("tablist").label("Pinned tabs").w_full().gap(TILE_GAP).pb(10.0);
     let grid = grid.children(pinned.chunks(across).enumerate().map(|(i, line)| {
         let row = row()
             .key(format!("line-{i}"))
             .w_full()
             .gap(TILE_GAP)
-            .children(line.iter().map(|tab| tile(tab, s, open, t)));
+            .children(line.iter().map(|tab| tile(tab, s, open, across == 1, t)));
         // Empty places keep the last row's tiles the size of the others.
         row.children((line.len()..across).map(|_| el().grow(1.0).flex_basis(0.0)))
     }));
     let width = if open { s.browser.prefs.sidebar_width } else { RAIL_W } - 2.0 * GUTTER;
-    Some(
-        grid.children(carry::tile_line(s, across, width, t))
-            .child(carry::over_tiles(across, pinned.len().div_ceil(across))),
-    )
+    Some(grid.children(carry::tile_line(s, open, across, width, t)).child(carry::over_tiles(
+        open,
+        across,
+        pinned.len().div_ceil(across),
+    )))
 }
 
-fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
+fn tile(tab: &Tab, s: &Shell, open: bool, alone: bool, t: &Theme) -> El {
     let id = tab.id();
     let active = id == s.here().active();
-    let tile = el()
+    let named = open && alone;
+    let base = if named { row().px(10.0).gap(10.0).center_y() } else { el().center() };
+    let tile = base
         .key(format!("tab-{}", id.get()))
         .role("tab")
         .label(if tab.private() { format!("{}, private", tab.title()) } else { tab.title().to_owned() })
@@ -435,7 +447,6 @@ fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         .flex_basis(0.0)
         .min_w(0.0)
         .h(TILE_H)
-        .center()
         .radius(RADIUS + 2.0)
         .hover(t.hover)
         .press(t.press)
@@ -448,7 +459,11 @@ fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         .on_middle_press(runs(Command::PutAway(id)))
         .on_key(move |s: &mut Shell, key: &KeyEvent, tx: &mut Tx| tab_key(s, id, key, tx))
         .child(site_icon(tab, s, active, t));
-    let tile = if open {
+    let tile = if named {
+        let ink = if active || !t.glows { t.text } else { t.text.alpha(QUIET) };
+        let title = text(tab.title()).key("title").font(if active { TAB_ON } else { TAB }).color(ink);
+        tile.child(title.grow(1.0).min_w(0.0).truncate()).children(sound_button(tab, s, t).map(|sound| sound.mr(-6.0)))
+    } else if open {
         // Its own target in the corner, which leaves the rest of the tile to selecting.
         let sound = sound_button(tab, s, t).map(|sound| {
             row().absolute(0.0, 0.0).w_full().justify_end().padding(2.0).child(sound.size(20.0, 20.0).radius(6.0))
@@ -609,7 +624,8 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     }
     // Each has a place of its own. Closing is there whatever the page does: on the selected row and the
     // one under the pointer it is seen, and elsewhere its place is kept, so that nothing jumps.
-    let end = row().key("controls").gap(2.0).mr(-6.0).shrink_by(0.0).center_y().children(sound_button(tab, s, t));
+    let edge = if grouped { -9.0 } else { -6.0 };
+    let end = row().key("controls").gap(2.0).mr(edge).shrink_by(0.0).center_y().children(sound_button(tab, s, t));
     let close = if active || s.closing.heir == Some(id) {
         1.0
     } else if s.browser.prefs.close_shown {

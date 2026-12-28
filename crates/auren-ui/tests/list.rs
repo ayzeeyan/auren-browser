@@ -30,6 +30,8 @@ fn view(rt: &Runtime<Shell>) -> ([f32; 2], (f32, f32)) {
 fn blank(rt: &Runtime<Shell>, tabs: &[TabId]) -> f32 {
     let ([top, end], _) = view(rt);
     let rows = rows(rt, tabs);
+    // Below the last row there is nothing to show.
+    let end = rows.last().filter(|(i, _)| i + 1 == tabs.len()).map_or(end, |(_, [_, last])| end.min(*last));
     let gap = rows.windows(2).filter(|w| w[1].0 == w[0].0 + 1).map(|w| w[1].1[0] - w[0].1[1]).fold(0.0, f32::max);
     let covered: f32 = rows.iter().map(|(_, [a, b])| (b.min(end) - a.max(top) + gap).max(0.0)).sum();
     (end - top - covered - 2.0 * gap).max(0.0)

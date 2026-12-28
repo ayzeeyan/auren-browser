@@ -39,7 +39,7 @@ fn the_sidebar_springs_shut_and_stops() {
     let took = rest(&mut rt);
     let shut = width(&rt, "sidebar");
     assert!(shut < mid && mid < open_w, "travels through {open_w} > {mid} > {shut}");
-    assert_eq!(shut, 54.0);
+    assert_eq!(shut, 56.0);
     assert!(took < 1.0, "settles within a second, took {took:.2}");
     assert!((width(&rt, "stage") - (SIZE.0 - shut - MARGIN)).abs() < 0.5, "the stage takes what the sidebar gave up");
 }
@@ -264,6 +264,53 @@ fn pinned_tabs_make_a_grid_that_can_be_rearranged() {
     rt.frame(FRAME);
     let order: Vec<TabId> = rt.state.browser().workspace().tabs().iter().take(2).map(|tab| tab.id()).collect();
     assert_eq!(order, [t[1], t[0]]);
+}
+
+#[test]
+fn few_pinned_tabs_share_the_whole_line() {
+    let (mut rt, t) = with_tabs(3);
+    let tab = |id: TabId| format!("tab-{}", id.get());
+    let pin = |rt: &mut Runtime<Shell>, id: TabId| {
+        rt.update(move |s, tx| s.run(Command::SetPinned(id, true), tx));
+        rt.frame(FRAME);
+        rest(rt);
+    };
+    let line = width(&rt, "workspace");
+    pin(&mut rt, t[0]);
+    assert_eq!(width(&rt, &tab(t[0])), line, "one alone has all of it");
+    // Let go over its left half, the next one comes before it.
+    let one = rt.find(&tab(t[0])).unwrap();
+    let from = rt.find(&tab(t[2])).unwrap();
+    rt.pointer_down(from.0, from.1);
+    rt.pointer_move(one.0 - 40.0, one.1 + 12.0);
+    rt.frame(FRAME);
+    rt.pointer_up(one.0 - 40.0, one.1 + 12.0);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    let (left, right) = (rt.presented(&tab(t[2])).unwrap().0, rt.presented(&tab(t[0])).unwrap().0);
+    assert!(left[1] == right[1] && left[0] < right[0], "side by side");
+    assert_eq!((left[2], right[0] + right[2] - left[0]), (right[2], line), "and equal");
+}
+
+/// Where the middles of what stands in the sidebar are, from its left edge or its right one.
+#[test]
+fn the_sidebar_keeps_two_axes() {
+    let (mut rt, t) = with_tabs(3);
+    rt.update({
+        let id = t[0];
+        move |s, tx| s.run(Command::SetPinned(id, true), tx)
+    });
+    rt.frame(FRAME);
+    rest(&mut rt);
+    let side = width(&rt, "sidebar");
+    let middle = |key: &str| {
+        let rect = rt.presented(key).unwrap_or_else(|| panic!("{key}")).0;
+        rect[0] + rect[2] / 2.0
+    };
+    assert_eq!(middle("Settings"), 28.0);
+    for key in ["toggle-sidebar", "split", &format!("tab-{}/controls/close", t[1].get())] {
+        assert_eq!(side - middle(key), 28.0, "{key}");
+    }
 }
 
 #[test]

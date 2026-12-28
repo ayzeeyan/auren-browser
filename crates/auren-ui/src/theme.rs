@@ -201,7 +201,8 @@ pub const ROW_GAP: f32 = 3.0;
 pub const TILE_H: f32 = 40.0;
 pub const TILE_GAP: f32 = 6.0;
 pub const TILES: usize = 4;
-pub const RAIL_W: f32 = ROW_H + 2.0 * GUTTER;
+/// An icon with the room a row gives it, so that it stands in the middle.
+pub const RAIL_W: f32 = 36.0 + 2.0 * GUTTER;
 pub const GUTTER: f32 = 10.0;
 pub const RADIUS: f32 = 9.0;
 /// Glass left showing around the page.

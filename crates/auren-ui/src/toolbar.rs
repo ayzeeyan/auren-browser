@@ -223,8 +223,9 @@ pub fn address(s: &Shell, t: &Theme) -> El {
         .min_w(0.0)
         .max_w(620.0)
         .h(34.0)
-        .px(if web { 5.0 } else { 11.0 })
-        .gap(if web { 5.0 } else { 9.0 })
+        // The sign and the text stand over those of the rows, whether or not the sign is a button.
+        .px(if web { 6.0 } else { 10.0 })
+        .gap(if web { 6.0 } else { 10.0 })
         .center_y()
         .radius(12.0)
         .hover(t.hover)

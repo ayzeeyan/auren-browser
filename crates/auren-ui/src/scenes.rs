@@ -24,6 +24,14 @@ pub const SCENES: &[Scene] = &[
         s.reveal.call(0.0);
     }),
     ("tabs", |s| sample(s)),
+    ("pins", |s| {
+        sample(s);
+        let ids: Vec<_> =
+            s.browser.workspace().tabs().iter().filter(|t| t.location().is_web()).map(|t| t.id()).collect();
+        for id in &ids[1..] {
+            s.browser.set_pinned(*id, true).ok();
+        }
+    }),
     ("tabs-light", |s| {
         sample(s);
         light(s);

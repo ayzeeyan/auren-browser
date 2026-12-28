@@ -271,13 +271,13 @@ pub fn below_list() -> El {
     el().key("below-list").grow(1.0).w_full().child(target("carry-below", |_| true, end).h_full())
 }
 
-/// Lies over the pinned tabs, `across` of them side by side.
-pub fn over_tiles(across: usize, lines: usize) -> El {
+/// Lies over the pinned tabs, `across` of them to a line. A folded sidebar has them above each other.
+pub fn over_tiles(open: bool, across: usize, lines: usize) -> El {
     let aim = move |s: &Shell, at: PointerEvent| {
         let part = |along: f32, size: f32| ((along + TILE_GAP / 2.0) / size).max(0.0);
         let line = part(at.y, TILE_H + TILE_GAP);
         // Past the middle of a tile is behind it.
-        let slot = if across > 1 {
+        let slot = if open {
             line.floor() as usize * across + (part(at.x, (at.w + TILE_GAP) / across as f32) + 0.5) as usize
         } else {
             (line + 0.5) as usize
@@ -552,12 +552,12 @@ pub fn line(s: &Shell, rows: &[Row], tops: &[f32], t: &Theme) -> Option<El> {
 }
 
 /// The same between two pinned tabs, upright where they stand side by side.
-pub fn tile_line(s: &Shell, across: usize, width: f32, t: &Theme) -> Option<El> {
+pub fn tile_line(s: &Shell, open: bool, across: usize, width: f32, t: &Theme) -> Option<El> {
     let aim = s.carry.place().filter(|aim| aim.section == Section::Pinned)?;
     let pinned: Vec<TabId> = s.here().tabs().iter().filter(|tab| tab.pinned()).map(Tab::id).collect();
     let slot = aim.before.and_then(|id| pinned.iter().position(|other| *other == id)).unwrap_or(pinned.len());
     let line = el().key("carry-line").radius(1.0).fill(t.accent).inert();
-    if across == 1 {
+    if !open {
         let y = (slot as f32 * (TILE_H + TILE_GAP) - TILE_GAP / 2.0 - 1.0).max(0.0);
         return Some(line.absolute(2.0, y).w_full().pr(4.0).h(2.0));
     }
