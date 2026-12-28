@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use auren_core::{Opened, Tab, TabId, Workset, site};
+use auren_core::{Arrangement, Opened, Tab, TabId, Workset, site};
 use rune::{El, TextEdit, Tx, col, el, row, spacer, text};
 
 use crate::command::Command;
@@ -32,12 +32,15 @@ pub enum Undo {
     Closed(usize),
     /// A rule that hides something, as Shield keeps it.
     Hidden(String),
+    /// What was moved, in words, and where everything was before.
+    Moved(String, Arrangement),
 }
 
 impl Undo {
     fn says(&self) -> String {
         match self {
             Self::Hidden(_) => "Hidden on this site from now on".to_owned(),
+            Self::Moved(what, _) => format!("Moved {what}"),
             Self::Closed(count) => format!("Closed {}", tabs(*count)),
             Self::Opened(name, opened) => match (opened.added.len(), opened.already) {
                 (0, _) => format!("{name} was open already"),
@@ -50,7 +53,7 @@ impl Undo {
     }
 }
 
-fn tabs(n: usize) -> String {
+pub fn tabs(n: usize) -> String {
     if n == 1 { "1 tab".to_owned() } else { format!("{n} tabs") }
 }
 

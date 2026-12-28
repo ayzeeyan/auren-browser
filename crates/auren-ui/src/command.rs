@@ -2,8 +2,8 @@
 
 use crate::engine::Permission;
 use auren_core::{
-    Dwell, GroupId, Home, InternalPage, Layout, Linger, Location, Material, Memory, Motion, Power, Quality,
-    SearchProvider, Sense, SidebarMode, Startup, TabId, ThemePreference, Tracking, WorkspaceId,
+    Cargo, Dwell, GroupId, Home, InternalPage, Layout, Linger, Location, Material, Memory, Motion, Place, Power,
+    Quality, SearchProvider, Sense, SidebarMode, Startup, TabId, ThemePreference, Tracking, WorkspaceId,
 };
 use auren_shield::{Level, Parts};
 
@@ -33,6 +33,8 @@ pub enum Command {
     ReopenTab,
     CloseDuplicates,
     MoveToWorkspace(TabId, WorkspaceId),
+    /// Puts tabs or a group somewhere else, all of it or nothing.
+    Put(Cargo, Place),
     /// Brings back one of the closed tabs.
     Reopen(usize),
     // Groups.

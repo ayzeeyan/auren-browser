@@ -25,9 +25,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use auren_core::{
-    Arrangement, Browser, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Portable, Power,
-    Preferences, Quality, Rest as Due, Reveal, SearchEngine, SessionFile, SidebarMode, Signals, Step, Tab, TabId,
-    Taken, ThemePreference, WindowFrame, Workset, WorkspaceId, clean_link, read_html, site, write_html,
+    Arrangement, Browser, Cargo, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Place,
+    Portable, Power, Preferences, Quality, Rest as Due, Reveal, SearchEngine, Section, SessionFile, SidebarMode,
+    Signals, Step, Tab, TabId, Taken, ThemePreference, WindowFrame, Workset, WorkspaceId, clean_link, read_html, site,
+    write_html,
 };
 use rune::tok::motion;
 use rune::{
@@ -657,6 +658,7 @@ impl Shell {
                 | Command::CloseDuplicates
                 | Command::CloseGroup(_)
         );
+        let moves = self.moving(&command).map(|what| (self.browser.arrangement(), what));
         let worth = |b: &Browser| b.all_tabs().filter(|tab| !tab.private() && !tab.location().is_new_tab()).count();
         let before = if many { worth(&self.browser) } else { 0 };
         let b = &mut self.browser;
@@ -733,7 +735,10 @@ impl Shell {
                     b.close_tab(id).ok();
                 }
             }
-            Command::MoveToWorkspace(id, workspace) => drop(b.move_to_workspace(id, workspace)),
+            Command::MoveToWorkspace(id, workspace) => {
+                b.put(&Cargo::Tabs(vec![id]), Place { workspace, section: Section::Loose, before: None }).ok();
+            }
+            Command::Put(cargo, place) => drop(b.put(&cargo, place)),
             Command::Reopen(index) => drop(b.reopen(index)),
             Command::NewGroup(id) => {
                 if let Ok(group) = b.new_group(id) {
@@ -846,9 +851,8 @@ impl Shell {
                 }
             }
             Command::MoveChosen(workspace) => {
-                for id in std::mem::take(&mut self.chosen) {
-                    b.move_to_workspace(id, workspace).ok();
-                }
+                let chosen = std::mem::take(&mut self.chosen).into_iter().collect();
+                b.put(&Cargo::Tabs(chosen), Place { workspace, section: Section::Loose, before: None }).ok();
             }
             Command::KeepChosen => {
                 let chosen = std::mem::take(&mut self.chosen);
@@ -1049,6 +1053,10 @@ impl Shell {
                     Some(Undo::Removed(index, set)) => b.library.restore_workset(index, set),
                     Some(Undo::Hidden(rule)) => self.shield.remove_rule(&rule),
                     Some(Undo::Closed(count)) => b.undo_close(count),
+                    Some(Undo::Moved(_, was)) => {
+                        b.rearrange(was);
+                        tx.motion(motion::SNAP);
+                    }
                     None => {}
                 }
             }
@@ -1404,6 +1412,13 @@ impl Shell {
                 self.can_undo(Undo::Closed(gone.min(Browser::MAX_CLOSED)), tx);
             }
         }
+        if let Some((was, (what, far))) = moves
+            && self.browser.arrangement() != was
+        {
+            let undo = Undo::Moved(what, was);
+            // A tab that is still in sight needs no note about it.
+            if far { self.can_undo(undo, tx) } else { self.undo = Some(undo) }
+        }
         if self.browser.active() != active {
             if self.picking.is_some() || self.picked.is_some() {
                 self.drop_pick();
@@ -1537,6 +1552,34 @@ impl Shell {
             },
             Err(error) => format!("The file could not be read. {error}"),
         }
+    }
+
+    /// What a command moves, in words, and whether it goes where it is not seen.
+    fn moving(&self, command: &Command) -> Option<(String, bool)> {
+        let to = |what: String, workspace| {
+            let to = self
+                .browser
+                .workspaces()
+                .iter()
+                .find(|w| w.id() == workspace && w.id() != self.browser.workspace().id());
+            to.map_or((what.clone(), false), |to| (format!("{what} to {}", to.name()), true))
+        };
+        Some(match command {
+            Command::Put(Cargo::Tabs(ids), place) => {
+                let (what, far) = to(worksets::tabs(ids.len()), place.workspace);
+                (what, far || ids.len() > 1)
+            }
+            Command::Put(Cargo::Group(id), place) => {
+                let groups = self.browser.workspaces().iter().flat_map(|w| w.groups());
+                let name = groups.filter(|group| group.id() == *id).map(|group| group.name().to_owned()).next()?;
+                to(name, place.workspace)
+            }
+            Command::MoveToWorkspace(_, workspace) => to(worksets::tabs(1), *workspace),
+            Command::MoveChosen(workspace) => to(worksets::tabs(self.chosen.len()), *workspace),
+            Command::GroupChosen => (worksets::tabs(self.chosen.len()), false),
+            Command::SetPinned(..) | Command::PinActive | Command::SetGroup(..) => (worksets::tabs(1), false),
+            _ => return None,
+        })
     }
 
     fn can_undo(&mut self, undo: Undo, tx: &mut Tx) {
