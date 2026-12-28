@@ -25,7 +25,15 @@ fn read(text: &str) -> Option<Location> {
     if text.len() > LONGEST {
         return None;
     }
-    Location::from_url(text).or_else(|| from_path(Path::new(text))).filter(Location::is_web)
+    let named = Location::from_url(text).filter(|link| is_here(link.url()));
+    named.or_else(|| from_path(Path::new(text))).filter(Location::is_web)
+}
+
+/// Whether an address is on the web, or on a drive of this PC: `file:////server/page` would open a share.
+fn is_here(url: &str) -> bool {
+    let Some(file) = url.get(..5).filter(|scheme| scheme.eq_ignore_ascii_case("file:")) else { return true };
+    let path = url[file.len()..].strip_prefix("///").unwrap_or_default().as_bytes();
+    matches!(path, [drive, b':', b'/', ..] if drive.is_ascii_alphabetic())
 }
 
 fn from_path(path: &Path) -> Option<Location> {
@@ -96,7 +104,15 @@ mod tests {
         let refused =
             ["--", "--anything", "auren://settings", "javascript:alert(1)", "ms-settings:", "", "no-such.html"];
         assert!(asked_for(&refused).is_empty());
-        assert!(asked_for(&["\\\\server\\share\\page.html"]).is_empty());
+        let shares = [
+            "\\\\server\\share\\page.html",
+            "file:////server/share/page.html",
+            "FILE://///server/share/page.html",
+            "file:///\\\\server\\share\\page.html",
+            "file:///server/share/page.html",
+        ];
+        assert!(asked_for(&shares).is_empty());
+        assert_eq!(asked_for(&["file:///C:/pages/one.html"]), ["file:///C:/pages/one.html"]);
     }
 
     #[test]
