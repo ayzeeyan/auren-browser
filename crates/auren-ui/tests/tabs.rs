@@ -2,8 +2,8 @@
 
 mod common;
 
-use auren_core::TabId;
-use auren_ui::{Command, Shell};
+use auren_core::{Browser, TabId};
+use auren_ui::{Command, EngineEvent, Shell};
 use common::*;
 use rune::Runtime;
 
@@ -88,4 +88,35 @@ fn closing_the_last_line_leaves_the_others_where_they_are() {
     }
     assert_eq!(ids(&rt), t[..3]);
     assert_eq!(rt.presented(&format!("tab-{}", t[2].get())).unwrap().0, above);
+}
+
+#[test]
+fn a_press_belongs_to_the_tab_it_began_on() {
+    let (mut rt, t) = with_tabs(4);
+    let (x, y) = point_at(&mut rt, &close_of(t[1]));
+    rt.pointer_down(x, y);
+    // The page closes its own tab meanwhile, and the next one comes to the pointer.
+    let gone = t[1];
+    rt.update(move |s: &mut Shell, tx| s.run(Command::CloseTab(gone), tx));
+    moment(&mut rt, 0.5);
+    rt.pointer_up(x, y);
+    moment(&mut rt, 0.2);
+    assert_eq!(ids(&rt), [t[0], t[2], t[3]]);
+}
+
+#[test]
+fn closing_a_tab_behind_gives_the_engine_one_order() {
+    let mut b = Browser::default();
+    b.navigate(b.active(), web("https://a.example")).unwrap();
+    b.open_tab(web("https://b.example"));
+    let (mut rt, log) = with_engine(b);
+    let t = ids(&rt);
+    click(&mut rt, &format!("tab-{}", t[0].get()));
+    click(&mut rt, &format!("tab-{}", t[1].get()));
+    tell(&mut rt, &log, t[0], EngineEvent::Sound { playing: true, muted: false });
+    log.borrow_mut().orders.clear();
+    let at = point_at(&mut rt, &close_of(t[0]));
+    press_at(&mut rt, at);
+    press_at(&mut rt, at);
+    assert_eq!(log.borrow().orders[0], format!("close {}", t[0].get()), "it is closed, and neither muted nor shown");
 }
