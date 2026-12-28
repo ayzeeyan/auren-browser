@@ -469,6 +469,7 @@ impl WebView2 {
             unsafe { profile.SetDefaultDownloadFolderPath(folder).ok() };
         }
         // Before the first address, so that nothing is asked for unseen.
+        self.shield.settle(RULES);
         let news = self.shared.clone();
         ready.guard = Guard::new(&ready.core, self.shield.clone(), page.private, move || note(&news, |_| {})).ok();
         if let Some(guard) = &ready.guard {
@@ -1671,6 +1672,8 @@ fn create(
     }
 }
 
+/// How long the first page waits for Shield's rules, should they take unusually long.
+const RULES: Duration = Duration::from_secs(2);
 const HALTED: &str = "It was stopped before anything had come.";
 
 const NOWHERE: &str = "This address can’t be opened. Check it for typing errors.";

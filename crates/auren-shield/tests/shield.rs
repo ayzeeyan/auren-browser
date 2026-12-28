@@ -242,7 +242,7 @@ fn list(rules: usize) -> Vec<u8> {
 fn a_list_is_fetched_checked_kept_and_survives_bad_versions() {
     let dir = scratch("list");
     let shield = Shield::open(Some(dir.clone()), Some(server));
-    wait(&shield, |s| s.look().ready);
+    shield.settle(Duration::from_secs(20));
     let idle = |s: &Shield| s.look().fetching.is_empty();
     let state = |s: &Shield| s.look().settings.list("easylist").cloned().unwrap();
 
@@ -278,7 +278,7 @@ fn a_list_is_fetched_checked_kept_and_survives_bad_versions() {
     shield.save_now().unwrap();
     let asked = ASKED.lock().unwrap().len();
     let again = Shield::open(Some(dir.clone()), Some(server));
-    wait(&again, |s| s.look().ready);
+    again.settle(Duration::from_secs(20));
     assert!(blocks(&again, "https://ad7.test/x", Kind::Image));
     assert!(again.look().settings.sites.contains("quiet.example"));
     assert_eq!(again.look().counts, Counts { blocked: 1, trackers: 1 });
@@ -290,7 +290,7 @@ fn a_list_is_fetched_checked_kept_and_survives_bad_versions() {
     let start = |change: &dyn Fn()| {
         change();
         let shield = Shield::open(Some(dir.clone()), Some(server));
-        wait(&shield, |s| s.look().ready);
+        shield.settle(Duration::from_secs(20));
         shield
     };
     wait(&again, |_| compiled.exists());
@@ -323,8 +323,8 @@ fn damaged_settings_are_put_aside() {
     let dir = scratch("damaged");
     std::fs::write(dir.join("shield.json"), b"{ not json").unwrap();
     let shield = Shield::open(Some(dir.clone()), None);
-    wait(&shield, |s| s.look().ready);
-    assert!(shield.look().lost);
+    shield.settle(Duration::from_secs(20));
+    assert!(shield.look().ready && shield.look().lost);
     assert!(blocks(&shield, "https://doubleclick.net/x.js", Kind::Script), "it still works");
     assert_eq!(std::fs::read(dir.join("shield.damaged.json")).unwrap(), b"{ not json");
     std::fs::remove_dir_all(dir).ok();

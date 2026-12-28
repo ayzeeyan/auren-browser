@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::cache;
@@ -50,6 +50,8 @@ struct Inner {
     fetch: Option<Fetch>,
     filter: RwLock<Arc<Filter>>,
     state: Mutex<State>,
+    /// Told once the first rules are in place.
+    settled: Condvar,
     /// Held while rules are compiled or lists changed, so that only one at a time does it.
     work: Mutex<Texts>,
     /// Held while the settings are written.
@@ -134,6 +136,7 @@ impl Shield {
             fetch,
             filter: RwLock::default(),
             state: Mutex::new(State { settings: Arc::new(settings), lost, ..State::default() }),
+            settled: Condvar::new(),
             work: Mutex::default(),
             disk: Mutex::default(),
             wake: Mutex::default(),
@@ -412,13 +415,20 @@ impl Shield {
 
     // Compiling.
 
+    /// Waits for the first rules, but not for longer than `most`, so that the first page is not loaded without them.
+    /// Lists compiled earlier take a few milliseconds, new ones around a hundred.
+    pub fn settle(&self, most: Duration) {
+        let state = lock(&self.0.state);
+        drop(self.0.settled.wait_timeout_while(state, most, |state| !state.ready));
+    }
+
     fn compile_all(&self) {
+        // Said however this ends, or every page would wait in vain.
+        let _done = Settles(self);
         let rules = lock(&self.0.state).settings.rules.join("\n");
         lock(&self.0.work).engines.own = own_engine(rules);
         self.compile(false);
         self.compile(true);
-        lock(&self.0.state).ready = true;
-        self.changed();
     }
 
     /// Compiles the lists of one kind anew.
@@ -496,6 +506,16 @@ impl Shield {
         };
         std::fs::create_dir_all(dir)?;
         write_whole(&dir.join(FILE), &serde_json::to_vec_pretty(&*settings)?)
+    }
+}
+
+struct Settles<'a>(&'a Shield);
+
+impl Drop for Settles<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.0.state).ready = true;
+        self.0.0.settled.notify_all();
+        self.0.changed();
     }
 }
 
