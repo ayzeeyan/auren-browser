@@ -17,6 +17,7 @@ mod stage;
 mod theme;
 mod toolbar;
 mod widgets;
+mod wing;
 mod worksets;
 
 use std::collections::{BTreeSet, HashMap};
@@ -308,7 +309,7 @@ pub struct Shell {
     over_crown: bool,
     /// Until when the strip stays out by itself, to say whose page has come or is asking for something.
     announce: Option<f64>,
-    flyout: sidebar::Flyout,
+    wing: wing::Wing,
     profiles: Option<Box<dyn Profiles>>,
     /// The profiles as last read.
     people: Vec<Profile>,
@@ -693,18 +694,7 @@ impl Shell {
                 }
                 self.cycle = Some(cycle);
             }
-            Command::CloseTab(id) => {
-                // The card beside a folded sidebar goes on to the tab that takes this one's place, so
-                // that several can be closed without moving the pointer.
-                let tabs = b.workspace().tabs();
-                let next = tabs.iter().position(|tab| tab.id() == id).and_then(|at| {
-                    tabs.get(at + 1).or_else(|| tabs.get(at.checked_sub(1)?)).filter(|tab| !tab.pinned()).map(Tab::id)
-                });
-                if self.flyout.tab == Some(id) {
-                    self.flyout.tab = next;
-                }
-                b.close_tab(id).ok();
-            }
+            Command::CloseTab(id) => drop(b.close_tab(id)),
             Command::CloseActiveTab => drop(b.close_tab(active)),
             Command::PutAway(id) => {
                 if id == active {
@@ -1689,7 +1679,7 @@ impl Shell {
             return;
         }
         (self.reveal, self.over_panel, self.sizing) = (Reveal::default(), false, false);
-        (self.crown, self.over_crown, self.flyout) = (Reveal::default(), false, sidebar::Flyout::default());
+        (self.crown, self.over_crown, self.wing) = (Reveal::default(), false, wing::Wing::default());
         self.announce(tx);
         if mode.hides() && was == SidebarMode::Pinned {
             // The pointer may well be on it, which is not known until it has been drawn there.
@@ -2835,7 +2825,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             root = root.children(toolbar::crown(s, cx.chrome_insets(), &t)).child(toolbar::top(s));
         }
     }
-    root = root.children(sidebar::flyout(s, &t)).children(trail(s, cx.window_size(), &t));
+    root = root.children(wing::view(s, &t)).children(trail(s, cx.window_size(), &t));
     root = root.children(peek::view(s, cx.window_size(), &t));
     root = root.children(worksets::note(s, cx.window_size(), &t));
     root = root.children(shield::picking(s, cx.window_size(), &t));

@@ -2,7 +2,7 @@
 
 mod common;
 
-use auren_core::{Browser, TabId};
+use auren_core::{Browser, SidebarMode, TabId};
 use auren_ui::{Command, EngineEvent, Shell};
 use common::*;
 use rune::Runtime;
@@ -119,4 +119,67 @@ fn closing_a_tab_behind_gives_the_engine_one_order() {
     press_at(&mut rt, at);
     press_at(&mut rt, at);
     assert_eq!(log.borrow().orders[0], format!("close {}", t[0].get()), "it is closed, and neither muted nor shown");
+}
+
+/// The folded sidebar, with a page behind the first tab that plays.
+fn folded() -> (Runtime<Shell>, Vec<TabId>) {
+    let mut b = Browser::default();
+    b.navigate(b.active(), web("https://0.example")).unwrap();
+    for i in 1..6 {
+        b.open_tab(web(&format!("https://{i}.example")));
+    }
+    b.prefs.set_sidebar(SidebarMode::Compact);
+    let (mut rt, log) = with_engine(b);
+    let t = ids(&rt);
+    click(&mut rt, &format!("tab-{}", t[0].get()));
+    click(&mut rt, &format!("tab-{}", t[5].get()));
+    rt.pointer_move(900.0, 400.0);
+    tell(&mut rt, &log, t[0], EngineEvent::Sound { playing: true, muted: false });
+    moment(&mut rt, 0.3);
+    (rt, t)
+}
+
+fn wing(id: TabId, what: &str) -> String {
+    format!("tab-wing/of-{}/{what}", id.get())
+}
+
+#[test]
+fn closing_is_the_first_thing_beside_a_folded_tab() {
+    let (mut rt, t) = folded();
+    let icon = format!("tab-{}", t[0].get());
+    let (x, y) = rt.find(&icon).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    let at = |rt: &Runtime<Shell>, key: &str| rt.presented(key).map(|(rect, _)| rect);
+    let (row, close, sound) = (at(&rt, &icon).unwrap(), at(&rt, &wing(t[0], "close")), at(&rt, &wing(t[0], "sound")));
+    let (close, sound) = (close.expect("close is there without waiting"), sound.expect("the page plays"));
+    assert!(row[0] + row[2] <= close[0] && close[0] - row[0] - row[2] < 8.0, "{close:?} touches {row:?}");
+    assert!(close[0] + close[2] <= sound[0] && close[2] >= 28.0 && sound[2] >= 28.0, "{sound:?} is further out");
+    assert!(rt.find("tab-name").is_none(), "the name waits");
+    moment(&mut rt, 0.6);
+    let name = at(&rt, "tab-name").expect("and comes once the pointer rests");
+    assert!(name[0] >= sound[0] + sound[2], "beyond the buttons");
+    assert_eq!(at(&rt, &wing(t[0], "close")), Some(close), "which stay where they were");
+}
+
+#[test]
+fn folded_tabs_close_in_a_row_without_a_word_of_sound() {
+    let (mut rt, t) = folded();
+    point_at(&mut rt, &format!("tab-{}", t[0].get()));
+    let at = rt.find(&wing(t[0], "close")).unwrap();
+    // The way there leaves the icon for a moment.
+    rt.pointer_move((at.0 + 27.0) / 2.0, at.1);
+    moment(&mut rt, 0.05);
+    rt.pointer_move(at.0, at.1);
+    moment(&mut rt, 0.3);
+    for _ in 0..4 {
+        press_at(&mut rt, at);
+    }
+    assert_eq!(ids(&rt), t[4..], "four gone with one hand");
+    assert_eq!(rt.state.browser().active(), t[5]);
+    assert_eq!(rt.find(&wing(t[4], "close")).map(|(x, _)| x), Some(at.0));
+    rt.pointer_move(900.0, 400.0);
+    moment(&mut rt, 0.4);
+    rest(&mut rt);
+    assert!(rt.find("tab-wing").is_none(), "and nothing stays behind");
 }

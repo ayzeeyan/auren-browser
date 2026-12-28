@@ -1617,26 +1617,6 @@ fn a_press_on_close_or_mute_never_drags_the_tab() {
 }
 
 #[test]
-fn folded_tabs_can_be_closed_from_their_card() {
-    let (mut rt, t) = with_tabs(3);
-    drive(&mut rt, Command::SetSidebar(SidebarMode::Compact));
-    let before = width(&rt, "sidebar");
-    let (x, y) = rt.find(&format!("tab-{}", t[0].get())).unwrap();
-    rt.pointer_move(x, y);
-    moment(&mut rt, 0.6);
-    let (cx, cy) = rt.find("tab-card/close").expect("the card has a close button");
-    // The way there leaves the icon.
-    rt.pointer_move((x + cx) / 2.0, (y + cy) / 2.0);
-    moment(&mut rt, 0.05);
-    rt.pointer_move(cx, cy);
-    moment(&mut rt, 0.3);
-    assert_eq!(width(&rt, "sidebar"), before, "the sidebar stays folded");
-    click(&mut rt, "tab-card/close");
-    assert!(rt.state.browser().tab(t[0]).is_none());
-    assert_eq!(rt.state.browser().active(), t[2]);
-}
-
-#[test]
 fn a_pinned_tab_is_not_lost_by_closing_it() {
     let (mut rt, log, id) = one_page();
     drive(&mut rt, Command::SetPinned(id, true));

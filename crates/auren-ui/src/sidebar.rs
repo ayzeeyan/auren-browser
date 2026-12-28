@@ -1,13 +1,11 @@
 //! Workspaces and tabs.
 
-use std::time::Duration;
-
 use auren_core::{
-    Group, GroupId, InternalPage, Load, Motion, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace, site,
+    Group, GroupId, InternalPage, Load, Motion, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace,
 };
 use rune::{
-    Align, Color, Cursor, Drag, El, Key, KeyEvent, Mods, Phase, PointerPress, ScrollSpec, Side, Spring, SurfaceFit,
-    TextEdit, Transition, Tx, col, el, row, spacer, text,
+    Color, Cursor, Drag, El, Key, KeyEvent, Mods, Phase, PointerPress, ScrollSpec, Side, Spring, SurfaceFit, TextEdit,
+    Transition, Tx, col, el, row, spacer, text,
 };
 
 use crate::command::Command;
@@ -18,8 +16,8 @@ use crate::theme::{
     GROUP, GUTTER, INSET, LABEL, PANEL_RADIUS, PANEL_TOP, RADIUS, RAIL_W, REACH, ROW_GAP, ROW_H, SMALL, STRIP_H,
     STRONG, TAB, TAB_ON, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
 };
-use crate::widgets::{field, glass, hairline, icon_button, overlay, panel, row_button, runs, sheen};
-use crate::{Named, SELECT, Shell, TabDrag, closing, toolbar};
+use crate::widgets::{field, glass, hairline, icon_button, panel, row_button, runs, sheen};
+use crate::{Named, SELECT, Shell, TabDrag, closing, toolbar, wing};
 
 pub fn width(prefs: &Preferences) -> f32 {
     match prefs.sidebar() {
@@ -442,13 +440,13 @@ fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         });
         tile.help(tab.title()).help_side(Side::Bottom).children(sound)
     } else {
-        flown(tile, id).children(sound_sign(tab, s, t))
+        wing::spread(tile, id).children(sound_sign(tab, s, t))
     };
     if active { glass(tile, t) } else { tile.fill(t.well) }
 }
 
 /// Mutes a tab that is heard, or lets it be heard again.
-fn sound_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
+pub fn sound_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
     let page = s.pages.get(&tab.id()).filter(|p| p.playing || p.muted)?;
     let (label, icon) = if page.muted { ("Unmute", Glyph::Muted) } else { ("Mute", Glyph::Sound) };
     let command = Command::SetMuted(tab.id(), !page.muted);
@@ -462,7 +460,7 @@ fn own_target(button: El) -> El {
     button.size(TARGET, TARGET).radius(7.0)
 }
 
-/// Shows on a bare icon that its page is heard or muted. The control for it is on the card beside it.
+/// Shows on a bare icon that its page is heard or muted. The control for it is on its wing.
 fn sound_sign(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
     let page = s.pages.get(&tab.id()).filter(|p| p.playing || p.muted)?;
     let ink = if page.muted { t.muted } else { t.accent };
@@ -470,8 +468,8 @@ fn sound_sign(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
     Some(row().key("sound-sign").absolute(0.0, 0.0).w_full().justify_end().padding(5.0).child(dot).inert())
 }
 
-/// Closes a tab, or lets a pinned one's page go. Rows and cards have it in the same place for every tab.
-fn close_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
+/// Closes a tab, or lets a pinned one's page go. Rows and wings have it in the same place for every tab.
+pub fn close_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
     let id = tab.id();
     if tab.pinned() {
         let label = format!("Unload {}", tab.title());
@@ -505,73 +503,6 @@ fn tab_key(s: &mut Shell, id: TabId, event: &KeyEvent, tx: &mut Tx) -> bool {
         _ => return false,
     }
     true
-}
-
-/// The folded sidebar's icon under the pointer, which shows a card beside it.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Flyout {
-    pub tab: Option<TabId>,
-    /// Whether the pointer is on the icon, and whether it is on the card.
-    pub row: bool,
-    pub card: bool,
-}
-
-/// Has an icon of the folded sidebar bring out its card.
-fn flown(el: El, id: TabId) -> El {
-    el.hover_delays(Duration::from_millis(90), Duration::from_millis(180)).on_hover_change(
-        move |s: &mut Shell, over, _: &mut Tx| {
-            if over {
-                s.flyout = Flyout { tab: Some(id), row: true, card: false };
-            } else if s.flyout.tab == Some(id) {
-                s.flyout.row = false;
-                if !s.flyout.card {
-                    s.flyout.tab = None;
-                }
-            }
-        },
-    )
-}
-
-/// Everything a row has room for and an icon has not: the name, its site, sound and closing. The
-/// sidebar keeps its width, and the page its place.
-pub fn flyout(s: &Shell, t: &Theme) -> Option<El> {
-    let compact = s.browser.prefs.sidebar() == SidebarMode::Compact && s.overlay.is_none() && s.tab_drag.is_none();
-    let tab = s.flyout.tab.filter(|_| compact).and_then(|id| s.browser.tab(id))?;
-    let id = tab.id();
-    let host = if tab.location().is_web() { site(tab.location().url()) } else { "" };
-    let about = if tab.location().is_web() && !s.pages.contains_key(&id) {
-        format!("{host} · not loaded").trim_start_matches(" · ").to_owned()
-    } else {
-        host.to_owned()
-    };
-    let names = col()
-        .min_w(0.0)
-        .max_w(230.0)
-        .child(text(tab.title().to_owned()).font(TAB_ON).color(t.text).truncate())
-        .children((!about.is_empty()).then(|| text(about).font(SMALL).color(t.muted).truncate()));
-    let sound = sound_button(tab, s, t).or_else(|| {
-        let page = s.pages.get(&id).filter(|_| tab.location().is_web())?;
-        let command = Command::SetMuted(id, !page.muted);
-        Some(row_button("sound", format!("Mute {}", tab.title()), Glyph::Sound, t.muted, command, t).help("Mute"))
-    });
-    // Touches the sidebar, so that nothing lies between an icon and its card.
-    let card = overlay(t).radius(12.0).min_h(44.0).pl(14.0).pr(8.0).py(7.0).justify_center().child(
-        row().gap(6.0).center_y().child(names).child(el().w(4.0)).children(sound).children(close_button(tab, s, t)),
-    );
-    let place = el()
-        .key("tab-card")
-        .role("group")
-        .label(format!("Tab: {}", tab.title()))
-        .pl(GUTTER - 2.0)
-        .hover_delays(Duration::ZERO, Duration::from_millis(180))
-        .on_hover_change(|s: &mut Shell, over, _: &mut Tx| {
-            s.flyout.card = over;
-            if !over && !s.flyout.row {
-                s.flyout.tab = None;
-            }
-        })
-        .anchored(format!("tab-{}", id.get()), Side::Right, Align::Center, 0.0);
-    Some(place.child(card))
 }
 
 fn row_of_icons(icons: impl Iterator<Item = El>) -> El {
@@ -650,7 +581,7 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         item = item.border(1.0, t.hairline);
     }
     if !open {
-        return flown(item, id).children(sound_sign(tab, s, t));
+        return wing::spread(item, id).children(sound_sign(tab, s, t));
     }
     // Each has a place of its own. Closing is there whatever the page does: on the selected row and the
     // one under the pointer it is seen, and elsewhere its place is kept, so that nothing jumps.
