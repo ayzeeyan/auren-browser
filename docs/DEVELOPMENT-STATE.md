@@ -16,7 +16,7 @@ last commit of 0.2. The reports in `history` tell of what came before.
 | 25 Core and state | Done, up to `b5a9e3d`. A profile made by the 0.2 package opened with nothing lost, also after a hard stop. |
 | 26 Brand, look and two additions | Done, up to `68d89c1`. New mark, colours, sidebar and new tab; settings by search, tidying tabs, one panel for a site. Seen in the real window. |
 | 27 Repository | Done, up to `aaccbf8`. Audit of files and history, notices, packaging with checksums, README and the other pages, CI (never run on GitHub). Checked and packaged from an export of the tracked files. |
-| 28 Release | Done. Seven faults found by a read-only review were mended first. The package was rebuilt from `aa203bf` and tried by itself. |
+| 28 Release | Done. Seven faults found by a read-only review were mended first. The package was rebuilt from `59de0d9` and tried by itself. |
 
     .\scripts\verify.ps1            formatting, lints, 306 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
