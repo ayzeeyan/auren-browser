@@ -1,10 +1,10 @@
 # Development state
 
-**A usable development browser.** Everyday browsing works on real sites. Not audited, not signed, no
-updates of its own.
+**1.0.0, finished here and not published.** Everyday browsing works on real sites. Not audited, not signed, no
+updates of its own. What was done and what was proved: [history/AUREN-1.0-REPORT.md](history/AUREN-1.0-REPORT.md).
 
 ## Now
-Auren 1.0 is under way: phases 22 to 28 of its brief, which stays out of Git with `reference.png`. It began at `d49fb31`, the
+Phases 22 to 28 of the brief for 1.0 are done. The brief stays out of Git, with `reference.png`. They began at `d49fb31`, the
 last commit of 0.2. The reports in `history` tell of what came before.
 
 | Phase | State |
@@ -14,20 +14,21 @@ last commit of 0.2. The reports in `history` tell of what came before.
 | 24 Shield 1.0 | Done, up to `d78caea`. Coverage and video tests on local servers; YouTube seen briefly, its in-video advertisements are not blocked. |
 | 25 Core and state | Done, up to `b5a9e3d`. A profile made by the 0.2 package opened with nothing lost, also after a hard stop. |
 | 26 Brand, look and two additions | Done, up to `68d89c1`. New mark, colours, sidebar and new tab; settings by search, tidying tabs, one panel for a site. Seen in the real window. |
-| 27 Repository | Under way. Done: audit of files and history, notices, packaging with checksums, changelog, contributing, security and issue pages, CI (never run on GitHub). Left: README, a check from an export. |
-| 28 Release | Waiting. |
+| 27 Repository | Done, up to `aaccbf8`. Audit of files and history, notices, packaging with checksums, README and the other pages, CI (never run on GitHub). Checked and packaged from an export of the tracked files. |
+| 28 Release | Done. Seven faults found by a read-only review were mended first. The package was built from `669c536` and tried by itself; commits after it change documents that are not in it. |
 
-    .\scripts\verify.ps1            formatting, lints, 299 tests
+    .\scripts\verify.ps1            formatting, lints, 301 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
     .\scripts\package.ps1           artifacts\package\Auren-1.0.0-windows-x64-portable.zip
 
 ### Next, in this order
-1. README: rewrite with a real picture. `node scripts/visit-fixture.mjs`, then `drive.ps1 -Release` with `/story/A-TITLE` pages.
-   Say there that Auren's own code has no licence yet.
-2. Export the tracked files (`git archive`) to a scratch folder; `verify.ps1` and `package.ps1` must pass there.
-3. Phase 28 with the unpacked zip: open, save, restore, quit; a copy of a 0.2 profile; 0.2 on a copy of a 1.0 profile (not tried
-   yet, the package's README is careful about it); closing and muting in every mode; Shield; private tabs. Then decide 1.0.0 or rc.
+1. The owner decides what is listed below. Nothing is pushed before that.
+2. After a push, look at the first run of `.github/workflows/check.yml`. It has never run.
+3. Start the package on a PC that never had the Visual C++ runtime, and run `install.ps1` there. Both are untried for 1.0.
+4. Work through "Not checked" by hand, a call with camera and microphone first.
+5. Signing and an update path, before anyone relies on it.
+6. Try Servo behind `Engine` on a branch (ENGINE-OPTIONS.md).
 
 ### For the owner to decide
 - A licence for Auren's own code, and whether to open private vulnerability reports.
@@ -47,7 +48,7 @@ last commit of 0.2. The reports in `history` tell of what came before.
 - A handler that waits for a page's answer must hold what it needs weakly: a page that closes never answers, and the runtime
   keeps the handler.
 - `drive.ps1`: `roll:NOTCHES` turns the real wheel under the real pointer, which is the only one Auren's own lists hear.
-- A closed tab remembers its group (`Closed::group`), also in `session.json`. `Browser::undo_close` takes back several.
+- A closed tab remembers its group (`Closed::group`), also in `session.json`.
 - Shield: SHIELD.md. `scripts/shield-coverage.mjs` and `shield-video.mjs` run Auren and fail when something gets through or
   breaks; go through both after touching `guard.rs`. `shield-fixture.mjs` is a page to look at by hand.
 - Workers in frames of other sites wait for a debugger as soon as Shield attaches to those frames, so they have to be
@@ -117,7 +118,9 @@ last commit of 0.2. The reports in `history` tell of what came before.
   page is told about the pointer only outside `Placed.watched`; presses there are still the page's. Seen in the app
   with a page that counts: no resize, no blur of a focused field, first click works, Esc gives the page the keyboard.
 - `drive.ps1`: a posted `hover` does not last, since Windows says at once that the pointer has left. `point:X,Y` moves
-  the real one and puts it back. `front` makes Auren the window in use, which the edge asks for.
+  the real one and puts it back. `front` makes Auren the window in use, which the edge asks for. In Sleek and Immersive a posted
+  click counts as a visit, and the panel leaves after it unless the real pointer rests there: `front ctrl:B point:X,Y click:X,Y`.
+- `Undo::Closed` and `Undo::Tidied` name tabs by the ids they had; `Browser::undo_close` brings back those and no others.
 - Peek, Quick switch, Worksets and sites kept awake: see ARCHITECTURE.md. `Browser::peek` is in no workspace, so nothing saves it.
 - A download the server breaks off: the engine announces it again and never says it gave up. Ten seconds without a byte counts
   as failed (`GIVES_UP` in `webview2.rs`).
@@ -136,7 +139,7 @@ last commit of 0.2. The reports in `history` tell of what came before.
 
 ## Tested only without a window
 Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. Importing
-and exporting bookmarks, folders, paste and go, closing duplicates, carrying tabs with a finger.
+and exporting bookmarks, folders, paste and go, carrying tabs with a finger.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.
@@ -153,8 +156,3 @@ and exporting bookmarks, folders, paste and go, closing duplicates, carrying tab
 - Printing uses the engine's own dialog, as do permission prompts and page context menus.
 - The runtime's permission prompt keeps its own square look.
 - Windows only.
-
-## Next
-1. Work through "Not checked" by hand.
-2. Try Servo behind `Engine` on a branch (ENGINE-OPTIONS.md).
-3. Signing and an update path, before anyone else uses it.
