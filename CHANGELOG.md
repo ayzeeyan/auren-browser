@@ -16,6 +16,7 @@ Tabs
 - A list of 500 tabs builds only the rows in view.
 - Closing one tab, unloading it, closing a peek or quitting asks first too, if something was typed into the page. What was searched
   for does not count.
+- A peek is solid while its page loads, and no longer shows the page below through it.
 
 Auren Shield
 - Judges frames, workers and beacons by where they are, waits with the first page until its rules are ready, and says why

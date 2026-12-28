@@ -86,7 +86,18 @@ pub fn view(s: &Shell, (width, height): (f32, f32), t: &Theme) -> Option<El> {
         .shadow(20.0, 60.0, t.shadow)
         .child(bar)
         .child(line)
-        .child(stage::page(s, tab, t).grow(1.0).min_h(0.0).w_full());
+        .child(
+            col()
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .child(stage::page(s, tab, t).grow(1.0).min_h(0.0).w_full())
+                // Until the page has come, the page below would be seen through its place.
+                .children(
+                    (!known && tab.load == Load::Loading)
+                        .then(|| el().absolute(0.0, 0.0).w_full().h_full().fill(t.stage)),
+                ),
+        );
     let away = |s: &mut Shell, tx: &mut Tx| s.run(Command::ClosePeek, tx);
     Some(
         col()
