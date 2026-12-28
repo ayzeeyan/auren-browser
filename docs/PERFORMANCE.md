@@ -20,6 +20,32 @@ Keep the desktop unlocked and leave the window uncovered: Windows slows down a w
 was thrown away for that, with every movement drawn as a single frame about 260 ms late. `benchmark.ps1` now
 keeps its window on top.
 
+## 1.0 as packaged
+
+28 December 2026, the same computer, the build of `669c536`, next to the packaged 0.2 run the same way on the same evening. The interface
+five times for 1.0 and three times for 0.2; each run its own figure.
+
+| | 0.2 | 1.0 |
+|---|---|---|
+| First frame on the display, ms after process start | 227, 209, 202 | 322 (the first start of the series), 226, 185, 241, 227 |
+| Of that, opening the graphics adapter, ms | 90, 114, 92 | 103, 110, 90, 119, 127 |
+| Private memory at rest, no page, MB | 108–110 | 111–113 |
+| Processor at rest, 30 s, % of one core / frames drawn | 0.00–0.05 / 0–1 | 0.00–0.10 / 0–2 |
+| Sidebar, between frames shown: median / 95 % / 99 %, ms | 16.6–16.7 / 16.8–17.0 / 17.2–33.3 | 16.7 / 16.7–16.8 / 33.1–33.2 |
+| Processor time a frame, median, ms | 3.8–3.9 | 3.1–3.4 |
+| Switch tab, shown: median / 95 %, ms | 56–60 / 63–65 | 55–59 / 62–65 |
+
+**The window comes a little later than in 0.2.** Timed from outside, as soon as Windows shows it, with the two programs started in turn 12 times each
+on new profiles: median 201 ms (169–217) against 179 (150–235). Auren's own steps take as long as before; what differs is the time Windows
+and the driver take to open the graphics adapter, which also varies most from start to start. The slow first start had lost 112 ms
+before Auren's own code ran. Why the adapter takes longer was not found.
+
+**A frame costs less, and memory at rest is 2–3 MB higher.** One frame in a hundred still comes one refresh late.
+
+Once, on a build eight commits older that differs in nothing measured here: with a hidden sidebar over a page no frame was drawn in 30 s,
+before the movements and after; the sidebar's first and last frame came 38 and 747 ms after the key; a switch between loaded pages was drawn by
+the page after 27 ms (95 %: 43).
+
 ## On the way to 1.0
 
 28 December 2026, the same computer. One run of each benchmark, so only large differences mean anything.
