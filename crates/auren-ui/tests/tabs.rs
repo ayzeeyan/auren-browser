@@ -5,7 +5,7 @@ mod common;
 use auren_core::{Browser, SidebarMode, TabId};
 use auren_ui::{Command, EngineEvent, Shell};
 use common::*;
-use rune::{Key, Runtime};
+use rune::{Key, Runtime, TouchPhase};
 
 fn ids(rt: &Runtime<Shell>) -> Vec<TabId> {
     rt.state.browser().workspace().tabs().iter().map(|tab| tab.id()).collect()
@@ -258,4 +258,30 @@ fn a_folded_tab_shows_its_wing_to_the_keyboard_too() {
     rt.window_focus(false);
     moment(&mut rt, 0.3);
     assert!(rt.find("tab-wing").is_none(), "the page has the keyboard now");
+}
+
+/// A tap of a finger, which never hovers.
+fn tap(rt: &mut Runtime<Shell>, (x, y): (f32, f32), at: f64) {
+    rt.touch(7, TouchPhase::Started, x, y, at);
+    rt.frame(FRAME);
+    rt.touch(7, TouchPhase::Ended, x, y, at + 0.05);
+    moment(rt, 0.5);
+}
+
+#[test]
+fn a_finger_can_close_folded_tabs_too() {
+    let (mut rt, t) = folded();
+    let icon = rt.find(&format!("tab-{}", t[1].get())).unwrap();
+    tap(&mut rt, icon, 1.0);
+    assert_eq!(rt.state.browser().active(), t[1], "a tap chooses the tab");
+    let close = rt.find(&wing(t[1], "close")).expect("and what can be done to it stays in reach");
+    tap(&mut rt, close, 2.0);
+    tap(&mut rt, close, 3.0);
+    assert_eq!(ids(&rt), [t[0], t[3], t[4], t[5]]);
+    let other = rt.find(&format!("tab-{}", t[5].get())).unwrap();
+    tap(&mut rt, other, 4.0);
+    assert!(rt.find(&wing(t[5], "close")).is_some() && rt.find(&wing(t[3], "close")).is_none());
+    rt.update(|s: &mut Shell, tx| s.run(Command::NewTab, tx));
+    moment(&mut rt, 0.4);
+    assert!(rt.find("tab-wing").is_none(), "it goes with the next thing done");
 }

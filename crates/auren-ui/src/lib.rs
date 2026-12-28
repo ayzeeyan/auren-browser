@@ -539,6 +539,9 @@ impl Shell {
     /// Ids come from the frame the user acted on. If what they name has gone since, the command has
     /// nothing left to do.
     pub fn run(&mut self, command: Command, tx: &mut Tx) {
+        if !matches!(command, Command::SetMuted(..)) {
+            self.wing.let_go();
+        }
         // Destructive commands ask first; `confirm` runs them.
         let asks = match &command {
             Command::ClearHistory => self.browser.library.visits().next().is_some(),
@@ -2468,6 +2471,7 @@ impl Shell {
             }
             EngineEvent::Shortcut(command) => return self.run(command, tx),
             EngineEvent::Pressed => {
+                self.wing.let_go();
                 self.reveal.dismiss(tx.clock());
                 return;
             }

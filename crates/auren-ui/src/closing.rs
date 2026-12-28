@@ -67,7 +67,9 @@ pub fn close(s: &mut Shell, id: TabId, tx: &mut Tx) {
     let group = s.browser.tab(id).and_then(|tab| tab.group());
     let lines: Vec<Line> = rows.iter().map(Line::of).collect();
     let tops = sidebar::tops(s, &rows);
+    let wing = s.wing;
     s.run(Command::CloseTab(id), tx);
+    s.wing = wing;
     s.give_back_caret();
     let Some(place) = place.filter(|_| s.browser.tab(id).is_none()) else { return };
     if lines.len() == 1 {

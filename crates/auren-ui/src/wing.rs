@@ -10,6 +10,7 @@ use auren_core::{Row, SidebarMode, Tab, TabId, site};
 use rune::{Align, El, Side, Tx, col, el, row, text};
 
 use crate::Shell;
+use crate::command::Command;
 use crate::glyph::{Glyph, glyph};
 use crate::sidebar::{TARGET, close_button, sound_button};
 use crate::theme::{ROW_H, SMALL, TAB_ON, Theme};
@@ -27,6 +28,8 @@ pub struct Wing {
     named: bool,
     /// The keyboard is on the icon.
     by_key: bool,
+    /// A finger tapped the icon, which has no way to rest on it. It stays until the next press.
+    by_touch: bool,
 }
 
 /// How long the pointer may be on neither, on its way from one to the other.
@@ -38,24 +41,30 @@ const SEAT: &str = "wing-seat";
 /// Gives an icon of the folded sidebar its wing.
 pub fn spread(icon: El, id: TabId) -> El {
     let rested = el().key("rested").absolute(0.0, 0.0).w_full().h_full().hover_delays(REST, Duration::ZERO);
-    icon.hover_delays(Duration::ZERO, BRIDGE)
-        .on_hover_change(move |s: &mut Shell, over, _: &mut Tx| {
-            if over {
-                s.wing = Wing { tab: Some(id), over_icon: true, named: s.wing.named, ..Wing::default() };
-            } else if s.wing.tab == Some(id) {
-                s.wing.over_icon = false;
-                s.wing.settle();
-            }
-        })
-        .on_focus_change(move |s: &mut Shell, on, tx: &mut Tx| {
-            if on && tx.focus_visible() {
-                s.wing = Wing { tab: Some(id), named: true, by_key: true, ..Wing::default() };
-            } else if s.wing.tab == Some(id) {
-                s.wing.by_key = false;
-                s.wing.settle();
-            }
-        })
-        .child(rested.on_hover_change(|s: &mut Shell, over, _: &mut Tx| s.wing.named |= over))
+    icon.on_press(move |s: &mut Shell, tx: &mut Tx| {
+        s.run(Command::SelectTab(id), tx);
+        if tx.touch_tap() {
+            s.wing.tapped(id);
+        }
+    })
+    .hover_delays(Duration::ZERO, BRIDGE)
+    .on_hover_change(move |s: &mut Shell, over, _: &mut Tx| {
+        if over {
+            s.wing = Wing { tab: Some(id), over_icon: true, named: s.wing.named, ..Wing::default() };
+        } else if s.wing.tab == Some(id) {
+            s.wing.over_icon = false;
+            s.wing.settle();
+        }
+    })
+    .on_focus_change(move |s: &mut Shell, on, tx: &mut Tx| {
+        if on && tx.focus_visible() {
+            s.wing = Wing { tab: Some(id), named: true, by_key: true, ..Wing::default() };
+        } else if s.wing.tab == Some(id) {
+            s.wing.by_key = false;
+            s.wing.settle();
+        }
+    })
+    .child(rested.on_hover_change(|s: &mut Shell, over, _: &mut Tx| s.wing.named |= over))
 }
 
 impl Wing {
@@ -63,11 +72,21 @@ impl Wing {
         self.tab.is_some() || self.spent.is_some()
     }
 
+    pub fn tapped(&mut self, tab: TabId) {
+        *self = Self { tab: Some(tab), named: true, by_touch: true, ..Self::default() };
+    }
+
+    /// Something else was pressed.
+    pub fn let_go(&mut self) {
+        self.by_touch = false;
+        self.settle();
+    }
+
     /// Goes on to the tab that came to where the closed one was, `top` down the list.
     pub fn pass(&mut self, heir: Option<TabId>, top: f32) {
         // Beside an icon that is gone, the next one calls its own wing.
         let kept = Self { tab: heir, spent: heir.is_none().then_some(top), over_icon: false, ..*self };
-        *self = if self.over_wing { kept } else { Self::default() };
+        *self = if self.over_wing || (self.by_touch && heir.is_some()) { kept } else { Self::default() };
     }
 
     /// Where in the list it hangs. Icons slide when one is closed, and a wing that slid along would leave
@@ -79,7 +98,7 @@ impl Wing {
     }
 
     fn settle(&mut self) {
-        if !self.over_icon && !self.over_wing && !self.by_key {
+        if !self.over_icon && !self.over_wing && !self.by_key && !self.by_touch {
             *self = Self::default();
         }
     }
@@ -89,7 +108,7 @@ impl Wing {
 pub fn view(s: &Shell, keyboard: bool, t: &Theme) -> Vec<El> {
     let compact = s.browser.prefs.sidebar() == SidebarMode::Compact && s.overlay.is_none() && s.tab_drag.is_none();
     // The icon keeps its focus while the page has the keyboard.
-    let pointed = s.wing.over_icon || s.wing.over_wing;
+    let pointed = s.wing.over_icon || s.wing.over_wing || s.wing.by_touch;
     let compact = compact && (pointed || keyboard);
     if s.wing.spent.is_some() && compact {
         let still = el().size(TARGET, TARGET).center().child(glyph(Glyph::Close, t.muted)).opacity(0.35);
