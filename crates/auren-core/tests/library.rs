@@ -1,4 +1,4 @@
-use auren_core::{Bookmark, Browser, Library, Location, read_html, write_html};
+use auren_core::{Beside, Bookmark, Browser, Library, Location, read_html, write_html};
 
 fn mark(url: &str, title: &str, folder: &str) -> Bookmark {
     Bookmark { url: url.into(), title: title.into(), folder: folder.into() }
@@ -86,4 +86,31 @@ fn duplicates_leave_the_active_tab_and_what_was_put_somewhere() {
     assert_eq!(b.duplicates(), [first, again]);
     b.select_tab(other).unwrap();
     assert_eq!(b.duplicates(), [first, again, active]);
+}
+
+#[test]
+fn a_bookmark_moves_next_to_another_and_back() {
+    let url = |name: char| format!("https://{name}.example/");
+    let marks = || ['a', 'b', 'c', 'd'].map(|name| mark(&url(name), "", "")).to_vec();
+    let order = |library: &Library| library.bookmarks().iter().map(|b| b.url.as_bytes()[8] as char).collect::<String>();
+    for (which, to, after) in [
+        ('a', Beside::Before(url('d')), "bcad"),
+        ('a', Beside::Behind(url('d')), "bcda"),
+        ('d', Beside::Before(url('a')), "dabc"),
+        ('c', Beside::Behind(url('a')), "acbd"),
+        ('b', Beside::Behind(url('a')), "abcd"),
+        ('b', Beside::Before(url('b')), "abcd"),
+        ('b', Beside::Before("https://gone.example/".into()), "abcd"),
+    ] {
+        let mut library = Library::default();
+        library.add_bookmarks(marks());
+        let was = library.bookmark_place(&url(which)).unwrap();
+        assert_eq!(library.move_bookmark(&url(which), &to), after != "abcd", "{which} {to:?}");
+        assert_eq!(order(&library), after, "{which} {to:?}");
+        library.move_bookmark(&url(which), &was);
+        assert_eq!(order(&library), "abcd", "{which} {to:?} and back");
+    }
+    let mut one = Library::default();
+    one.add_bookmarks(vec![mark(&url('a'), "", "")]);
+    assert_eq!(one.bookmark_place(&url('a')), None);
 }

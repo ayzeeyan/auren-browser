@@ -21,6 +21,13 @@ pub struct Visit {
     pub at: u64,
 }
 
+/// Where a bookmark stands, told by the address of the one next to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Beside {
+    Before(String),
+    Behind(String),
+}
+
 /// Bookmarks and history, shared by every workspace.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Library {
@@ -144,6 +151,30 @@ impl Library {
         if let Some(bookmark) = self.bookmarks.iter_mut().find(|b| b.url == url) {
             title.trim().clone_into(&mut bookmark.title);
         }
+    }
+
+    /// Where a bookmark is now, unless it is the only one.
+    pub fn bookmark_place(&self, url: &str) -> Option<Beside> {
+        let at = self.bookmarks.iter().position(|b| b.url == url)?;
+        let next = self.bookmarks.get(at + 1).map(|b| Beside::Before(b.url.clone()));
+        next.or_else(|| Some(Beside::Behind(self.bookmarks.get(at.checked_sub(1)?)?.url.clone())))
+    }
+
+    /// Puts a bookmark next to another. Returns whether that changed anything.
+    pub fn move_bookmark(&mut self, url: &str, to: &Beside) -> bool {
+        let (other, behind) = match to {
+            Beside::Before(other) => (other, 0),
+            Beside::Behind(other) => (other, 1),
+        };
+        let at = |url: &str| self.bookmarks.iter().position(|b| b.url == url);
+        let (Some(from), Some(beside)) = (at(url), at(other)) else { return false };
+        if from == beside {
+            return false;
+        }
+        let to = beside + behind - usize::from(from < beside);
+        let bookmark = self.bookmarks.remove(from);
+        self.bookmarks.insert(to, bookmark);
+        from != to
     }
 
     pub fn remove_bookmark(&mut self, url: &str) -> bool {
