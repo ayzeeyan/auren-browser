@@ -134,7 +134,8 @@ A page that plays sound is left running, and so is every page while a download r
 refuse to pause a page; Auren then waits as long again. Pinned tabs and pages where something was
 typed are never unloaded, and a tab or a whole site can be kept awake by choice. That last check is a script that only reads form fields. It cannot see into
 frames from other sites or into editors that draw their own text.
-Closing several tabs at once asks the same of their pages first (`care.rs`), because Undo cannot bring back typed text.
+Closing, unloading by hand and quitting ask the same of the pages first (`care.rs`), because Undo cannot bring back typed text.
+The command waits up to 0.3 s for the answers, and `closing::After` then does the sidebar's part. Search fields do not count.
 
 ## Security
 

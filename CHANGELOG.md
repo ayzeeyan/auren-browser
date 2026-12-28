@@ -14,6 +14,8 @@ Tabs
 - Closing many tabs, or taking back a workset just opened, asks first if something was typed into them. Undo brings back the very
   tabs that were closed, whatever was closed or opened since.
 - A list of 500 tabs builds only the rows in view.
+- Closing one tab, unloading it, closing a peek or quitting asks first too, if something was typed into the page. What was searched
+  for does not count.
 
 Auren Shield
 - Judges frames, workers and beacons by where they are, waits with the first page until its rules are ready, and says why
@@ -33,7 +35,7 @@ Look
 
 The program
 - Starts on a PC without the Visual C++ runtime. The executable no longer holds folder names of the PC it was built on.
-- The package has checksums and the licences that were missing.
+- The package has checksums and the licences that were missing. `install.ps1 -WhatIf` shows what installing would change.
 
 Coming from 0.2: tabs, bookmarks, history, settings and sign-ins are kept as they are.
 

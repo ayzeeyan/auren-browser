@@ -42,8 +42,9 @@ last commit of 0.2. The reports in `history` tell of what came before.
   loses the focus to a page; `input::remind` tells it again. A press on another tab's button gives the caret back.
 - Text on the glass over a pure white page, measured in pictures of the window: 7.8 to 1 in the dark theme, 9.9 to 1 in the light
   one, and 4.6 to 1 at least for the grey name of a tab that is not loaded. A unit test in `theme.rs` computes it for every material.
-- A debug build stops in Rune (`sticky_nodes must stay sorted`) when an anchored menu or panel opens while a program reads
-  the window for accessibility, as `press:NAME` does. It is a `debug_assert`; the release build went through the same steps.
+- Rune's `sticky_nodes must stay sorted` ended debug builds when a menu opened while a program read the window for accessibility.
+  `Cargo.toml` turns the assertions of `rune-runtime-a11y` off. Take that out when Rune is updated, and see if it is still needed.
+- A command that closes a page may run a moment later than it was given (`care.rs`). Tests with an engine set `Log::edited`.
 - `drive.ps1` prints what the app said when it ended by itself, and keeps it as `NAME-errors.txt`.
 - A handler that waits for a page's answer must hold what it needs weakly: a page that closes never answers, and the runtime
   keeps the handler.
@@ -149,7 +150,7 @@ and exporting bookmarks, folders, paste and go, carrying tabs with a finger.
 - Memory over hours of use; heavy sites.
 
 ## Known limits
-- The check for typed text cannot see into frames from other sites. Closing a single tab does not ask, nor does quitting.
+- The check for typed text cannot see into frames from other sites. See SECURITY.md.
 - The list of downloads lasts until Auren closes, on purpose: it is one less record kept on disk. Closing ends running downloads, after asking.
 - A focus ring can stay on a toolbar button after the page has taken the keyboard.
 - The driver's Esc does not reach the print dialog; Cancel does. Try Esc by hand.

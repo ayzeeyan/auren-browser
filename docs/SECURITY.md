@@ -123,7 +123,10 @@ the page fails; it never falls back to an ordinary page. Tabs opened from a priv
 
 - Profiles keep things apart, not secret: whoever uses the Windows account can open them all.
 - Shield cannot block web sockets or shared workers. See SHIELD.md.
-- Closing a single tab, unloading one by hand and quitting do not ask about typed text. Closing several does.
+- Closing, unloading and quitting ask if something was typed, but the check only reads form fields and editable text of the page
+  itself. It cannot see into frames of other sites, into editors that draw their own text (canvas), or what a page keeps in its scripts.
+  A page's own "leave this page?" question is not shown when Auren closes it. What was typed is never written down.
+- It is a guess on the careful side: a form that a site filled in, on a page that was used, can bring up the question too.
 - Auren is not signed. Windows cannot tell people who made it.
 - The profile is as private as the Windows account. Bookmarks and history are plain files in it.
 - Removing one visit also removes the runtime's record of others within two minutes of it. Auren never
