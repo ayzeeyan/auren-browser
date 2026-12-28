@@ -705,9 +705,16 @@ impl Engine for WebView2 {
         unsafe { core.ExecuteScript(&HSTRING::from(script), &look).ok() };
     }
 
+    fn bring_up(&self) {
+        crate::bring_up(std::process::id());
+    }
+
     fn ask_edited(&mut self, tab: TabId) {
         let (shared, from) = (self.shared.clone(), self.origin(tab));
-        let Some((_, core)) = self.page(tab) else { return };
+        let Some((_, core)) = self.page(tab) else {
+            // There is no page yet to type into.
+            return note(&shared, |s| s.tell(from, EngineEvent::Edited(false)));
+        };
         let told = ExecuteScriptCompletedHandler::create(Box::new(move |_, answer| {
             // Not knowing counts as edited here too.
             note(&shared, |s| s.tell(from, EngineEvent::Edited(answer != "false")));
@@ -1141,10 +1148,13 @@ fn main_window() -> Option<HWND> {
 }
 
 /// Whether someone has typed or chosen something in the page. Frameworks keep a field's default in
-/// step with its value, so once the page has been used, any filled text field counts.
+/// step with its value, so once the page has been used, any filled text field counts. What was searched for does not:
+/// the address has it, and every page of results would ask.
 const EDITED: &str = "(() => {
   const used = navigator.userActivation?.hasBeenActive ?? true;
   const plain = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
+  const sought = (e) => e.type === 'search' || e.closest('search, [role=search]') !== null
+    || (e.type !== 'textarea' && /^(q|query|search|search_query)$/i.test(e.name));
   const changed = (e) => {
     if (e.tagName === 'SELECT') {
       const all = [...e.options];
@@ -1152,7 +1162,7 @@ const EDITED: &str = "(() => {
         ? all.some((o) => o.selected !== o.defaultSelected)
         : e.selectedIndex > 0;
     }
-    if (plain.has(e.type)) return false;
+    if (plain.has(e.type) || sought(e)) return false;
     if (e.type === 'checkbox' || e.type === 'radio') return e.checked !== e.defaultChecked;
     return e.value !== e.defaultValue || (used && e.value !== '');
   };

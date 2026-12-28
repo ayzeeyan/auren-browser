@@ -341,6 +341,8 @@ pub trait Engine {
 
     /// Asks whether something was typed into a page that would be lost with it.
     fn ask_edited(&mut self, tab: TabId);
+    /// Brings the window up if it is minimized, because Auren has something to ask.
+    fn bring_up(&self) {}
 
     /// Tells pages which appearance to prefer; `None` follows the system.
     fn set_dark(&mut self, dark: Option<bool>);
