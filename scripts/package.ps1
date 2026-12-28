@@ -1,81 +1,48 @@
-# Makes a portable folder and zip of the release build, with the licences of everything linked in.
+# Makes a portable folder and zip of the release build, with the licences of everything linked in and checksums.
+# Stops if the versions do not agree, a licence is missing or the executable names somebody's home folder.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 Set-Location $root
+$metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+$version = ($metadata.packages | Where-Object name -eq 'auren-app').version
+if (-not (Select-String -Path CHANGELOG.md -Pattern "^## $([regex]::Escape($version))( |$)" -Quiet)) { throw "CHANGELOG.md has nothing about $version." }
 & "$PSScriptRoot\build.ps1"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$exe = Join-Path $metadata.target_directory 'release\auren.exe'
+$says = (Get-Item $exe).VersionInfo.ProductVersion
+if ($says -ne $version) { throw "auren.exe says it is $says, Cargo.toml says $version." }
+$letters = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe))
+if ($letters -match '(?i)[a-z]:[\\/]+users[\\/]') { throw 'auren.exe holds paths of a home folder. Build it with build.ps1.' }
+
 $out = Join-Path $root 'artifacts\package'
 $folder = Join-Path $out 'Auren'
 if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
 New-Item -ItemType Directory -Force $folder, "$folder\brand" | Out-Null
-Copy-Item 'target\release\auren.exe' $folder
+Copy-Item $exe $folder
 Copy-Item 'brand\*.svg', 'brand\png' "$folder\brand" -Recurse
 Copy-Item 'scripts\install.ps1' $folder
 Copy-Item 'docs\SHIELD.md' "$folder\SHIELD.txt"
+Copy-Item 'CHANGELOG.md' "$folder\CHANGELOG.txt"
+& "$PSScriptRoot\notices.ps1" -Out 'artifacts\package\Auren\THIRD-PARTY-LICENSES.txt'
 
-$text = [Text.StringBuilder]::new()
-$metadata = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
-$used = @{}
-$metadata.resolve.nodes | ForEach-Object { $used[$_.id] = $true }
-$bare = @()
-foreach ($package in $metadata.packages | Where-Object { $used[$_.id] -and $_.source } | Sort-Object name) {
-    [void]$text.AppendLine(('=' * 80)).AppendLine("$($package.name) $($package.version)  $($package.license)")
-    if ($package.repository) { [void]$text.AppendLine($package.repository) }
-    # The Mozilla Public License asks that people are told where the source is.
-    if ($package.license -like '*MPL*') { [void]$text.AppendLine("Unchanged source: https://crates.io/crates/$($package.name)/$($package.version)") }
-    $here = Split-Path $package.manifest_path
-    $files = @(Get-ChildItem $here -File | Where-Object { $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|UNLICENSE)' })
-    # A crate inside a larger repository often keeps its licence at the top.
-    for ($up = Split-Path $here; -not $files -and $up -like '*\git\checkouts\*\*'; $up = Split-Path $up) {
-        $files = @(Get-ChildItem $up -File | Where-Object { $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE)' })
-    }
-    if (-not $files -and $package.name -like 'webview2-com*') { $files = @(Get-Item "$root\licenses\webview2-rs.txt") }
-    if (-not $files) { $bare += $package.name }
-    foreach ($file in $files) { [void]$text.AppendLine().AppendLine([IO.File]::ReadAllText($file.FullName)) }
+# Not there in a copy of the source without its history.
+$commit = if (Test-Path .git) { "$(git rev-parse --short HEAD)$(if (git status --porcelain) { ' with changes' })" } else { 'from an export' }
+$about = [IO.File]::ReadAllText("$PSScriptRoot\package-readme.txt").Replace('{version}', $version).Replace('{commit}', $commit)
+[IO.File]::WriteAllText("$folder\README.txt", $about)
+
+# Straight from .NET: the modules with Get-FileHash and Compress-Archive are not found from every shell.
+function Get-Sum([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    -join ($sha.ComputeHash([IO.File]::ReadAllBytes($Path)) | ForEach-Object { $_.ToString('x2') })
 }
-[void]$text.AppendLine(('=' * 80)).AppendLine('Microsoft WebView2 SDK (loader)').AppendLine()
-[void]$text.AppendLine([IO.File]::ReadAllText("$root\licenses\WebView2-SDK.txt"))
-[void]$text.AppendLine(('=' * 80) + "`nInter (font)")
-[void]$text.AppendLine([IO.File]::ReadAllText("$root\licenses\Inter-OFL.txt"))
-[IO.File]::WriteAllText("$folder\THIRD-PARTY-LICENSES.txt", $text.ToString())
-if ($bare) { Write-Warning "No licence file in: $($bare -join ', '). Their licence names are listed." }
-
-$version = ($metadata.packages | Where-Object name -eq 'auren-app').version
-$commit = git rev-parse --short HEAD
-[IO.File]::WriteAllText("$folder\README.txt", @"
-Auren $version ($commit), a browser in development.
-
-START
-  Unzip the folder anywhere and run auren.exe. Nothing is installed that way.
-  To install it for your account, with an entry in Start and in Windows' list of browsers:
-    powershell -ExecutionPolicy Bypass -File install.ps1
-  It never makes itself the default browser; that is yours to choose in Windows' settings.
-  This build is not signed, so Windows may ask before starting it.
-
-NEEDS
-  Windows 11 on a 64-bit Intel or AMD processor, with the Microsoft Edge WebView2 Runtime. It
-  comes with Windows 11. Without it Auren opens, but cannot show web pages.
-  Windows 10 with the runtime may work; it has not been tried.
-
-YOUR DATA
-  Kept in %LOCALAPPDATA%\Auren Dev, apart from other browsers. Delete that folder to remove it.
-  To keep it elsewhere, set the environment variable AUREN_DATA to a folder before starting.
-
-AUREN SHIELD
-  Keeps many advertisements and trackers from loading, not all. Two short lists of Auren's own
-  come with it. EasyList, EasyPrivacy and Fanboy's Annoyances are fetched from easylist.to only
-  when you turn them on, under Settings, Auren Shield.
-  SHIELD.txt says what it can and cannot block.
-
-KNOWN LIMITS
-  No extensions, no password manager and no updates of its own: get a new copy by hand.
-  Touch, pen, screen readers, several displays and calls with a camera have not been tested.
-  Do not make this your only browser yet.
-
-LICENCES
-  See THIRD-PARTY-LICENSES.txt, which also says where the source of the MPL crates is. The WebView2 Runtime is Microsoft's and is not included.
-"@)
-$zip = Join-Path $out "Auren-$(($version -split '\.')[0..1] -join '.')-Fluid-portable.zip"
+$sums = Get-ChildItem $folder -File -Recurse | Sort-Object FullName | ForEach-Object {
+    "$(Get-Sum $_.FullName)  $($_.FullName.Substring($folder.Length + 1).Replace('\', '/'))"
+}
+[IO.File]::WriteAllText("$folder\SHA256SUMS.txt", ($sums -join "`n") + "`n")
+$name = "Auren-$version-windows-x64-portable.zip"
+$zip = Join-Path $out $name
 if (Test-Path $zip) { Remove-Item $zip }
-Compress-Archive $folder $zip
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, 'Optimal', $true)
+[IO.File]::WriteAllText("$zip.sha256", "$(Get-Sum $zip)  $name`n")
 Get-ChildItem $folder, $zip | ForEach-Object { '{0}  {1:N1} MB' -f $_.FullName, ($_.Length / 1MB) }
