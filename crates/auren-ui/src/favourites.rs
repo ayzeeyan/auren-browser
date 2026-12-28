@@ -6,7 +6,7 @@ use rune::{
     Tx, col, el, row, text,
 };
 
-use crate::carry;
+use crate::carry::{self, Grip};
 use crate::command::Command;
 use crate::glyph::Glyph;
 use crate::overlay::MenuKind;
@@ -22,10 +22,10 @@ const GAP: f32 = 12.0;
 /// One that is carried, by its address.
 struct Favourite(String);
 
-/// The one on its way, where on it that was taken hold of, and the gap between two of them it would go to.
+/// The one on its way, and the gap between two of them it would go to.
 pub struct Sorting {
     url: String,
-    grip: [f32; 2],
+    grip: Grip,
     gap: Option<usize>,
 }
 
@@ -82,12 +82,20 @@ pub fn tiles(s: &Shell, t: &Theme) -> Option<El> {
         .on_payload_hover(move |s: &mut Shell, hover: &PayloadHover, tx: &mut Tx| {
             let to = hover.downcast_ref().zip(hover.point()).and_then(|(load, at)| gap(s, load, at));
             let to = to.map(|(gap, _)| gap);
+            if let Some(sorting) = &mut s.sorting {
+                sorting.grip.follow(hover);
+            }
             match &mut s.sorting {
                 Some(sorting) if sorting.gap != to => sorting.gap = to,
                 _ => tx.live_only(),
             }
         })
         .on_payload_drop_as(move |s: &mut Shell, load: &Favourite, at: PointerEvent, tx: &mut Tx| {
+            let asks = s.sorting.as_ref().and_then(|sorting| sorting.grip.asks(s));
+            let i = list(&s.browser).position(|(b, _)| b.url == load.0);
+            if let Some((spot, i)) = asks.zip(i) {
+                return s.open_menu(MenuKind::Favourite(i), spot, tx);
+            }
             if let Some((_, command)) = gap(s, load, at) {
                 s.run(command, tx);
                 tx.animated();
@@ -106,7 +114,7 @@ fn movable(tile: El, i: usize, url: &str, t: &Theme) -> El {
     let (t, url, mine) = (*t, url.to_owned(), url.to_owned());
     tile.on_drag_payload(move |_: &Shell| Some(DragPayload::new(Favourite(url.clone()))))
         .on_payload_drag_start(|s: &mut Shell, load: &DragPayload, tx: &mut Tx| {
-            let grip = tx.active_app_drag().map_or([0.0; 2], |drag| drag.grab_offset());
+            let grip = Grip::taken(tx);
             s.sorting = load.downcast_ref().map(|Favourite(url)| Sorting { url: url.clone(), grip, gap: None });
         })
         .on_payload_drag_end(|s: &mut Shell, _: PayloadDragOutcome, _: &mut Tx| s.sorting = None)
@@ -116,7 +124,7 @@ fn movable(tile: El, i: usize, url: &str, t: &Theme) -> El {
             let title = marks.find(|b| b.url == sorting.url).map_or("", title);
             let what = sorting.gap.map(|_| "Move".to_owned());
             let card = carry::card(site_mark(s, &sorting.url, Glyph::Bookmark, &t), title.to_owned(), 1, what, &t);
-            carry::hang(card, sorting.grip, sorting.gap.is_some_and(|gap| gap * 2 > MOST), false)
+            carry::hang(card, sorting.grip.at, sorting.gap.is_some_and(|gap| gap * 2 > MOST), false)
         })
         .on_secondary_press(move |s: &mut Shell, at: PointerPress, tx: &mut Tx| {
             s.open_menu(MenuKind::Favourite(i), [at.x, at.y], tx);

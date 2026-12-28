@@ -333,6 +333,8 @@ pub struct Shell {
     /// A drag with the right button, in physical pixels, and how many of them make a point.
     dragging: Option<([f32; 2], [f32; 2])>,
     density: std::cell::Cell<f32>,
+    /// The window is used with a finger and not with a pointer.
+    by_finger: std::cell::Cell<bool>,
     /// Tabs in the order they were last in use, the current one first.
     recent: Vec<TabId>,
     /// Going through them, which leaves their order alone until it is over.
@@ -2859,6 +2861,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
+    s.by_finger.set(cx.touch_controls());
     let prefs = &s.browser.prefs;
     let material = s.browser.workspace().material().unwrap_or(prefs.material);
     let contrast = cx.system_contrast();

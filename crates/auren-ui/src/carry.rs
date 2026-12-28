@@ -15,6 +15,7 @@ use rune::{
 
 use crate::command::Command;
 use crate::glyph::{Glyph, glyph};
+use crate::overlay::MenuKind;
 use crate::sidebar::{self, FOOT, INDENT, site_icon};
 use crate::theme::{INSET, LABEL, RADIUS, ROW_GAP, ROW_H, SMALL, STRONG, TILE_GAP, TILE_H, Theme};
 use crate::widgets::overlay;
@@ -31,8 +32,7 @@ pub struct Carry {
     link: Option<CarriedLink>,
     /// It has been let go or taken away. What takes it hears of that a moment later than the engine.
     fades: Option<f64>,
-    /// Where on the row it was taken hold of.
-    grip: [f32; 2],
+    grip: Grip,
     aim: Option<Aim>,
     /// What it is held over that opens after a while, and since when.
     waits: Option<(Opens, f64)>,
@@ -40,6 +40,34 @@ pub struct Carry {
     opened: Vec<GroupId>,
     /// The workspace whose tabs the sidebar shows meanwhile. The page stays.
     visits: Option<WorkspaceId>,
+}
+
+/// Where something was taken hold of: on itself, and in the window until it has gone anywhere.
+#[derive(Clone, Copy, Default)]
+pub struct Grip {
+    pub at: [f32; 2],
+    rests: Option<[f32; 2]>,
+}
+
+impl Grip {
+    /// How far a finger that rests may stray.
+    const STRAY: f32 = 8.0;
+
+    pub fn taken(tx: &Tx) -> Self {
+        let drag = tx.active_app_drag();
+        Self { at: drag.as_ref().map_or([0.0; 2], |drag| drag.grab_offset()), rests: drag.and_then(|d| d.pointer()) }
+    }
+
+    pub fn follow(&mut self, hover: &PayloadHover) {
+        let near =
+            |[x, y]: &[f32; 2]| hover.point().is_some_and(|at| (at.window_x - x).hypot(at.window_y - y) <= Self::STRAY);
+        self.rests = self.rests.filter(near);
+    }
+
+    /// Where to open the menu, if it is let go by a finger that only rested on it. A mouse has a button for that.
+    pub fn asks(self, s: &Shell) -> Option<[f32; 2]> {
+        self.rests.filter(|_| s.by_finger.get())
+    }
 }
 
 /// What becomes of something that is let go now.
@@ -217,8 +245,7 @@ fn source(item: El, t: &Theme, what: impl Fn(&Shell) -> Cargo + 'static) -> El {
     let t = *t;
     item.on_drag_payload(move |s: &Shell| Some(DragPayload::new(what(s))))
         .on_payload_drag_start(|s: &mut Shell, load: &DragPayload, tx: &mut Tx| {
-            let grip = tx.active_app_drag().map_or([0.0; 2], |drag| drag.grab_offset());
-            s.carry = Carry { cargo: load.downcast_ref().cloned(), grip, ..Carry::default() };
+            s.carry = Carry { cargo: load.downcast_ref().cloned(), grip: Grip::taken(tx), ..Carry::default() };
         })
         .on_payload_drag_end(|s: &mut Shell, _: PayloadDragOutcome, _: &mut Tx| {
             s.carry = Carry::default();
@@ -389,10 +416,19 @@ fn area(key: &str, aim: impl Fn(&Shell, &Cargo, PointerEvent) -> Option<Aim> + '
         .w_full()
         .accepts_payload(|_: &Shell, load: &DragPayload| load.downcast_ref::<Cargo>().is_some())
         .on_payload_hover(move |s: &mut Shell, hover: &PayloadHover, tx: &mut Tx| {
+            s.carry.grip.follow(hover);
             let aim = hover.downcast_ref().zip(hover.point()).and_then(|(cargo, at)| aim(s, cargo, at));
             if s.carry.aim == aim { tx.live_only() } else { s.take_aim(aim, tx) }
         })
         .on_payload_drop_as(move |s: &mut Shell, cargo: &Cargo, at: PointerEvent, tx: &mut Tx| {
+            if let Some(spot) = s.carry.grip.asks(s) {
+                let menu = match cargo {
+                    Cargo::Tabs(ids) => ids.first().map(|id| MenuKind::Tab(*id)),
+                    Cargo::Group(id) => Some(MenuKind::Group(*id)),
+                };
+                menu.into_iter().for_each(|menu| s.open_menu(menu, spot, tx));
+                return;
+            }
             if let Some(command) = to(s, cargo, at).and_then(|aim| command(s, cargo, aim)) {
                 s.run(command, tx);
                 tx.animated();
@@ -574,7 +610,7 @@ fn preview(s: &Shell, t: &Theme) -> El {
     let what = s.carry.aim.map(|aim| verb(s, aim));
     let card = card(icon, name, count, what, t);
     let left = matches!(s.carry.aim, Some(Aim::Beside { left: false }));
-    hang(card, s.carry.grip, left, matches!(s.carry.aim, Some(Aim::Bookmark | Aim::Workset)))
+    hang(card, s.carry.grip.at, left, matches!(s.carry.aim, Some(Aim::Bookmark | Aim::Workset)))
 }
 
 /// Hangs a card below the pointer and to its right. Where the window ends there it goes to the left, or above.

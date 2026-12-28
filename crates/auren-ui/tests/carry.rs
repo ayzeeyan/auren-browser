@@ -8,7 +8,7 @@ use std::rc::Rc;
 use auren_core::{Browser, Cargo, Place, Section, SidebarMode, TabId};
 use auren_ui::{CarriedLink, Command, Shell};
 use common::*;
-use rune::{Key, Mods, Runtime};
+use rune::{Key, Mods, Runtime, TouchPhase};
 
 /// The tabs of the workspace in view by their numbers, with a bar after the pinned ones and a mark on grouped ones.
 fn order(rt: &Runtime<Shell>, tabs: &[TabId]) -> String {
@@ -242,6 +242,51 @@ fn the_keyboard_moves_what_the_pointer_can() {
     assert_eq!(step(&mut rt, &tab(t[2]), Key::Down), "3 0 | 2' 1'");
     press(&mut rt, Key::Text("z".into()), Mods { cmd: true, ..Mods::NONE });
     assert_eq!(order(&rt, &t), "3 0 | 2 1'");
+}
+
+#[test]
+fn a_finger_carries_a_tab_once_it_has_rested_on_it() {
+    let (mut rt, t) = with_tabs(40);
+    drive(&mut rt, Command::SelectTab(t[0]));
+    moment(&mut rt, 1.0);
+    let (x, y) = rt.find(&tab(t[4])).unwrap();
+    let (_, to) = rt.find(&tab(t[1])).unwrap();
+    let first = |rt: &Runtime<Shell>| order(rt, &t).split(' ').skip(1).take(6).collect::<Vec<_>>().join(" ");
+    let finger = |rt: &mut Runtime<Shell>, phase, y, at| {
+        rt.touch(7, phase, x, y, at);
+        rt.frame(FRAME);
+    };
+    // A swipe is for the list.
+    finger(&mut rt, TouchPhase::Started, y, 1.0);
+    finger(&mut rt, TouchPhase::Moved, to, 1.05);
+    assert!(rt.find("carry-line").is_none());
+    finger(&mut rt, TouchPhase::Ended, to, 1.1);
+    moment(&mut rt, 2.0);
+    assert!(rt.find(&tab(t[4])).is_none_or(|(_, now)| now < y - 40.0), "which it scrolls");
+    assert_eq!(first(&rt), "0 1 2 3 4 5");
+    drive(&mut rt, Command::SelectTab(t[1]));
+    drive(&mut rt, Command::SelectTab(t[0]));
+    moment(&mut rt, 1.0);
+
+    let y = rt.find(&tab(t[4])).unwrap().1;
+    let to = rt.find(&tab(t[1])).unwrap().1;
+    finger(&mut rt, TouchPhase::Started, y, 6.0);
+    moment(&mut rt, 0.7);
+    finger(&mut rt, TouchPhase::Moved, y - 20.0, 6.8);
+    finger(&mut rt, TouchPhase::Moved, to - 9.0, 6.9);
+    assert!(rt.find("carry-line").is_some());
+    finger(&mut rt, TouchPhase::Ended, to - 9.0, 7.0);
+    moment(&mut rt, 0.5);
+    assert_eq!(first(&rt), "0 4 1 2 3 5");
+
+    // Resting on it without going anywhere asks for its menu, as before.
+    let (_, y) = rt.find(&tab(t[2])).unwrap();
+    finger(&mut rt, TouchPhase::Started, y, 9.0);
+    moment(&mut rt, 0.7);
+    finger(&mut rt, TouchPhase::Ended, y, 9.8);
+    moment(&mut rt, 0.5);
+    assert!(rt.find("menu").is_some());
+    assert_eq!(first(&rt), "0 4 1 2 3 5");
 }
 
 #[test]
