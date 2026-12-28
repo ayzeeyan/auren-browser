@@ -22,6 +22,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GW_OWNER, GetWindow, IsWindowVisible};
 use windows::core::{BOOL, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Result};
 
+use crate::drops;
 use crate::glass::{Scene, Shape, Sheet};
 use crate::guard::Guard;
 use crate::icon;
@@ -51,6 +52,8 @@ pub struct WebView2 {
     /// Which of Shield's rules the pages go by.
     edition: u64,
     power: Option<power::Watch>,
+    /// The window whose drag and drop goes through here.
+    drops: Option<HWND>,
 }
 
 enum Runtime {
@@ -206,6 +209,7 @@ impl WebView2 {
             edition: shield.edition(),
             shield,
             power: None,
+            drops: None,
         })
     }
 
@@ -1004,7 +1008,11 @@ impl Engine for WebView2 {
                 ));
             }
         }
+        let window = shared.window;
         drop(shared);
+        if window != self.drops && window.is_some_and(drops::attach) {
+            self.drops = window;
+        }
         self.advance();
         let edition = self.shield.edition();
         let changed = std::mem::replace(&mut self.edition, edition) != edition;

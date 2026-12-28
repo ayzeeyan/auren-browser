@@ -5,6 +5,8 @@
 //! Everything known about WebView2 is in here, behind [`auren_ui::Engine`].
 
 #[cfg(windows)]
+mod drops;
+#[cfg(windows)]
 mod fetch;
 #[cfg(windows)]
 mod glass;

@@ -236,7 +236,7 @@ fn within(r: &[i32; 4], point: POINT) -> bool {
     (r[0]..r[0] + r[2]).contains(&point.x) && (r[1]..r[1] + r[3]).contains(&point.y)
 }
 
-fn target_at(point: POINT) -> Option<Target> {
+pub fn target_at(point: POINT) -> Option<Target> {
     MOUSE.with_borrow(|mouse| {
         let hit = |t: &&Target| {
             let [x, y, w, h] = t.rect;
