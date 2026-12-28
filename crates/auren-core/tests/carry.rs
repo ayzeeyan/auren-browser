@@ -135,3 +135,60 @@ fn a_move_to_another_workspace_can_be_taken_back() {
     assert_eq!(here(&b, &t), "0 1 | 2 [G] 3' 4' 5 -", "closed since and opened since are left as they are");
     assert!(b.tab(opened).is_some() && b.tab(t[6]).is_none());
 }
+
+/// The list after something was let go over each row in turn, high on it, low on it, and below it.
+fn landings(cargo: impl Fn(&[TabId], GroupId) -> Cargo, folded: bool) -> Vec<[String; 3]> {
+    let (mut b, t, group) = full();
+    b.set_collapsed(group, folded).unwrap();
+    let rows = b.workspace().rows().len();
+    let drop = |row, part| {
+        let mut b = b.clone();
+        let cargo = cargo(&t, group);
+        b.put(&cargo, b.workspace().landing(&cargo, row, part)).unwrap();
+        b.set_collapsed(group, false).unwrap();
+        here(&b, &t).split_once("| ").unwrap().1.to_owned()
+    };
+    (0..=rows).map(|row| [0.1, 0.9, 1.2].map(|part| drop(row, part))).collect()
+}
+
+#[test]
+fn a_tab_lands_where_the_line_was() {
+    let (inside, above) = ("2 [G] 6' 3' 4' 5", "2 6 [G] 3' 4' 5");
+    let (between, last, below) = ("2 [G] 3' 6' 4' 5", "2 [G] 3' 4' 6' 5", "2 [G] 3' 4' 6 5");
+    let (first, end) = ("6 2 [G] 3' 4' 5", "2 [G] 3' 4' 5 6");
+    let six = |t: &[TabId], _| Cargo::Tabs(vec![t[6]]);
+    let open = [
+        [first, above, above],
+        [above, inside, inside],
+        [inside, between, between],
+        [between, last, below],
+        [below, end, end],
+        [end, end, end],
+        [end, end, end],
+    ];
+    assert_eq!(landings(six, false), open);
+    // Into a folded group over its middle, and past it at its edges.
+    let folded = landings(six, true);
+    assert_eq!(folded[1], [above, below, below]);
+    let (mut b, t, group) = full();
+    b.set_collapsed(group, true).unwrap();
+    let six = Cargo::Tabs(vec![t[6]]);
+    assert_eq!(b.workspace().landing(&six, 1, 0.5), place(&b, Section::Group(group), None));
+}
+
+#[test]
+fn a_group_lands_beside_another_never_in_it() {
+    let (mut b, t, _) = full();
+    let other = b.new_group(t[6]).unwrap();
+    let cargo = Cargo::Group(other);
+    let to = |row, part| b.workspace().landing(&cargo, row, part);
+    let (above, below) = (place(&b, Section::Loose, Some(t[3])), place(&b, Section::Loose, Some(t[5])));
+    assert_eq!([to(1, 0.1), to(1, 0.9), to(2, 0.4)], [above; 3], "the upper half of all of it");
+    assert_eq!([to(2, 0.6), to(3, 0.1), to(3, 1.2)], [below; 3]);
+    let still = here(&b, &t);
+    for row in 5..8 {
+        let mut b = b.clone();
+        b.put(&cargo, to(row, 0.5)).unwrap();
+        assert_eq!(here(&b, &t), still, "onto itself");
+    }
+}

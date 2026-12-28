@@ -3,7 +3,7 @@
 //! Everything is named by ids. What is carried leaves gaps behind, and tabs come and go while it is on its
 //! way, so a position would soon mean another place.
 
-use crate::{Browser, Group, GroupId, NotFound, Split, Tab, TabId, WorkspaceId};
+use crate::{Browser, Group, GroupId, NotFound, Row, Split, Tab, TabId, Workspace, WorkspaceId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cargo {
@@ -40,6 +40,54 @@ struct Kept {
     groups: Vec<Group>,
     active: TabId,
     split: Option<Split>,
+}
+
+impl Workspace {
+    /// Where something goes that is let go over a row of the list, `part` of the way down it: 0 is its top and 1
+    /// its end. More than that is below it, and below the group if it is the last of one.
+    pub fn landing(&self, cargo: &Cargo, row: usize, part: f32) -> Place {
+        let rows = self.rows();
+        let place = |section, before| Place { workspace: self.id, section, before };
+        let of = |row: &Row| match row {
+            Row::Group(group) => Some(group.id),
+            Row::Tab(tab) => tab.group,
+        };
+        // In front of a group is in front of its first tab.
+        let above = |row: &Row| {
+            let first = of(row).and_then(|id| self.members(id).next()).map(Tab::id);
+            place(Section::Loose, first.or(if let Row::Tab(tab) = row { Some(tab.id()) } else { None }))
+        };
+        let Some(over) = rows.get(row) else { return place(Section::Loose, None) };
+        let group = of(over);
+        let own = |row: &&Row| group.is_some() && of(row) == group;
+        let start = row - rows[..row].iter().rev().take_while(own).count();
+        let end = row + 1 + rows[row + 1..].iter().take_while(own).count();
+        let below = || rows.get(end).map_or(place(Section::Loose, None), above);
+
+        if matches!(cargo, Cargo::Group(_)) {
+            // It goes past another group as a whole.
+            let share = (row - start) as f32 + part.min(1.0);
+            return if share < (end - start) as f32 / 2.0 { above(over) } else { below() };
+        }
+        match (over, group) {
+            (Row::Group(group), _) => {
+                let alone = end == row + 1;
+                let edge = if alone { 0.3 } else { 0.5 };
+                let first = self.members(group.id).next().filter(|_| !group.collapsed);
+                match part {
+                    _ if part < edge => above(over),
+                    _ if alone && part > 1.0 - edge => below(),
+                    _ => place(Section::Group(group.id), first.map(Tab::id)),
+                }
+            }
+            (Row::Tab(tab), None) if part < 0.5 => place(Section::Loose, Some(tab.id())),
+            (Row::Tab(tab), Some(id)) if part <= 1.0 || end > row + 1 => {
+                let from = self.members(id).skip_while(|other| other.id() != tab.id());
+                place(Section::Group(id), from.map(Tab::id).nth(usize::from(part >= 0.5)))
+            }
+            (Row::Tab(_), _) => below(),
+        }
+    }
 }
 
 impl Browser {
