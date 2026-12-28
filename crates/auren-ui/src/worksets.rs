@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use auren_core::{Arrangement, Opened, Tab, TabId, Workset, site};
+use auren_core::{Arrangement, Beside, Opened, Tab, TabId, Workset, site};
 use rune::{El, TextEdit, Tx, col, el, row, spacer, text};
 
 use crate::command::Command;
@@ -34,6 +34,8 @@ pub enum Undo {
     Arrived(TabId),
     /// Addresses that were not bookmarked before.
     Bookmarked(Vec<String>),
+    /// A bookmark that was moved, and where it was.
+    Sorted(String, Beside),
     /// A rule that hides something, as Shield keeps it.
     Hidden(String),
     /// What was moved, in words, where everything was before, and the tab to go back to.
@@ -47,6 +49,7 @@ impl Undo {
             Self::Moved(what, ..) => what.clone(),
             Self::Closed(count) => format!("Closed {}", tabs(*count)),
             Self::Arrived(_) => "Opened a link".to_owned(),
+            Self::Sorted(..) => "Moved a bookmark".to_owned(),
             Self::Bookmarked(urls) if urls.len() == 1 => "Bookmarked 1 page".to_owned(),
             Self::Bookmarked(urls) => format!("Bookmarked {} pages", urls.len()),
             Self::Opened(name, opened) => match (opened.added.len(), opened.already) {

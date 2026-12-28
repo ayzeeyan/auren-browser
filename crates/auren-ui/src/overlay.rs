@@ -11,7 +11,7 @@ use crate::glyph::{Glyph, glyph};
 use crate::keymap::shown;
 use crate::theme::{BODY, GUTTER, HEADING, INPUT, LABEL, RADIUS, SMALL, STRONG, TOOLBAR_H, Theme};
 use crate::widgets::{button, field, hairline, keys, overlay, row_button, runs};
-use crate::{Shell, shield, sidebar, toolbar};
+use crate::{Shell, favourites, shield, sidebar, toolbar};
 use auren_core::{clean_link, site};
 
 pub enum Overlay {
@@ -43,6 +43,8 @@ pub enum MenuKind {
     Tab(TabId),
     Group(GroupId),
     Workspaces,
+    /// One of the favourites on a new tab, by its place.
+    Favourite(usize),
     /// The site of the page being shown.
     Site,
 }
@@ -98,6 +100,7 @@ impl Menu {
             MenuKind::Tab(id) => tab_items(id, self.muted, self.idle, b),
             MenuKind::Group(id) => group_items(id, b),
             MenuKind::Workspaces => workspace_items(b),
+            MenuKind::Favourite(at) => favourite_items(at, b),
             MenuKind::Site => site_items(b),
         }
     }
@@ -208,6 +211,17 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
     if b.can_reopen() {
         items.push(MenuItem::new("Reopen closed tab", Command::ReopenTab).keys(b, "tab.reopen"));
     }
+    items
+}
+
+fn favourite_items(at: usize, b: &Browser) -> Vec<MenuItem> {
+    let Some((bookmark, location)) = favourites::list(b).nth(at) else { return Vec::new() };
+    let url = &bookmark.url;
+    let mut items = vec![MenuItem::new("Open in new tab", Command::OpenInNewTab(location))];
+    for (name, right) in [("Move left", false), ("Move right", true)] {
+        items.extend(favourites::step(b, url, right).map(|command| MenuItem::new(name, command)));
+    }
+    items.push(MenuItem::new("Remove bookmark", Command::RemoveBookmark(url.clone())).divided());
     items
 }
 
@@ -535,6 +549,7 @@ fn menu_card(menu: &Menu, height: f32, b: &Browser, t: &Theme) -> El {
         MenuKind::Tab(_) => "Tab",
         MenuKind::Group(_) => "Group",
         MenuKind::Workspaces => "Workspaces",
+        MenuKind::Favourite(_) => "Favourite",
         MenuKind::Site => "About this site",
     };
     let card = overlay(t)

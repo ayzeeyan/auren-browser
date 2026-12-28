@@ -5,7 +5,7 @@ mod common;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use auren_core::{Cargo, Place, Section, SidebarMode, TabId};
+use auren_core::{Browser, Cargo, Place, Section, SidebarMode, TabId};
 use auren_ui::{CarriedLink, Command, Shell};
 use common::*;
 use rune::{Key, Mods, Runtime};
@@ -559,4 +559,67 @@ fn a_move_is_taken_back_whole_whoever_asked_for_it() {
     drive(&mut rt, Command::CloseTab(t[0]));
     drive(&mut rt, Command::Undo);
     assert_eq!(order(&rt, &t), "| 1 2 3' 4", "a tab closed since stays closed");
+}
+
+#[test]
+fn favourites_take_another_place_among_them() {
+    let mut b = Browser::default();
+    for name in ["a", "b", "c", "d", "e", "f"] {
+        b.library.toggle_bookmark(&format!("https://{name}.example"), "");
+    }
+    let mut rt = open_with(Shell::new(b, None, None), SIZE);
+    let tile = |name: char| format!("favourite-https:  {name}.example");
+    let order = |rt: &Runtime<Shell>| {
+        let marks = rt.state.browser().library.bookmarks().iter();
+        marks.map(|b| b.url.as_bytes()[8] as char).collect::<String>()
+    };
+    let hold = |rt: &mut Runtime<Shell>, from: char, to: char, by: f32| {
+        let (x, y) = rt.find(&tile(from)).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 8.0, y);
+        rt.frame(FRAME);
+        let (x, y) = rt.find(&tile(to)).unwrap();
+        rt.pointer_move(x + by, y);
+        rt.frame(FRAME);
+        rt.frame(FRAME);
+        (x + by, y)
+    };
+    let drop = |rt: &mut Runtime<Shell>, from: char, to: char, by: f32| {
+        let (x, y) = hold(rt, from, to, by);
+        rt.pointer_up(x, y);
+        rt.frame(FRAME);
+        rest(rt);
+    };
+    let (x, y) = hold(&mut rt, 'a', 'c', 20.0);
+    assert!(rt.find("favourites-line").is_some() && rt.find("carry-shelf").is_none());
+    assert_eq!(order(&rt), "abcdef", "nothing moves before it is let go");
+    plain(&mut rt, Key::Escape);
+    rt.pointer_up(x, y);
+    rest(&mut rt);
+    assert_eq!(order(&rt), "abcdef");
+    assert!(rt.find("favourites-line").is_none());
+
+    drop(&mut rt, 'a', 'c', 20.0);
+    assert_eq!(order(&rt), "bcadef");
+    drive(&mut rt, Command::Undo);
+    assert_eq!(order(&rt), "abcdef");
+    // Behind the last tile is in front of what there is no room for.
+    drop(&mut rt, 'b', 'e', 20.0);
+    assert_eq!(order(&rt), "acdebf");
+    drop(&mut rt, 'e', 'a', -20.0);
+    assert_eq!(order(&rt), "eacdbf");
+    drop(&mut rt, 'c', 'a', 20.0);
+    assert_eq!(order(&rt), "eacdbf", "it was there already");
+
+    // The keyboard goes with the tile.
+    focus(&mut rt, &tile('a'));
+    rt.frame(FRAME);
+    let step = |rt: &mut Runtime<Shell>, key| press(rt, key, Mods { alt: true, shift: true, ..Mods::NONE });
+    step(&mut rt, Key::Right);
+    step(&mut rt, Key::Right);
+    assert_eq!(order(&rt), "ecdabf");
+    step(&mut rt, Key::Left);
+    assert_eq!(order(&rt), "ecadbf");
+    press(&mut rt, Key::Text("z".into()), Mods { cmd: true, ..Mods::NONE });
+    assert_eq!(order(&rt), "ecdabf");
 }

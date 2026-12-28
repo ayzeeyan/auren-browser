@@ -245,6 +245,8 @@ pub struct Shell {
     /// What the history and bookmarks pages are filtered by.
     filter: TextEdit,
     carry: carry::Carry,
+    /// A favourite on its way to another place among them.
+    sorting: Option<favourites::Sorting>,
     closing: closing::Closing,
     clock: String,
     clock_due: f64,
@@ -1092,6 +1094,7 @@ impl Shell {
                     Some(Undo::Hidden(rule)) => self.shield.remove_rule(&rule),
                     Some(Undo::Closed(count)) => b.undo_close(count),
                     Some(Undo::Arrived(id)) => drop(b.close_tab(id)),
+                    Some(Undo::Sorted(url, was)) => drop(b.library.move_bookmark(&url, &was)),
                     Some(Undo::Bookmarked(urls)) => {
                         for url in &urls {
                             b.library.remove_bookmark(url);
@@ -1103,6 +1106,12 @@ impl Shell {
                         tx.motion(motion::SNAP);
                     }
                     None => {}
+                }
+            }
+            Command::MoveBookmark(url, to) => {
+                let was = b.library.bookmark_place(&url);
+                if b.library.move_bookmark(&url, &to) {
+                    self.undo = was.map(|was| Undo::Sorted(url, was));
                 }
             }
             Command::RenameBookmark(url) => {

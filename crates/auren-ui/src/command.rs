@@ -2,8 +2,8 @@
 
 use crate::engine::Permission;
 use auren_core::{
-    Cargo, Dwell, GroupId, Home, InternalPage, Layout, Linger, Location, Material, Memory, Motion, Place, Power,
-    Quality, SearchProvider, Sense, SidebarMode, Startup, TabId, ThemePreference, Tracking, WorkspaceId,
+    Beside, Cargo, Dwell, GroupId, Home, InternalPage, Layout, Linger, Location, Material, Memory, Motion, Place,
+    Power, Quality, SearchProvider, Sense, SidebarMode, Startup, TabId, ThemePreference, Tracking, WorkspaceId,
 };
 use auren_shield::{Level, Parts};
 
@@ -123,6 +123,8 @@ pub enum Command {
     // Library.
     ToggleBookmark,
     RemoveBookmark(String),
+    /// Puts a bookmark next to another.
+    MoveBookmark(String, Beside),
     RenameBookmark(String),
     /// Shows or hides the choice of folders under a bookmark.
     ChooseFolder(String),
