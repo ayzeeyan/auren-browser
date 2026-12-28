@@ -649,6 +649,7 @@ impl Shell {
                 | Command::CloseDuplicates
                 | Command::CloseGroup(_)
         );
+        let goes = matches!(command, Command::PutAndGo(..));
         let moves = self.moving(&command).map(|what| (self.browser.arrangement(), what));
         let worth = |b: &Browser| b.all_tabs().filter(|tab| !tab.private() && !tab.location().is_new_tab()).count();
         let before = if many { worth(&self.browser) } else { 0 };
@@ -730,6 +731,15 @@ impl Shell {
                 b.put(&Cargo::Tabs(vec![id]), Place { workspace, section: Section::Loose, before: None }).ok();
             }
             Command::Put(cargo, place) => drop(b.put(&cargo, place)),
+            Command::PutAndGo(cargo, place) => {
+                if b.put(&cargo, place).is_ok() {
+                    b.select_workspace(place.workspace).ok();
+                    // The page in use stays in sight if its tab was carried along.
+                    if b.workspace().tabs().iter().any(|tab| tab.id() == active) {
+                        b.select_tab(active).ok();
+                    }
+                }
+            }
             Command::Reopen(index) => drop(b.reopen(index)),
             Command::NewGroup(id) => {
                 if let Ok(group) = b.new_group(id) {
@@ -1044,8 +1054,9 @@ impl Shell {
                     Some(Undo::Removed(index, set)) => b.library.restore_workset(index, set),
                     Some(Undo::Hidden(rule)) => self.shield.remove_rule(&rule),
                     Some(Undo::Closed(count)) => b.undo_close(count),
-                    Some(Undo::Moved(_, was)) => {
+                    Some(Undo::Moved(_, was, back)) => {
                         b.rearrange(was);
+                        back.map(|id| b.select_tab(id));
                         tx.motion(motion::SNAP);
                     }
                     None => {}
@@ -1406,7 +1417,7 @@ impl Shell {
         if let Some((was, (what, far))) = moves
             && self.browser.arrangement() != was
         {
-            let undo = Undo::Moved(what, was);
+            let undo = Undo::Moved(what, was, goes.then_some(active));
             // A tab that is still in sight needs no note about it.
             if far { self.can_undo(undo, tx) } else { self.undo = Some(undo) }
         }
@@ -1556,11 +1567,11 @@ impl Shell {
             to.map_or((what.clone(), false), |to| (format!("{what} to {}", to.name()), true))
         };
         Some(match command {
-            Command::Put(Cargo::Tabs(ids), place) => {
+            Command::Put(Cargo::Tabs(ids), place) | Command::PutAndGo(Cargo::Tabs(ids), place) => {
                 let (what, far) = to(worksets::tabs(ids.len()), place.workspace);
                 (what, far || ids.len() > 1)
             }
-            Command::Put(Cargo::Group(id), place) => {
+            Command::Put(Cargo::Group(id), place) | Command::PutAndGo(Cargo::Group(id), place) => {
                 let groups = self.browser.workspaces().iter().flat_map(|w| w.groups());
                 let name = groups.filter(|group| group.id() == *id).map(|group| group.name().to_owned()).next()?;
                 to(name, place.workspace)
@@ -2867,7 +2878,8 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             root = root.children(toolbar::crown(s, cx.chrome_insets(), &t)).child(toolbar::top(s));
         }
     }
-    root = root.children(wing::view(s, cx.window_focused(), &t)).children(trail(s, cx.window_size(), &t));
+    root = root.children(wing::view(s, cx.window_focused(), &t)).children(carry::beside_rail(s, &t));
+    root = root.children(trail(s, cx.window_size(), &t));
     root = root.children(peek::view(s, cx.window_size(), &t));
     root = root.children(worksets::note(s, cx.window_size(), &t));
     root = root.children(shield::picking(s, cx.window_size(), &t));

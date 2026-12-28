@@ -97,7 +97,7 @@ pub(crate) const APART: f32 = 4.0;
 
 /// Where each row of the list begins, and where the next one would.
 pub(crate) fn tops(s: &Shell, rows: &[Row]) -> Vec<f32> {
-    let rooms = s.closing.rooms(s.browser.workspace().id(), rows);
+    let rooms = s.closing.rooms(s.here().id(), rows);
     let mut y = rooms[0];
     let mut tops = vec![y];
     for (i, row) in rows.iter().enumerate() {
@@ -131,7 +131,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
     let b = &s.browser;
     let open = b.prefs.sidebar() != SidebarMode::Compact;
     let sleek = s.sleek();
-    let workspace = b.workspace();
+    let workspace = s.here();
     let brand = row()
         .key("brand")
         .h(TOOLBAR_H)
@@ -202,6 +202,17 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         let line = if i == 0 && tops[0] > 0.0 { line.mt(tops[0]) } else { line };
         tabs = tabs.child(if below > 0.0 { line.mb(below) } else { line });
     }
+    // Nothing above the list moves while another workspace is looked at, or the pointer would be over something else.
+    let room = tile_room(b.workspace(), open);
+    let pins = tiles(s, workspace, open, t).filter(|_| room > 0.0);
+    let away = workspace.id() != b.workspace().id();
+    let pins = if away && room > 0.0 {
+        Some(el().key("pins").w_full().h(room).shrink_by(0.0).clip_soft(0.0).children(pins))
+    } else {
+        pins
+    };
+    let chips = carry::workspaces(s, t).filter(|_| open).map(|chips| chips.w_full().mb(6.0));
+    let switch = chips.unwrap_or_else(|| workspace_row(s, workspace, open, t));
     tabs = tabs.children(carry::line(s, &rows, &tops, t)).child(carry::over_list(tops[rows.len()]));
 
     col()
@@ -215,8 +226,8 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .clip_soft(0.0)
         .child(brand)
         .children(holds_address.then(|| row().w_full().pb(8.0).child(toolbar::address(s, t))))
-        .children(tiles(s, workspace, open, t))
-        .child(workspace_row(s, workspace, open, t))
+        .children(pins)
+        .child(switch)
         .child(command_row("New tab", Glyph::Plus, Command::NewTab, open, t).mb(ROW_GAP))
         .child(tabs)
         .child(carry::below_list())
@@ -249,11 +260,16 @@ fn utilities(s: &Shell, t: &Theme) -> El {
 /// Where the workspace's row ends, for its menu to open.
 fn under_workspace(s: &Shell) -> f32 {
     let open = s.browser.prefs.sidebar() != SidebarMode::Compact;
-    let pinned = s.browser.workspace().tabs().iter().filter(|tab| tab.pinned()).count();
-    let lines = pinned.div_ceil(if open { TILES } else { 1 }) as f32;
-    let tiles = if pinned > 0 { lines * (TILE_H + TILE_GAP) - TILE_GAP + 10.0 } else { 0.0 };
+    let tiles = tile_room(s.browser.workspace(), open);
     let address = if toolbar::in_sidebar(s) { 40.0 } else { 0.0 };
     TOOLBAR_H + address + tiles + ROW_H + 4.0
+}
+
+/// The height of a workspace's pinned tabs, with the gap below them.
+fn tile_room(workspace: &Workspace, open: bool) -> f32 {
+    let pinned = workspace.tabs().iter().filter(|tab| tab.pinned()).count();
+    let lines = pinned.div_ceil(if open { TILES } else { 1 }) as f32;
+    if pinned > 0 { lines * (TILE_H + TILE_GAP) - TILE_GAP + 10.0 } else { 0.0 }
 }
 
 fn rename_edit(s: &mut Shell) -> Option<&mut TextEdit> {
@@ -373,7 +389,7 @@ fn tiles(s: &Shell, workspace: &Workspace, open: bool, t: &Theme) -> Option<El> 
 
 fn tile(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     let id = tab.id();
-    let active = id == s.browser.workspace().active();
+    let active = id == s.here().active();
     let tile = el()
         .key(format!("tab-{}", id.get()))
         .role("tab")
@@ -496,7 +512,7 @@ pub fn site_icon(tab: &Tab, s: &Shell, active: bool, t: &Theme) -> El {
 
 fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     let id = tab.id();
-    let workspace = s.browser.workspace();
+    let workspace = s.here();
     let active = id == workspace.active();
     let grouped = tab.group().is_some();
     let beside = !active && workspace.split().is_some_and(|split| split.contains(id));

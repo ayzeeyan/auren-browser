@@ -2,7 +2,7 @@
 
 mod common;
 
-use auren_core::{Cargo, Place, Section, TabId};
+use auren_core::{Cargo, Place, Section, SidebarMode, TabId};
 use auren_ui::{Command, Shell};
 use common::*;
 use rune::{Key, Mods, Runtime};
@@ -171,6 +171,10 @@ fn a_folded_group_opens_for_what_is_held_over_it_and_folds_again() {
     // Below the list is its end.
     let (x, _) = rt.find(&tab(t[0])).unwrap();
     carry(&mut rt, &tab(t[0]), "below-list", 0.0);
+    rest(&mut rt);
+    let edge = |key: &str| rt.presented(key).map(|(rect, _)| rect[1] + rect[3]).unwrap();
+    let list = format!("tabs-{}", rt.state.browser().workspace().id().get());
+    assert!(edge("carry-mark") <= edge(&list), "the line is in the part that shows");
     let (_, y) = rt.find("below-list").unwrap();
     rt.pointer_up(x, y);
     rt.frame(FRAME);
@@ -220,6 +224,71 @@ fn the_keyboard_moves_what_the_pointer_can() {
     assert_eq!(step(&mut rt, &tab(t[2]), Key::Down), "3 0 | 2' 1'");
     press(&mut rt, Key::Text("z".into()), Mods { cmd: true, ..Mods::NONE });
     assert_eq!(order(&rt, &t), "3 0 | 2 1'");
+}
+
+#[test]
+fn a_workspace_shows_what_is_in_it_to_what_is_held_over_it() {
+    let (mut rt, t) = with_tabs(4);
+    let home = rt.state.browser().workspace().id();
+    drive(&mut rt, Command::NewWorkspace);
+    let (work, there) = (rt.state.browser().workspace().id(), rt.state.browser().active());
+    drive(&mut rt, Command::SelectWorkspace(home));
+    drive(&mut rt, Command::SelectTab(t[0]));
+    let before = rt.state.browser().clone();
+    let chip = format!("carry-workspace-{}", work.get());
+    let height = rt.find(&tab(t[0])).unwrap().1;
+
+    assert!(rt.find(&chip).is_none(), "only while something is carried");
+    carry(&mut rt, &tab(t[2]), &tab(t[0]), 9.0);
+    over(&mut rt, &chip, 0.0);
+    assert_eq!(rt.find(&tab(t[0])).unwrap().1, height, "the list stays where it is");
+    moment(&mut rt, 0.3);
+    assert!(rt.find(&tab(there)).is_none(), "passing over it is not enough");
+    moment(&mut rt, 0.5);
+    assert!(rt.find(&tab(there)).is_some() && rt.find(&tab(t[0])).is_none());
+    assert_eq!(*rt.state.browser(), before, "the page and the workspace in use stay");
+    plain(&mut rt, Key::Escape);
+    rest(&mut rt);
+    assert!(rt.find(&tab(t[0])).is_some() && rt.find(&tab(there)).is_none(), "given up, it is as it was");
+    assert_eq!(*rt.state.browser(), before);
+    rt.pointer_up(60.0, 300.0);
+    rt.frame(FRAME);
+
+    // Let go at once it goes there alone.
+    carry(&mut rt, &tab(t[2]), &tab(t[0]), 9.0);
+    over(&mut rt, &chip, 0.0);
+    let_go(&mut rt, &chip, 0.0);
+    assert_eq!(order(&rt, &t), "| 0 1 3");
+    assert_eq!(rt.state.browser().active(), t[0]);
+    drive(&mut rt, Command::Undo);
+    assert_eq!(order(&rt, &t), "| 0 1 2 3");
+
+    // Let go between the tabs there, one goes along with it.
+    carry(&mut rt, &tab(t[2]), &tab(t[0]), 9.0);
+    over(&mut rt, &chip, 0.0);
+    moment(&mut rt, 0.8);
+    over(&mut rt, &tab(there), -9.0);
+    let_go(&mut rt, &tab(there), -9.0);
+    assert_eq!((rt.state.browser().workspace().id(), order(&rt, &t)), (work, "| 2 -".to_owned()));
+    drive(&mut rt, Command::Undo);
+    assert_eq!((rt.state.browser().active(), order(&rt, &t)), (t[0], "| 0 1 2 3".to_owned()));
+}
+
+#[test]
+fn compact_offers_the_workspaces_beside_the_rail() {
+    let (mut rt, t) = with_tabs(3);
+    let home = rt.state.browser().workspace().id();
+    drive(&mut rt, Command::NewWorkspace);
+    let work = rt.state.browser().workspace().id();
+    drive(&mut rt, Command::SelectWorkspace(home));
+    drive(&mut rt, Command::SetSidebar(SidebarMode::Compact));
+    let chip = format!("carry-workspace-{}", work.get());
+    carry(&mut rt, &tab(t[1]), &tab(t[0]), 9.0);
+    rest(&mut rt);
+    over(&mut rt, &chip, 0.0);
+    let_go(&mut rt, &chip, 0.0);
+    assert_eq!(order(&rt, &t), "| 0 2");
+    assert!(rt.find(&chip).is_none());
 }
 
 #[test]

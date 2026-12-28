@@ -35,6 +35,8 @@ pub enum Command {
     MoveToWorkspace(TabId, WorkspaceId),
     /// Puts tabs or a group somewhere else, all of it or nothing.
     Put(Cargo, Place),
+    /// The same, and turns to the workspace it went to.
+    PutAndGo(Cargo, Place),
     /// Brings back one of the closed tabs.
     Reopen(usize),
     // Groups.

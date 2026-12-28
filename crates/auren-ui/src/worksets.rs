@@ -32,15 +32,15 @@ pub enum Undo {
     Closed(usize),
     /// A rule that hides something, as Shield keeps it.
     Hidden(String),
-    /// What was moved, in words, and where everything was before.
-    Moved(String, Arrangement),
+    /// What was moved, in words, where everything was before, and the tab to go back to.
+    Moved(String, Arrangement, Option<TabId>),
 }
 
 impl Undo {
     fn says(&self) -> String {
         match self {
             Self::Hidden(_) => "Hidden on this site from now on".to_owned(),
-            Self::Moved(what, _) => format!("Moved {what}"),
+            Self::Moved(what, ..) => format!("Moved {what}"),
             Self::Closed(count) => format!("Closed {}", tabs(*count)),
             Self::Opened(name, opened) => match (opened.added.len(), opened.already) {
                 (0, _) => format!("{name} was open already"),
