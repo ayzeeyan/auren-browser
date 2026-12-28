@@ -9,6 +9,7 @@ mod find;
 mod finder;
 mod glyph;
 mod keymap;
+mod leaving;
 mod overlay;
 mod pages;
 mod peek;
@@ -251,6 +252,7 @@ pub struct Shell {
     /// A favourite on its way to another place among them.
     sorting: Option<favourites::Sorting>,
     closing: closing::Closing,
+    leaving: leaving::Leaving,
     sight: sight::Sight,
     clock: String,
     clock_due: f64,
@@ -1239,8 +1241,10 @@ impl Shell {
                 self.with_engine(|engine| engine.set_grant(&origin, permission, allowed));
             }
             Command::Quit => {
-                self.keep();
-                tx.quit();
+                if self.may_leave(tx) {
+                    self.keep();
+                    tx.quit();
+                }
             }
 
             Command::ToggleSidebar => match b.prefs.sidebar() {
@@ -2577,6 +2581,7 @@ impl Shell {
                 }
                 return;
             }
+            EngineEvent::Scrolled(scroll) => return self.scrolled(id, scroll),
             EngineEvent::Matches { current, count } => {
                 if let Some(find) = self.find.as_mut().filter(|f| f.tab == id) {
                     (find.current, find.count) = (current, count);
@@ -2801,11 +2806,13 @@ fn on_key(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Closing the window would end downloads, so it asks. Windows shutting down is never held up.
 fn on_quit(s: &mut Shell, reason: QuitReason, tx: &mut Tx) -> QuitResponse {
-    if reason.is_session_end() || !s.downloading() {
+    if reason.is_session_end() || !s.downloading() && s.may_leave(tx) {
         s.keep();
         return QuitResponse::Quit;
     }
-    s.run(Command::Quit, tx);
+    if s.downloading() {
+        s.run(Command::Quit, tx);
+    }
     QuitResponse::Defer
 }
 
@@ -2864,6 +2871,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
         s.engine_event(id, event, tx);
         changed = true;
     }
+    leaving::step(s, now, tx);
     changed |= s.follow_find();
     if s.note.text != s.browser.prefs.notes {
         if s.note.text.len() > Preferences::MOST_NOTES {

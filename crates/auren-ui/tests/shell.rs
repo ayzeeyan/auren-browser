@@ -2006,6 +2006,37 @@ impl Store for Shelf {
 }
 
 #[test]
+fn quitting_waits_a_moment_for_pages_to_say_where_they_are() {
+    // They answer, they do not, or the person will not wait.
+    for case in 0..3 {
+        let (files, log) = (Rc::new(RefCell::new(Vec::new())), Rc::new(RefCell::new(Log::default())));
+        let mut b = Browser::default();
+        let page = b.active();
+        b.navigate(page, web("https://a.example/")).unwrap();
+        let secret = b.open_private_tab();
+        b.navigate(secret, web("https://b.example/")).unwrap();
+        let shelf = Shelf { log: files.clone(), day: None, trouble: None };
+        let mut rt = open_with(Shell::new(b, Some(Box::new(shelf)), Some(Box::new(Fake(log.clone())))), SIZE);
+        for id in [secret, page] {
+            drive(&mut rt, Command::SelectTab(id));
+            tell(&mut rt, &log, id, EngineEvent::Finished);
+        }
+        drive(&mut rt, Command::Quit);
+        assert_eq!(count(&log, &format!("ask-scroll {}", page.get())), 1);
+        assert_eq!(count(&log, "ask-scroll"), 1, "nothing of a private page is kept");
+        assert!(!files.borrow().contains(&"finish"));
+        match case {
+            0 => tell(&mut rt, &log, page, EngineEvent::Scrolled([0, 900])),
+            1 => drop(rt.frame(0.4)),
+            _ => drive(&mut rt, Command::Quit),
+        }
+        assert_eq!(files.borrow().iter().filter(|done| **done == "finish").count(), 1, "case {case}");
+        let kept = rt.state.browser().tab(page).unwrap().view.scroll;
+        assert_eq!(kept, if case == 0 { [0, 900] } else { [0, 0] });
+    }
+}
+
+#[test]
 fn an_earlier_day_can_be_opened_and_goes_with_the_history() {
     let mut old = Browser::default();
     old.navigate(old.active(), web("https://old.example")).unwrap();

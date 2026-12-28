@@ -94,6 +94,8 @@ pub enum EngineEvent {
         edited: bool,
         scroll: [i32; 2],
     },
+    /// Where the page is scrolled to, when asked.
+    Scrolled([i32; 2]),
     /// Which match is current, from 1, and how many there are.
     Matches {
         current: usize,
@@ -326,6 +328,8 @@ pub trait Engine {
     fn set_muted(&mut self, tab: TabId, muted: bool);
     /// Scrolls a page to where it was left, waiting a little for it to grow that long.
     fn scroll_to(&mut self, tab: TabId, to: [i32; 2]);
+    /// Asks where a page is scrolled to.
+    fn ask_scroll(&mut self, tab: TabId);
     fn print(&mut self, tab: TabId);
 
     /// Marks every match of `text` in the page. Empty text clears the marks.

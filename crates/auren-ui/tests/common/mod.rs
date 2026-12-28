@@ -202,6 +202,9 @@ impl Engine for Fake {
     fn scroll_to(&mut self, tab: TabId, [x, y]: [i32; 2]) {
         self.note(format!("scroll {} {x} {y}", tab.get()));
     }
+    fn ask_scroll(&mut self, tab: TabId) {
+        self.note(format!("ask-scroll {}", tab.get()));
+    }
     fn print(&mut self, _: TabId) {}
     fn find(&mut self, _: TabId, text: &str) {
         self.note(format!("find {text}"));
