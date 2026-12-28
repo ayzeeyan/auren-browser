@@ -94,7 +94,14 @@ pub fn alone(slot: &NativeView) -> El {
 }
 
 fn failed(url: &str, reason: &str, t: &Theme) -> El {
-    notice(Glyph::Warning, format!("{} didn’t open", display_url(url)), reason.to_owned(), t)
+    // Without a place to break, a long address would run out of the window.
+    const MOST: usize = 48;
+    let mut name = display_url(url).to_owned();
+    if let Some((end, _)) = name.char_indices().nth(MOST) {
+        name.truncate(end);
+        name.push('…');
+    }
+    notice(Glyph::Warning, format!("{name} didn’t open"), reason.to_owned(), t)
         .child(button("retry", "Try again", t.text, Command::Reload, t).mt(18.0))
 }
 
