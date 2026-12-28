@@ -267,7 +267,7 @@ else {
         ConvertTo-Json -Depth 5 | ForEach-Object { [IO.File]::WriteAllText("$data\session.json", $_) }
 }
 $env:AUREN_DATA = $data
-$app = Start-Process $Exe -PassThru
+$app = Start-Process $Exe -PassThru -RedirectStandardError "$out\$Name-errors.txt"
 $null = $app.Handle
 $env:AUREN_DATA = $null
 Start-Sleep 6
@@ -375,6 +375,8 @@ finally {
     [void][Drive]::PostMessage($window, 0x10, [IntPtr]0, [IntPtr]0)
     if ($app.WaitForExit(10000)) { "Exit code $($app.ExitCode)" }
     else { Write-Warning 'Auren did not close by itself.'; Stop-Process -Id $app.Id }
+    # What it said when it ended by itself, such as a panic.
+    if ($app.HasExited -and $app.ExitCode) { Get-Content "$out\$Name-errors.txt" -Tail 12 }
     Start-Sleep 3
     if ($Look) {
         $found = @(Get-ChildItem -Recurse -File $data | Where-Object {
