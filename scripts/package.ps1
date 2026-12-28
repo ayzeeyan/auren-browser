@@ -43,6 +43,15 @@ $name = "Auren-$version-windows-x64-portable.zip"
 $zip = Join-Path $out $name
 if (Test-Path $zip) { Remove-Item $zip }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, 'Optimal', $true)
+# File by file: Windows PowerShell's own way writes backslashes into the names, which some programs do not unpack.
+Add-Type -AssemblyName System.IO.Compression
+$archive = [IO.Compression.ZipFile]::Open($zip, 'Create')
+try {
+    foreach ($file in Get-ChildItem $folder -File -Recurse | Sort-Object FullName) {
+        $entry = $file.FullName.Substring($out.Length + 1).Replace('\', '/')
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry, 'Optimal')
+    }
+}
+finally { $archive.Dispose() }
 [IO.File]::WriteAllText("$zip.sha256", "$(Get-Sum $zip)  $name`n")
 Get-ChildItem $folder, $zip | ForEach-Object { '{0}  {1:N1} MB' -f $_.FullName, ($_.Length / 1MB) }
