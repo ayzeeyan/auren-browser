@@ -387,7 +387,7 @@ pub fn view(s: &Shell, sidebar_w: f32, height: f32, insets: ChromeInsets, t: &Th
         Overlay::Menu(menu) => layer().key("menu-layer").child(menu_card(menu, height, &s.browser, t)),
         Overlay::Shield(at) => layer().key("shield-layer").children(shield::panel(s, *at, height, insets, t)),
         Overlay::Confirm(command) => {
-            layer().key("confirm-layer").fill(t.scrim).center().child(confirm_card(command, &s.browser, t))
+            layer().key("confirm-layer").fill(t.scrim).center().child(confirm_card(command, s, t))
         }
     })
 }
@@ -625,9 +625,28 @@ fn menu_card(menu: &Menu, height: f32, b: &Browser, t: &Theme) -> El {
     })
 }
 
-fn confirm_card(command: &Command, b: &Browser, t: &Theme) -> El {
+fn confirm_card(command: &Command, s: &Shell, t: &Theme) -> El {
+    let b = &s.browser;
+    let typed = match s.care.typed {
+        1 => "One of them may hold something you typed, which would be lost.".to_owned(),
+        n => format!("{n} of them may hold something you typed, which would be lost."),
+    };
     let (title, body, action) = match command {
-        Command::DeleteWorkspace(id) => delete_text(*id, b),
+        Command::CloseChosen
+        | Command::CloseOthers(_)
+        | Command::CloseAfter(_)
+        | Command::CloseDuplicates
+        | Command::CloseGroup(_) => match s.care.going {
+            1 => {
+                let body = "It may hold something you typed, which would be lost.".to_owned();
+                ("Close this tab?".to_owned(), body, "Close tab")
+            }
+            n => (format!("Close {n} tabs?"), typed, "Close tabs"),
+        },
+        Command::DeleteWorkspace(id) => {
+            let (title, body, action) = delete_text(*id, b);
+            (title, if s.care.typed > 0 { format!("{body} {typed}") } else { body }, action)
+        }
         Command::ClearSiteData => (
             "Clear cookies and site data?".to_owned(),
             "You will be signed out of websites, and their caches are emptied.".to_owned(),

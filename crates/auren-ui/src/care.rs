@@ -1,0 +1,81 @@
+//! Closing several tabs at once. Tabs can be reopened, but not what was typed into them, so that is looked for first.
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use auren_core::{Browser, TabId};
+use rune::Tx;
+
+use crate::command::Command;
+use crate::{Rest, Shell};
+
+/// The longest that pages are waited for. One that does not answer may hold something.
+const PATIENCE: f64 = 0.3;
+
+#[derive(Default)]
+pub struct Care {
+    /// What waits for the answers, whose, and until when.
+    waiting: Option<(Command, f64)>,
+    asked: HashSet<TabId>,
+    /// How many tabs would close, and how many of them may hold something typed.
+    pub going: usize,
+    pub typed: usize,
+}
+
+impl Care {
+    pub fn hear(&mut self, id: TabId, edited: bool) {
+        self.typed += usize::from(self.asked.remove(&id) && edited);
+    }
+}
+
+impl Shell {
+    /// Whether the command has to wait until pages have said if something typed would be lost.
+    pub(crate) fn looks_first(&mut self, command: &Command, tx: &mut Tx) -> bool {
+        self.care = Care::default();
+        let going = self.going(command);
+        let page = |id: &TabId| self.pages.get(id).map(|page| page.rest);
+        let resting = going.iter().filter(|id| matches!(page(id), Some(Rest::Paused { edited: true }))).count();
+        let running = |id: &TabId| matches!(page(id), Some(Rest::Running | Rest::Asked));
+        let asked: HashSet<TabId> = going.iter().copied().filter(running).collect();
+        if resting == 0 && asked.is_empty() {
+            return false;
+        }
+        for id in asked.iter().copied() {
+            self.with_engine(|engine| engine.ask_edited(id));
+        }
+        let waiting = Some((command.clone(), tx.clock() + PATIENCE));
+        self.care = Care { waiting, asked, going: going.len(), typed: resting };
+        tx.wake_after(Duration::from_secs_f64(PATIENCE));
+        true
+    }
+
+    /// The tabs that a command closes, if it can close more than one.
+    fn going(&self, command: &Command) -> Vec<TabId> {
+        let ids = |b: &Browser| b.all_tabs().map(|tab| tab.id()).collect::<Vec<_>>();
+        let mut after = self.browser.clone();
+        match command {
+            Command::CloseChosen => return self.chosen.iter().copied().collect(),
+            Command::CloseDuplicates => return self.browser.duplicates(),
+            Command::CloseOthers(id) => after.close_others(*id).ok(),
+            Command::CloseAfter(id) => after.close_after(*id).ok(),
+            Command::CloseGroup(id) => after.close_group(*id).ok().map(drop),
+            Command::DeleteWorkspace(id) => after.delete_workspace(*id).ok().map(drop),
+            _ => return Vec::new(),
+        };
+        let left: HashSet<TabId> = ids(&after).into_iter().collect();
+        ids(&self.browser).into_iter().filter(|id| !left.contains(id)).collect()
+    }
+}
+
+/// Goes on once every page has answered, or has had its time.
+pub fn step(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
+    let ready = |until: f64| s.care.asked.is_empty() || now >= until;
+    let Some((command, _)) = s.care.waiting.take_if(|(_, until)| ready(*until)) else { return false };
+    s.care.typed += std::mem::take(&mut s.care.asked).len();
+    if s.care.typed > 0 || s.asks(&command) {
+        s.ask(command, tx);
+    } else {
+        s.apply(command, tx);
+    }
+    true
+}

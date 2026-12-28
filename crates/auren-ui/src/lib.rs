@@ -1,5 +1,6 @@
 //! Auren's native interface: draws [`auren_core::Browser`] with Rune and turns input into commands.
 
+mod care;
 mod carry;
 mod closing;
 mod command;
@@ -253,6 +254,7 @@ pub struct Shell {
     sorting: Option<favourites::Sorting>,
     closing: closing::Closing,
     leaving: leaving::Leaving,
+    care: care::Care,
     sight: sight::Sight,
     clock: String,
     clock_due: f64,
@@ -548,8 +550,25 @@ impl Shell {
         if !matches!(command, Command::SetMuted(..)) {
             self.wing.let_go();
         }
-        // Destructive commands ask first; `confirm` runs them.
-        let asks = match &command {
+        if self.looks_first(&command, tx) {
+            self.overlay = None;
+            return;
+        }
+        if self.asks(&command) {
+            return self.ask(command, tx);
+        }
+        // What is set in Shield's panel shows in the panel.
+        let stays = matches!(command, Command::SetShieldHere(_) | Command::GetShieldLists | Command::SetShieldLevel(_))
+            && matches!(self.overlay, Some(Overlay::Shield(_)));
+        if !stays {
+            self.overlay = None;
+        }
+        self.apply(command, tx);
+    }
+
+    /// Destructive commands ask first; `confirm` runs them.
+    fn asks(&self, command: &Command) -> bool {
+        match command {
             Command::ClearHistory => self.browser.library.visits().next().is_some(),
             Command::ClearSiteData => self.has_engine(),
             Command::ClearThisSite => self.pages.contains_key(&self.browser.active()),
@@ -561,17 +580,7 @@ impl Shell {
                 .iter()
                 .any(|w| w.id() == *id && w.tabs().iter().any(|tab| !tab.location().is_new_tab())),
             _ => false,
-        };
-        if asks {
-            return self.ask(command, tx);
         }
-        // What is set in Shield's panel shows in the panel.
-        let stays = matches!(command, Command::SetShieldHere(_) | Command::GetShieldLists | Command::SetShieldLevel(_))
-            && matches!(self.overlay, Some(Overlay::Shield(_)));
-        if !stays {
-            self.overlay = None;
-        }
-        self.apply(command, tx);
     }
 
     /// Asks before running a command. The keyboard may still be in the page, where Enter would follow a link.
@@ -2479,6 +2488,7 @@ impl Shell {
                 return;
             }
             EngineEvent::Edited(edited) => {
+                self.care.hear(id, edited);
                 if self.reloading.take_if(|tab| *tab == id).is_none() {
                     return;
                 }
@@ -2872,6 +2882,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     leaving::step(s, now, tx);
+    changed |= care::step(s, now, tx);
     changed |= s.follow_find();
     if s.note.text != s.browser.prefs.notes {
         if s.note.text.len() > Preferences::MOST_NOTES {

@@ -1842,6 +1842,40 @@ fn a_site_is_fixed_in_one_click_and_nothing_typed_is_lost() {
 }
 
 #[test]
+fn closing_many_asks_only_when_something_typed_would_be_lost() {
+    // Nothing is typed, something is, or a page does not answer.
+    for case in 0..3 {
+        let (mut rt, log, first) = one_page();
+        for i in 0..2 {
+            drive(&mut rt, Command::OpenInNewTab(web(&format!("https://{i}.example"))));
+            drive(&mut rt, Command::SelectRelative(1));
+        }
+        let ids: Vec<TabId> = rt.state.browser().workspace().tabs().iter().map(|tab| tab.id()).collect();
+        let loaded: Vec<TabId> = ids.iter().copied().filter(|id| *id != first && rt.state.has_page(*id)).collect();
+        assert_eq!(loaded.len(), 2);
+        let there = |rt: &Runtime<Shell>| rt.state.browser().workspace().tabs().len();
+        drive(&mut rt, Command::CloseOthers(first));
+        assert_eq!((count(&log, "ask-edited"), there(&rt)), (2, ids.len()), "it looks first");
+        tell(&mut rt, &log, loaded[0], EngineEvent::Edited(false));
+        if case < 2 {
+            tell(&mut rt, &log, loaded[1], EngineEvent::Edited(case == 1));
+        } else {
+            rt.frame(0.4);
+        }
+        assert_eq!(rt.find("confirm").is_some(), case > 0);
+        if case > 0 {
+            assert_eq!(there(&rt), ids.len());
+            click(&mut rt, "confirm/cancel");
+            assert_eq!(there(&rt), ids.len());
+            drive(&mut rt, Command::CloseOthers(first));
+            loaded.iter().for_each(|id| tell(&mut rt, &log, *id, EngineEvent::Edited(true)));
+            click(&mut rt, "confirm/proceed");
+        }
+        assert_eq!(there(&rt), 1);
+    }
+}
+
+#[test]
 fn a_private_tab_writes_no_site_into_shield() {
     let (mut rt, log, _, shield) = shielded();
     drive(&mut rt, Command::NewPrivateTab);
