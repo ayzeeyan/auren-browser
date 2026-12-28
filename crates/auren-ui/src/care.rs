@@ -7,6 +7,7 @@ use auren_core::{Browser, TabId};
 use rune::Tx;
 
 use crate::command::Command;
+use crate::worksets::Undo;
 use crate::{Rest, Shell};
 
 /// The longest that pages are waited for. One that does not answer may hold something.
@@ -49,7 +50,7 @@ impl Shell {
         true
     }
 
-    /// The tabs that a command closes, if it can close more than one.
+    /// The tabs that a command closes, if it can close more than one or closes them for good.
     fn going(&self, command: &Command) -> Vec<TabId> {
         let ids = |b: &Browser| b.all_tabs().map(|tab| tab.id()).collect::<Vec<_>>();
         let mut after = self.browser.clone();
@@ -57,6 +58,15 @@ impl Shell {
             Command::CloseChosen => return self.chosen.iter().copied().collect(),
             Command::CloseDuplicates => return self.browser.duplicates(),
             Command::TidyUp(plan) => return plan.close.clone(),
+            // Tabs that go as if they had never been opened cannot be reopened either.
+            Command::Undo => {
+                let opened: Vec<TabId> = match &self.undo {
+                    Some(Undo::Opened(_, opened)) => opened.added.iter().map(|(id, _)| *id).collect(),
+                    Some(Undo::Arrived(id)) => vec![*id],
+                    _ => Vec::new(),
+                };
+                return opened.into_iter().filter(|id| after.tab(*id).is_some()).collect();
+            }
             Command::CloseOthers(id) => after.close_others(*id).ok(),
             Command::CloseAfter(id) => after.close_after(*id).ok(),
             Command::CloseGroup(id) => after.close_group(*id).ok().map(drop),

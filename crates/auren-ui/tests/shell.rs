@@ -1582,6 +1582,36 @@ fn tabs_of_an_opened_workset_load_when_shown() {
 }
 
 #[test]
+fn taking_back_what_was_opened_asks_when_something_was_typed_since() {
+    let mut b = Browser::default();
+    let ids = ["a", "b"].map(|name| b.open_tab(web(&format!("https://{name}.example/"))));
+    b.library.add_workset(b.workset("Trip", |_| true).unwrap());
+    for id in ids {
+        b.close_tab(id).unwrap();
+    }
+    let (mut rt, log) = with_engine(b);
+    let there = |rt: &Runtime<Shell>| rt.state.browser().all_tabs().filter(|tab| tab.location().is_web()).count();
+    drive(&mut rt, Command::OpenWorkset(0, false));
+    assert_eq!(there(&rt), 2);
+    let shown = rt.state.browser().active();
+    drive(&mut rt, Command::Undo);
+    tell(&mut rt, &log, shown, EngineEvent::Edited(true));
+    assert!(rt.find("confirm").is_some(), "they could not be reopened");
+    click(&mut rt, "confirm/cancel");
+    assert_eq!(there(&rt), 2);
+    drive(&mut rt, Command::Undo);
+    tell(&mut rt, &log, shown, EngineEvent::Edited(true));
+    click(&mut rt, "confirm/proceed");
+    assert_eq!(there(&rt), 0, "it can still be taken back after a no");
+
+    drive(&mut rt, Command::OpenWorkset(0, false));
+    let shown = rt.state.browser().active();
+    drive(&mut rt, Command::Undo);
+    tell(&mut rt, &log, shown, EngineEvent::Edited(false));
+    assert_eq!((there(&rt), rt.find("confirm").is_some()), (0, false), "nothing typed, nothing asked");
+}
+
+#[test]
 fn a_new_tab_offers_to_go_on_with_a_workset() {
     let mut b = Browser::default();
     let ids = ["a", "b"].map(|name| b.open_tab(web(&format!("https://{name}.example/"))));

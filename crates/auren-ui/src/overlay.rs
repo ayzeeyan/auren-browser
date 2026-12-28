@@ -606,6 +606,7 @@ fn confirm_card(command: &Command, s: &Shell, t: &Theme) -> El {
         | Command::CloseAfter(_)
         | Command::CloseDuplicates
         | Command::TidyUp(_)
+        | Command::Undo
         | Command::CloseGroup(_) => match s.care.going {
             1 => {
                 let body = "It may hold something you typed, which would be lost.".to_owned();
