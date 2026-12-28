@@ -1,0 +1,45 @@
+# Formatting, lints, tests and a release build. It reads the source and nothing else: no secrets, nothing is published.
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+    steps:
+      # Actions are named by commit, so that a moved tag cannot change what runs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+      - name: Toolchain
+        run: rustup toolchain install # the one in rust-toolchain.toml
+      - name: Formatting, lints and tests
+        run: .\scripts\verify.ps1
+        shell: pwsh
+      # Builds the release and stops if versions, licences or paths in it are wrong. Opening a window needs a
+      # graphics card and a person's desktop, so the live checks of scripts\drive.ps1 stay on a PC.
+      - name: Release build and package
+        run: .\scripts\package.ps1
+        shell: powershell
