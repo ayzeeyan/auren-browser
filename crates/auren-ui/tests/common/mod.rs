@@ -106,6 +106,8 @@ pub fn url(rt: &Runtime<Shell>) -> String {
 
 #[derive(Default)]
 pub struct Log {
+    /// The page last given the keyboard back.
+    pub caret: Option<TabId>,
     pub orders: Vec<String>,
     /// The computer's memory, free and in all.
     pub memory: Option<(u64, u64)>,
@@ -145,6 +147,9 @@ impl Engine for Fake {
         self.note(format!("zoom {} {factor}", tab.get()));
     }
     fn focus(&mut self, _: TabId) {}
+    fn refocus(&mut self, tab: TabId) {
+        self.0.borrow_mut().caret = Some(tab);
+    }
     fn unfocus(&mut self) {}
     fn set_muted(&mut self, tab: TabId, muted: bool) {
         self.note(format!("mute {} {muted}", tab.get()));

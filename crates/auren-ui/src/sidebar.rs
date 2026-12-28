@@ -451,7 +451,14 @@ pub fn sound_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
     let page = s.pages.get(&tab.id()).filter(|p| p.playing || p.muted)?;
     let (label, icon) = if page.muted { ("Unmute", Glyph::Muted) } else { ("Mute", Glyph::Sound) };
     let command = Command::SetMuted(tab.id(), !page.muted);
-    Some(own_target(row_button("sound", format!("{label} {}", tab.title()), icon, t.accent, command, t)).help(label))
+    let button = row_button("sound", format!("{label} {}", tab.title()), icon, t.accent, command.clone(), t);
+    let button = button.on_press(move |s: &mut Shell, tx: &mut Tx| {
+        s.run(command.clone(), tx);
+        if !tx.by_keys() {
+            s.give_back_caret();
+        }
+    });
+    Some(own_target(button).help(label))
 }
 
 /// Side of what is pressed on a tab. Every row keeps the last such square for closing.
@@ -479,7 +486,11 @@ pub fn close_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
     }
     let label = format!("Close {}", tab.title());
     let button = own_target(row_button("close", label, Glyph::Close, t.muted, Command::CloseTab(id), t));
-    Some(button.on_press(move |s: &mut Shell, tx: &mut Tx| closing::close(s, id, tx)))
+    Some(button.on_press(
+        move |s: &mut Shell, tx: &mut Tx| {
+            if tx.by_keys() { closing::close_by_key(s, id, tx) } else { closing::close(s, id, tx) }
+        },
+    ))
 }
 
 /// What the keyboard can do to a tab it is on.

@@ -1739,10 +1739,8 @@ impl Shell {
                 let active = self.browser.active();
                 tx.focus_when_shown(format!("tab-{}", active.get()), true);
             }
-            let web = self.browser.active_tab().location().is_web();
-            if !shown && web && self.overlay.is_none() && self.rename.is_none() && !self.finding() {
-                let active = self.browser.active();
-                self.with_engine(|engine| engine.refocus(active));
+            if !shown {
+                self.give_back_caret();
             }
         }
         changed || crowned
@@ -2221,6 +2219,16 @@ impl Shell {
         let id = self.peeking().unwrap_or(self.browser.active());
         if self.pages.contains_key(&id) && self.browser.tab(id).is_some_and(|tab| tab.location().is_web()) {
             self.with_engine(|engine| engine.focus(id));
+        }
+    }
+
+    /// After a press on a control that is done with at once, such as the one that closes another tab: whoever
+    /// was writing in the page goes on writing.
+    fn give_back_caret(&mut self) {
+        let web = self.browser.active_tab().location().is_web();
+        if web && self.overlay.is_none() && self.rename.is_none() && !self.finding() && self.peeking().is_none() {
+            let active = self.browser.active();
+            self.with_engine(|engine| engine.refocus(active));
         }
     }
 

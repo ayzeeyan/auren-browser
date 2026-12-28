@@ -121,6 +121,18 @@ fn closing_a_tab_behind_gives_the_engine_one_order() {
     assert_eq!(log.borrow().orders[0], format!("close {}", t[0].get()), "it is closed, and neither muted nor shown");
 }
 
+#[test]
+fn closing_and_muting_other_tabs_leaves_the_caret_in_the_page() {
+    let (mut rt, log, page) = one_page();
+    let behind = ids(&rt)[1];
+    let at = point_at(&mut rt, &close_of(behind));
+    press_at(&mut rt, at);
+    assert_eq!(log.borrow_mut().caret.take(), Some(page));
+    tell(&mut rt, &log, page, EngineEvent::Sound { playing: true, muted: false });
+    click(&mut rt, &format!("tab-{}/controls/sound", page.get()));
+    assert_eq!(log.borrow_mut().caret.take(), Some(page));
+}
+
 /// The folded sidebar, with a page behind the first tab that plays.
 fn folded() -> (Runtime<Shell>, Vec<TabId>) {
     let mut b = Browser::default();
