@@ -2813,6 +2813,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     if !s.started {
         s.started = true;
+        s.show_active(tx);
         s.rekey();
         s.note = TextEdit::new(s.browser.prefs.notes.as_str());
         let gestures = s.browser.prefs.gestures;
