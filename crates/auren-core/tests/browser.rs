@@ -274,6 +274,30 @@ fn renaming_reordering_and_moving_tabs_between_workspaces() {
 }
 
 #[test]
+fn a_tab_takes_one_side_and_what_was_there_stays_open() {
+    let (mut b, t) = with_tabs(4);
+    let panes = |b: &Browser| b.workspace().split().map(|split| (split.left, split.right));
+    b.select_tab(t[0]).unwrap();
+    assert_eq!(b.split_at(t[0], true), Err(NotFound), "not beside itself");
+    b.split_at(t[1], true).unwrap();
+    assert_eq!((panes(&b), b.active()), (Some((t[1], t[0])), t[1]));
+    let was = b.arrangement();
+    b.split_at(t[2], false).unwrap();
+    assert_eq!((panes(&b), b.active()), (Some((t[1], t[2])), t[2]));
+    assert_eq!(b.workspace().tabs().len(), 4, "nothing is closed");
+    b.rearrange(was);
+    b.select_tab(t[1]).unwrap();
+    assert_eq!(panes(&b), Some((t[1], t[0])));
+    b.set_split_ratio(0.3);
+    b.split_at(t[1], false).unwrap();
+    assert_eq!(panes(&b), Some((t[0], t[1])), "they change sides");
+    assert!((b.workspace().split().unwrap().ratio - 0.7).abs() < 0.001);
+    b.split_at(t[1], false).unwrap();
+    assert_eq!(panes(&b), Some((t[0], t[1])), "it is there already");
+    valid(&b);
+}
+
+#[test]
 fn split_follows_focus_and_survives_leaving() {
     let (mut b, t) = with_tabs(3);
     b.select_tab(t[0]).unwrap();
@@ -345,6 +369,7 @@ fn invariants_hold_under_arbitrary_operations() {
                 }
             }
             15 => drop(b.reopen_tab()),
+            16 if n.is_multiple_of(2) => drop(b.split_at(id, n.is_multiple_of(3))),
             16 => drop(b.split_with(id)),
             17 => b.select_relative(n as isize % 9 - 4),
             18 => drop(b.select_workspace(ws)),

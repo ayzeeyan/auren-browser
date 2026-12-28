@@ -498,6 +498,25 @@ impl Browser {
         Ok(())
     }
 
+    /// Shows a tab on one side of what is in view and focuses it. The one that was there stays in the list, unless both
+    /// are in view already: then they change sides.
+    pub fn split_at(&mut self, id: TabId, left: bool) -> Result<(), NotFound> {
+        let workspace = self.workspace_mut();
+        let alone = Split { left: workspace.active, right: workspace.active, ratio: 0.5 };
+        let Split { left: l, right: r, mut ratio } = workspace.split().unwrap_or(alone);
+        let (here, mut there) = if left { (l, r) } else { (r, l) };
+        if there == id {
+            (there, ratio) = (here, 1.0 - ratio);
+        }
+        if there == id || workspace.index_of(id).is_none() {
+            return Err(NotFound);
+        }
+        let (left, right) = if left { (id, there) } else { (there, id) };
+        workspace.split = Some(Split { left, right, ratio });
+        workspace.active = id;
+        Ok(())
+    }
+
     /// Splits the active tab with a new one and focuses it.
     pub fn split_new(&mut self) -> TabId {
         let left = self.active();
