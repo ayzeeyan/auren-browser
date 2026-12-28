@@ -5,6 +5,7 @@
 # Steps, separated by spaces, with _ for a space inside text:
 #   size:W,H   click:X,Y   middle:X,Y   right:X,Y   hover:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
 #   drag:X1,Y1,X2,Y2   rdrag:X1,Y1,X2,Y2 (with the right button)
+#   hold:X1,Y1,X2,Y2 (a drag with the real button that is not let go)   carry:X,Y (takes it on)   letgo
 #   crash (ends the engine's main process, as a crash would)   crashpage (ends the processes of pages)
 #   film (records the window from here on, without pictures of the steps)   cut (ends it: artifacts\drive\NAME.mp4)
 #   close (asks the window to close, as its button does)
@@ -68,6 +69,9 @@ public static class Drive {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out Pt point);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Pt point);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint which);
+    [DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, uint data, IntPtr extra);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
 
     /// The process's largest visible window.
@@ -103,6 +107,25 @@ public static class Drive {
     public static void Hover(IntPtr main, int x, int y) {
         PostMessage(main, 0x200, (IntPtr)0, (IntPtr)((y << 16) | (x & 0xffff)));
     }
+    /// Takes hold with the real button, since Windows takes a posted drag for one that has left. Only of Auren itself.
+    public static bool Held;
+    public static bool Hold(IntPtr main, int x, int y) {
+        SetWindowPos(main, (IntPtr)(-1), 0, 0, 0, 0, 0x13);
+        Point(main, x, y); Thread.Sleep(80);
+        Pt at; GetCursorPos(out at);
+        if (GetAncestor(WindowFromPoint(at), 2) != main) { return false; }
+        mouse_event(2, 0, 0, 0, IntPtr.Zero); Held = true; Thread.Sleep(60);
+        return true;
+    }
+    public static void Carry(IntPtr main, int x, int y) {
+        var point = new Pt { X = x, Y = y }; ClientToScreen(main, ref point);
+        Pt from; GetCursorPos(out from);
+        for (int i = 1; i <= 16; i++) {
+            SetCursorPos(from.X + (point.X - from.X) * i / 16, from.Y + (point.Y - from.Y) * i / 16); Thread.Sleep(16);
+        }
+    }
+    public static void LetGo() { if (Held) { mouse_event(4, 0, 0, 0, IntPtr.Zero); Held = false; } }
+
     public static void Drag(IntPtr main, int x1, int y1, int x2, int y2) {
         PostMessage(main, 0x200, IntPtr.Zero, At(x1, y1)); Thread.Sleep(80);
         PostMessage(main, 0x201, (IntPtr)1, At(x1, y1)); Thread.Sleep(60);
@@ -245,6 +268,12 @@ try {
             'middle' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x207, 16) }
             'hover' { [Drive]::Hover($window, [int]$n[0], [int]$n[1]) }
             'drag' { [Drive]::Drag($window, [int]$n[0], [int]$n[1], [int]$n[2], [int]$n[3]) }
+            'hold' {
+                if ([Drive]::Hold($window, [int]$n[0], [int]$n[1])) { [Drive]::Carry($window, [int]$n[2], [int]$n[3]) }
+                else { Write-Warning 'Another window lies there. Nothing was taken hold of.' }
+            }
+            'carry' { [Drive]::Carry($window, [int]$n[0], [int]$n[1]) }
+            'letgo' { [Drive]::LetGo() }
             'wheel' { [Drive]::Wheel($window, [int]$n[0], [int]$n[1], [int]$n[2]) }
             'rdrag' { [Drive]::RightDrag($window, [int]$n[0], [int]$n[1], [int]$n[2], [int]$n[3]) }
             'type' { [Drive]::Type($window, $rest.Replace('_', ' ')) }
@@ -311,6 +340,7 @@ try {
     Copy-Item "$data\icons.bin" "$out\$Name-icons.bin" -ErrorAction SilentlyContinue
 }
 finally {
+    [Drive]::LetGo()
     if ($film) { $film.StandardInput.Write('q'); [void]$film.WaitForExit(20000) }
     [void][Drive]::SetCursorPos($pointer.X, $pointer.Y)
     [void][Drive]::PostMessage($window, 0x10, [IntPtr]0, [IntPtr]0)
