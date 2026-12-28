@@ -94,11 +94,17 @@ impl Filter {
 
     /// Whether what a page asks for is blocked, and by what. The page's own document is never asked about.
     pub fn check(&self, url: &str, page: &str, kind: Kind) -> Option<Reason> {
+        self.check_within(url, page, page, kind)
+    }
+
+    /// The same for something in a page that asks, such as a frame of another site. Rules go by who asks, and leaving
+    /// a site alone by the page the person sees.
+    pub fn check_within(&self, url: &str, asker: &str, page: &str, kind: Kind) -> Option<Reason> {
         let parts = self.parts();
         if parts == Parts::NONE || self.excepts(page) {
             return None;
         }
-        let request = Request::new(url, page, kind.word(), "get").ok()?;
+        let request = Request::new(url, asker, kind.word(), "get").ok()?;
         let ask = |engine: &Option<Arc<Engine>>, on: bool| {
             let engine = engine.as_ref().filter(|_| on)?;
             // Exceptions are always looked for, since one in any list lets the request through.

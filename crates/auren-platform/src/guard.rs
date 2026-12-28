@@ -4,6 +4,7 @@
 //! back is only ever looked up or compared.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use auren_shield::{Kind, Reason, Shield, check_rule};
@@ -33,9 +34,13 @@ const KINDS: [(COREWEBVIEW2_WEB_RESOURCE_CONTEXT, Kind); 11] = [
 /// The most hosts named for one page, and names of classes and ids kept for it.
 const MOST_HOSTS: usize = 40;
 const MOST_NAMES: usize = 20_000;
+/// The most frames, and the most workers, whose addresses are kept for a page.
+const MOST_ASKING: usize = 500;
 /// How often one page may say it has something new before it is no longer listened to.
 const MOST_GAPS: usize = 200;
 const MOST_ROUNDS: u32 = 400;
+
+type Asking = RefCell<HashMap<String, String>>;
 
 /// Watches over one page.
 pub struct Guard {
@@ -51,6 +56,9 @@ pub struct Guard {
     going: RefCell<String>,
     /// Frames that were blocked as they set out and whose request is still to come.
     framed: RefCell<Vec<String>>,
+    /// The addresses of what else asks for things: frames, by the engine's name for each, and workers, by session.
+    frames: Asking,
+    workers: Asking,
     /// Goes up with each page, so that answers about an earlier one are dropped.
     visit: Cell<u64>,
     tally: RefCell<Tally>,
@@ -81,6 +89,8 @@ impl Guard {
             place: RefCell::default(),
             going: RefCell::default(),
             framed: RefCell::default(),
+            frames: Asking::default(),
+            workers: Asking::default(),
             visit: Cell::new(0),
             tally: RefCell::default(),
             fresh: Cell::new(false),
@@ -157,6 +167,16 @@ impl Guard {
             Ok(())
         }));
         self.hear(w!("Target.attachedToTarget"), |guard, _, event| guard.enter(event))?;
+        // A frame can keep to itself where it is, so it does not have to say so with each request.
+        self.hear(w!("Page.frameNavigated"), |guard, _, event| {
+            let text = |path: &str| event.pointer(path).and_then(Value::as_str).unwrap_or_default();
+            meet(&guard.frames, text("/frame/id"), text("/frame/url"));
+        })?;
+        self.hear(w!("Target.detachedFromTarget"), |guard, _, event| {
+            if let Some(session) = event.get("sessionId").and_then(Value::as_str) {
+                guard.workers.borrow_mut().remove(session);
+            }
+        })?;
         self.hear(w!("Fetch.requestPaused"), Self::paused)?;
         // SAFETY: as above. COM keeps the handlers.
         unsafe {
@@ -166,8 +186,9 @@ impl Guard {
         }
     }
 
-    // Frames of other sites run in processes of their own, and WebView2 says nothing of what those ask for. The
-    // engine's protocol does, one frame at a time, and waits for an answer.
+    // Frames of other sites run in processes of their own, and WebView2 says nothing of what those ask for. Nor does it
+    // of service workers, which ask in place of the page. The engine's protocol does, one of them at a time, and
+    // waits for an answer. What shared workers ask for is not to be had this way either.
 
     fn hear(self: &Rc<Self>, event: PCWSTR, then: impl Fn(&Self, &str, Value) + 'static) -> Result<()> {
         let weak = Rc::downgrade(self);
@@ -191,28 +212,40 @@ impl Guard {
         }
     }
 
-    /// Has the engine say when a frame of another site appears in the page or in one of its frames.
+    /// Has the engine say when a frame of another site or a worker appears in the page or in one of its frames.
     fn attend(&self, session: &str, on: bool) {
+        let mut kinds = vec![json!({ "type": "iframe" }), json!({ "type": "service_worker" })];
+        if !session.is_empty() {
+            // Those of the page itself are asked about as it is. In a frame they would wait forever if left out.
+            kinds.push(json!({ "type": "worker" }));
+        }
         let order = json!({
             "autoAttach": on,
-            // The frame waits until its requests are asked about, or the first ones would slip through.
+            // It waits until its requests are asked about, or the first ones would slip through.
             "waitForDebuggerOnStart": on,
             "flatten": true,
-            "filter": [{ "type": "iframe" }],
+            "filter": kinds,
         });
         self.tell_frame(session, w!("Target.setAutoAttach"), order);
     }
 
     fn enter(&self, event: Value) {
-        let Some(session) = event.get("sessionId").and_then(Value::as_str) else { return };
+        let text = |path: &str| event.pointer(path).and_then(Value::as_str);
+        let Some(session) = text("/sessionId") else { return };
         if self.armed.get() {
+            if text("/targetInfo/type") == Some("iframe") {
+                // It has no address yet, and says when it gets one.
+                self.tell_frame(session, w!("Page.enable"), json!({}));
+            } else {
+                meet(&self.workers, session, text("/targetInfo/url").unwrap_or_default());
+            }
             self.tell_frame(session, w!("Fetch.enable"), json!({}));
             self.attend(session, true);
         }
         self.tell_frame(session, w!("Runtime.runIfWaitingForDebugger"), json!({}));
     }
 
-    /// A frame of another site asks for something and waits for the answer.
+    /// A frame of another site or a worker asks for something and waits for the answer.
     fn paused(&self, session: &str, event: Value) {
         let text = |path: &str| event.pointer(path).and_then(Value::as_str).unwrap_or_default();
         let kind = match text("/resourceType") {
@@ -226,15 +259,23 @@ impl Guard {
             "Ping" => Kind::Ping,
             _ => Kind::Other,
         };
-        let url = text("/request/url");
-        // Who asks is the frame, unless it keeps that to itself.
-        let from = Some(text("/request/headers/Referer")).filter(|from| !from.is_empty());
+        let (url, frame) = (text("/request/url"), text("/frameId"));
+        // A document is asked for by whoever holds the frame, and everything else by what is in it.
+        let (frames, workers) = (self.frames.borrow(), self.workers.borrow());
+        let known = workers.get(session).or_else(|| frames.get(frame).filter(|_| kind != Kind::Frame));
+        let from = known.map_or_else(|| text("/request/headers/Referer"), String::as_str).to_owned();
+        drop((frames, workers));
         let blocked = match kind {
             Kind::Frame if self.expected(url) => true,
-            _ => self.blocks_from(url, from, kind),
+            _ => self.blocks_from(url, Some(&from), kind),
         };
         let id = text("/requestId");
-        if blocked {
+        if blocked && text("/request/headers/Accept") == "text/event-stream" {
+            // It would try again every few seconds after a failure, but takes a refusal as the last word.
+            let anyone = json!([{ "name": "Access-Control-Allow-Origin", "value": "*" }]);
+            let order = json!({ "requestId": id, "responseCode": 403, "responseHeaders": anyone });
+            self.tell_frame(session, w!("Fetch.fulfillRequest"), order);
+        } else if blocked {
             let order = json!({ "requestId": id, "errorReason": "BlockedByClient" });
             self.tell_frame(session, w!("Fetch.failRequest"), order);
         } else {
@@ -308,14 +349,12 @@ impl Guard {
         self.blocks_from(url, None, kind)
     }
 
-    /// Whether to block what a frame, or else the page, asks for.
+    /// Whether to block what the page asks for, or a frame or worker in it, whose address may be unknown.
     fn blocks_from(&self, url: &str, from: Option<&str>, kind: Kind) -> bool {
         let filter = self.shield.filter();
         let place = self.place.borrow();
-        if filter.excepts(&place) {
-            return false;
-        }
-        let Some(reason) = filter.check(url, from.unwrap_or(&place), kind) else { return false };
+        let asker = from.filter(|from| !from.is_empty()).unwrap_or(&place);
+        let Some(reason) = filter.check_within(url, asker, &place, kind) else { return false };
         drop(place);
         if from.is_none() && filter.parts().hiding {
             let tag = match kind {
@@ -371,6 +410,7 @@ impl Guard {
         *self.place.borrow_mut() = url;
         *self.tally.borrow_mut() = Tally::default();
         self.framed.borrow_mut().clear();
+        self.frames.borrow_mut().clear();
         *self.names.borrow_mut() = Default::default();
         self.sheet.borrow_mut().clear();
         self.trial.take();
@@ -506,6 +546,16 @@ impl Guard {
 
     fn evaluate(&self, world: i64, script: &str, then: impl FnOnce(Option<Value>) + 'static) {
         evaluate(&self.core, Some(world), script, then);
+    }
+}
+
+/// Notes the address of a frame or worker, for judging what it asks for. One without an address is left out.
+fn meet(asking: &Asking, name: &str, url: &str) {
+    let url = url.strip_prefix("blob:").unwrap_or(url);
+    let mut asking = asking.borrow_mut();
+    asking.remove(name);
+    if url.starts_with("http") && asking.len() < MOST_ASKING {
+        asking.insert(name.to_owned(), url.to_owned());
     }
 }
 

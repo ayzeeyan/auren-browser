@@ -116,6 +116,23 @@ fn a_site_can_be_left_alone_for_good_or_for_now() {
     assert!(blocks(&shield, ad, Kind::Script));
 }
 
+/// A frame asks for itself, but whether its site is left alone matters only when it is the page.
+#[test]
+fn a_frame_asks_for_itself_and_the_page_decides() {
+    let shield = with(&["||ads.test^", "/own.gif$domain=frame.test"]);
+    let within = |asker: &str, page: &str, url: &str| {
+        let (asker, page) = (format!("https://{asker}/"), format!("https://{page}/"));
+        shield.filter().check_within(url, &asker, &page, Kind::Image).is_some()
+    };
+    assert!(within("frame.test", "news.test", "https://cdn.test/own.gif"));
+    assert!(!within("news.test", "news.test", "https://cdn.test/own.gif"));
+    shield.set_site("frame.test", true);
+    assert!(within("frame.test", "news.test", "https://ads.test/a.gif"));
+    assert!(!within("frame.test", "frame.test", "https://ads.test/a.gif"));
+    shield.set_site("news.test", true);
+    assert!(!within("frame.test", "news.test", "https://ads.test/a.gif"));
+}
+
 #[test]
 fn hiding_goes_by_site_and_can_be_excepted() {
     let shield =
