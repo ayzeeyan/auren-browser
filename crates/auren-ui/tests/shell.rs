@@ -263,7 +263,7 @@ fn the_palette_finds_commands_and_tabs() {
 #[test]
 fn settings_take_effect() {
     // Tall enough to show every setting without scrolling.
-    let mut rt = open((SIZE.0, 1600.0));
+    let mut rt = open((SIZE.0, 1700.0));
     ctrl(&mut rt, ',');
     click(&mut rt, "Theme/Light");
     assert_eq!(rt.state.browser().prefs.theme, ThemePreference::Light);
@@ -1841,6 +1841,24 @@ fn a_tab_that_plays_can_still_be_closed() {
     assert_eq!(rt.state.browser().active(), ids[1], "closing a tab behind does not choose it");
     assert!(rt.state.browser().tab(ids[0]).is_none());
     assert_eq!(log.borrow().orders, [format!("close {}", ids[0].get())], "and mutes nothing");
+}
+
+#[test]
+fn close_shows_on_the_tab_in_use_under_the_pointer_and_with_the_keyboard() {
+    let (mut rt, t) = with_tabs(3);
+    let seen = |rt: &Runtime<Shell>, id: TabId| rt.presented(&format!("tab-{}/controls/close", id.get())).unwrap().1;
+    assert_eq!([seen(&rt, t[0]), seen(&rt, t[1]), seen(&rt, t[2])], [0.0, 0.0, 1.0], "the one in use");
+    let (x, y) = rt.find(&format!("tab-{}", t[0].get())).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert_eq!([seen(&rt, t[0]), seen(&rt, t[1])], [1.0, 0.0], "and the one under the pointer");
+    focus(&mut rt, &format!("tab-{}", t[1].get()));
+    rest(&mut rt);
+    assert_eq!(seen(&rt, t[1]), 1.0, "and the one the keyboard is on");
+    rt.pointer_move(900.0, 400.0);
+    drive(&mut rt, Command::SetCloseShown(true));
+    assert!(seen(&rt, t[0]) > 0.5, "or every one, for whoever wants that");
 }
 
 #[test]

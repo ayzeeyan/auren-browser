@@ -498,6 +498,8 @@ pub struct Preferences {
     pub sidebar_linger: Linger,
     /// Width of the open sidebar, in points.
     pub sidebar_width: f32,
+    /// A close button on every tab, not only on the one in use and the one under the pointer.
+    pub close_shown: bool,
     pub quality: Quality,
     pub home: Home,
     /// The date under the clock.
@@ -555,6 +557,7 @@ impl Default for Preferences {
             gesture_actions: BTreeMap::new(),
             power: Power::default(),
             sidebar_width: Self::SIDEBAR_DEFAULT,
+            close_shown: false,
         }
     }
 }

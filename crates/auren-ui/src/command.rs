@@ -236,6 +236,7 @@ pub enum Command {
     SetDate(bool),
     SetNote(bool),
     SetRecentTabs(bool),
+    SetCloseShown(bool),
     /// How much of the new tab's picture shows, in hundredths.
     SetPictureLight(u8),
     /// Waits for keys to give to an action, by its id.

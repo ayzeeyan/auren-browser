@@ -367,6 +367,11 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
                     segmented("Sidebar", &SidebarMode::ALL, p.sidebar(), SidebarMode::name, Command::SetSidebar, t),
                 ),
                 (
+                    "Always show close buttons",
+                    "On every tab in the open sidebar. Off, only on the one in use and the one under the pointer.",
+                    toggle("Always show close buttons", p.close_shown, Command::SetCloseShown(!p.close_shown), t),
+                ),
+                (
                     "Sleek reveal",
                     "How soon a hidden sidebar comes out when the pointer rests at the edge.",
                     segmented("Sleek reveal", &Dwell::ALL, p.sidebar_dwell, Dwell::name, Command::SetDwell, t),

@@ -1298,6 +1298,7 @@ impl Shell {
                 b.prefs.recent_tabs = on;
                 self.rekey();
             }
+            Command::SetCloseShown(on) => b.prefs.close_shown = on,
             Command::AskKeys(id) => {
                 self.asking = if self.asking == Some(id) { None } else { Some(id) };
                 self.answer.clear();

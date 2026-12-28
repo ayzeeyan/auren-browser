@@ -651,7 +651,14 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     // Each has a place of its own. Closing is there whatever the page does: on the selected row and the
     // one under the pointer it is seen, and elsewhere its place is kept, so that nothing jumps.
     let end = row().key("controls").gap(2.0).mr(-6.0).shrink_by(0.0).center_y().children(sound_button(tab, s, t));
-    item.child(end.children(close_button(tab, s, t).map(|close| close.group_opacity(shown(active), 1.0))))
+    let close = if active {
+        1.0
+    } else if s.browser.prefs.close_shown {
+        0.6
+    } else {
+        0.0
+    };
+    item.child(end.children(close_button(tab, s, t).map(|button| button.group_opacity(close, 1.0))))
 }
 
 /// Rows trade places as the pointer passes them; Escape puts the tab back.
