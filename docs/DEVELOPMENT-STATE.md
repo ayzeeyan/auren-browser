@@ -11,11 +11,11 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
 | --- | --- |
 | 22 Closing, muting and choosing tabs | Done. Seen in the real window and filmed. |
 | 23 Drag and drop throughout | Done, up to `bc973a9`. Seen in the real window; by finger only in tests. |
-| 24 Shield 1.0 | Next. Begins with a coverage test on local servers. |
-| 25 Core and state | Waiting. Took over from 22: ask before closing several tabs when a page holds typed text. |
+| 24 Shield 1.0 | Done, up to `d78caea`. Coverage and video tests on local servers; YouTube seen briefly, its in-video advertisements are not blocked. |
+| 25 Core and state | Next. Took over from 22: ask before closing several tabs when a page holds typed text. |
 | 26 Brand, 27 Repository, 28 Release | Waiting. |
 
-    .\scripts\verify.ps1            formatting, lints, 268 tests
+    .\scripts\verify.ps1            formatting, lints, 274 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
     .\scripts\package.ps1           artifacts\package\Auren-0.2-Fluid-portable.zip
@@ -25,7 +25,11 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
   wing (`wing.rs`) to the tab that comes next. `Contact` lingers 180 ms, because Rune forgets the pointer when the window
   loses the focus to a page; `input::remind` tells it again. A press on another tab's button gives the caret back.
 - A closed tab remembers its group (`Closed::group`), also in `session.json`. `Browser::undo_close` takes back several.
-- Shield: SHIELD.md. `scripts/shield-fixture.mjs` is a page with advertisements that logs what reaches its server.
+- Shield: SHIELD.md. `scripts/shield-coverage.mjs` and `shield-video.mjs` run Auren and fail when something gets through or
+  breaks; go through both after touching `guard.rs`. `shield-fixture.mjs` is a page to look at by hand.
+- Workers in frames of other sites wait for a debugger as soon as Shield attaches to those frames, so they have to be
+  attached to and let go as well, or they never run.
+- A question goes through `Shell::ask`, which takes the keyboard from the page.
 - Visits: `Origin` in `webview2.rs` ties each event to a page and its life. `scripts/visit-fixture.mjs` breaks pages in every way
   known so far. Go through it after touching navigation.
 - Rune ends the process without dropping `Shell`, so whatever has to be saved goes through `Shell::keep`.

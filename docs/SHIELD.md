@@ -77,6 +77,29 @@ frames are let through on its own pages and nowhere else.
 So Shield uses most of EasyList and EasyPrivacy, not all, and is not a stand-in for uBlock Origin. The settings page
 says for each list how many rules it has and how many are not carried out.
 
+## YouTube
+
+A small set of rules of Auren's own, `sites.txt`, names the parts of YouTube that are advertisements by name: in feeds, in
+search, above the page and beside a video. They work without EasyList, which has rules of its own for the same.
+`tests/sites.rs` keeps every rule within the site and away from what a video needs, and holds the same table against the
+real lists.
+
+| | State |
+| --- | --- |
+| Sponsored cards in search | **Hidden.** 28 December 2026, logged out: a search for "laptop" showed two sponsored cards near the top with Shield off, and none in the same place with Auren's own rules alone; 7 parts were hidden and 2 requests blocked |
+| Requests for advertising and its statistics | **Blocked** where they have an address of their own (`doubleclick.net`, `/pagead/`, `/api/stats/ads`) |
+| Cards in the home feed, beside a video, above the page | Rules exist and work on a page built the same way. Not seen on the site: a logged-out home page has no feed |
+| **Advertisements played inside a video** | **Not blocked, and no claim is made.** They come from the same host and in the same way as the video. Telling them apart takes changing the player's data by script, which Shield does not do |
+| Playing | One film played for half a minute with EasyList and EasyPrivacy of that day, 9 requests blocked and 7 parts hidden. It began without an advertisement, which proves nothing |
+| Shorts, live video, playlists, captions, quality, full screen on the site | Not tried there. No rule names them |
+
+`node scripts/shield-video.mjs` plays a video of its own on a page built the same way, with cards that are replaced all the
+time. The separate requests and the cards go; the video plays, pauses, seeks, changes its source and shows captions, on
+the page and embedded in another site; and the advertisement served like the video comes through, as expected.
+
+If YouTube refuses to play, "Fix this site" is one click away. Shield hides nothing from the site, presses no buttons
+and skips nothing.
+
 ## Lists
 
 Auren brings two short lists of its own (`basic-ads.txt`, `basic-trackers.txt`), so something is blocked from the
@@ -87,7 +110,11 @@ person turns it on.
 After that, Auren looks for a new version every four days while a page is being opened, unless told not to. The
 request carries the version that is here and nothing about the person. An answer has to be text, no larger than
 24 MB, look like a list, and hold about as many rules as before. Otherwise the version in use stays, and the
-settings page says why.
+settings page and the panel say why.
+
+Lists are compiled once for each version and kept as `ads.compiled` and `trackers.compiled`. What is kept counts only
+for the very same text, the same version of Auren and an intact checksum, and is made anew otherwise. The first page
+waits until the rules are in place, for at most two seconds.
 
 ## Hiding
 
@@ -111,7 +138,13 @@ Apart from these there is **Aggressive**, off unless turned on: every frame and 
 blocked, whether or not a list names it. It breaks embedded videos and maps, payments and signing in, and says so. Until
 0.3 it was a level called Strict; whoever chose that has Standard and Aggressive now.
 
-A site can be left alone for good, or until Auren closes. In a private tab it is always the latter.
+A site can be left alone for good, or until Auren closes. In a private tab it is always the latter. **Fix this site**, in
+the panel and in the palette, does the second and loads the page anew. If something was typed into the page, Auren asks
+first. A note and the panel take it back.
+
+The panel counts blocked requests, those of them a list of trackers names, and the parts of the page that are hidden,
+each by itself. It says for each host whether a list of advertising, one of trackers, an own rule or Aggressive was
+the reason.
 
 ## What is kept
 

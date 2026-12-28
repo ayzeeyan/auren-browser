@@ -60,6 +60,11 @@ Release, real lists of 27 December 2026.
 | Loading the compiled one at the start | 1.9 ms | not measured |
 | One request | 1.8 µs | 2.3 µs |
 
+Since 28 December compiled lists are kept. With both lists of that day, rules were in place after 107.0 ms when they had to
+be compiled (worst 117.3) and 8.2 ms when they were kept (worst 9.8), medians of 15 starts. A changed setting was in
+place after less than 2 µs, an own rule after 0.22 ms (worst 0.68). Measured by the ignored test `what_a_start_costs`
+in `auren-shield`, in release, without a window.
+
 A page with 500 small pictures from a server on this PC, 18 loads each: 1.50 s without Shield and 1.55 s with both lists
 (medians). Loads took from 0.66 to 4.5 s, so the difference proves little. Real pages were not timed.
 
