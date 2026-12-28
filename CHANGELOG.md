@@ -11,7 +11,8 @@ Tabs
   page as a split, onto a bookmark or a workset. Nothing moves until it is let go, `Esc` gives up, and one Undo takes it back.
   `Alt Shift` with the arrows does the same from the keyboard.
 - Tidy tabs shows duplicates, tabs of one site and pages that could sleep, and does only what is ticked.
-- Closing many tabs asks first if something was typed into them.
+- Closing many tabs, or taking back a workset just opened, asks first if something was typed into them. Undo brings back the very
+  tabs that were closed, whatever was closed or opened since.
 - A list of 500 tabs builds only the rows in view.
 
 Auren Shield
@@ -22,7 +23,8 @@ Auren Shield
 
 Pages and state
 - One panel at the address holds zoom, sound, permissions, keeping awake and Shield for a site.
-- A page opens again where it was left. A file that could not be read is never written over.
+- A page opens again where it was left. A file that could not be read is never written over. Settings taken in from a file leave
+  the note on your new tab alone.
 - Links and files dropped on a page reach the page.
 
 Look

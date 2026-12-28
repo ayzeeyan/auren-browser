@@ -22,6 +22,7 @@ A NEWER OR AN OLDER COPY
   Newer:  close Auren, copy your data folder somewhere safe, then unzip the new one or run its install.ps1.
   Older:  close Auren, start the older copy again. Keep the old folder or zip until you are content with the new one.
           If something of your data is missing then, put the copy of the data folder back.
+          In a test, 0.2 opened a profile that 1.0 had used, and nothing was missing.
 
 YOUR DATA
   Kept in %LOCALAPPDATA%\Auren Dev, apart from other browsers. Delete that folder to remove it.
