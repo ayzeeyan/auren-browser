@@ -1,0 +1,79 @@
+{
+ "version": 1,
+ "preferences": {
+  "theme": "Dark",
+  "home": "Minimal",
+  "sidebar_open": false,
+  "sidebar_hides": true
+ },
+ "workspaces": [
+  {
+   "name": "Weekend",
+   "accent": 0,
+   "tabs": [
+    {
+     "url": "http://paper.localhost/",
+     "title": "The Morning Paper",
+     "pinned": true
+    },
+    {
+     "url": "http://lamp.localhost/",
+     "title": "Repairing an old lamp",
+     "pinned": true
+    },
+    {
+     "url": "http://coast.localhost/",
+     "title": "A letter from the coast",
+     "pinned": true
+    },
+    {
+     "url": "http://valley.localhost/",
+     "title": "The long valley",
+     "group": 0
+    },
+    {
+     "url": "http://huts.localhost/",
+     "title": "Huts along the ridge",
+     "group": 0
+    },
+    {
+     "url": "http://carry.localhost/",
+     "title": "What to carry"
+    },
+    {
+     "url": "http://bread.localhost/",
+     "title": "Bread in four folds"
+    }
+   ],
+   "active": 3,
+   "split": null,
+   "groups": [
+    {
+     "name": "Autumn walk",
+     "accent": 1,
+     "collapsed": false
+    }
+   ]
+  },
+  {
+   "name": "Studio",
+   "accent": 3,
+   "material": "Midnight",
+   "tabs": [
+    {
+     "url": "http://lamp.localhost/",
+     "title": "Repairing an old lamp"
+    },
+    {
+     "url": "http://paper.localhost/",
+     "title": "The Morning Paper"
+    }
+   ],
+   "active": 0,
+   "split": null,
+   "groups": []
+  }
+ ],
+ "active": 0,
+ "closed": []
+}
