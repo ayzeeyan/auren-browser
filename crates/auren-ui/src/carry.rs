@@ -5,8 +5,10 @@
 
 use std::rc::Rc;
 
-use auren_core::{Cargo, GroupId, Place, Row, Section, Tab, TabId, Workspace};
-use rune::{DragPayload, El, Key, KeyEvent, Mods, PayloadDragOutcome, PayloadHover, PointerEvent, Tx, el, row, text};
+use auren_core::{Cargo, Group, GroupId, Place, Row, Section, Tab, TabId, Workspace};
+use rune::{
+    DragPayload, El, Key, KeyEvent, Mods, PayloadDragOutcome, PayloadHover, PointerEvent, Tx, WakeKey, el, row, text,
+};
 
 use crate::command::Command;
 use crate::glyph::{Glyph, glyph};
@@ -25,7 +27,14 @@ pub struct Carry {
     /// Where on the row it was taken hold of.
     grip: [f32; 2],
     aim: Option<Place>,
+    /// The folded group it is held over, and since when.
+    waits: Option<(GroupId, f64)>,
+    /// Groups that opened to let it in. They fold again once it is let go.
+    opened: Vec<GroupId>,
 }
+
+/// Seconds until a folded group opens under what is held over it.
+const OPENS: f64 = 0.55;
 
 impl Carry {
     pub fn under_way(&self) -> bool {
@@ -45,11 +54,42 @@ impl Carry {
         self.cargo == Some(Cargo::Group(id))
     }
 
-    /// Whether it would go into this group, and nowhere in particular in it.
-    pub fn enters(&self, group: &auren_core::Group) -> bool {
-        let into = self.aim.is_some_and(|aim| aim.section == Section::Group(group.id()) && aim.before.is_none());
-        into && group.collapsed()
+    /// Whether it would go into this group while that is folded.
+    pub fn enters(&self, group: &Group) -> bool {
+        self.aim.is_some_and(|aim| aim.section == Section::Group(group.id())) && self.folded(group)
     }
+
+    /// Whether a group hides its tabs. One that opened for what is carried does not.
+    pub fn folded(&self, group: &Group) -> bool {
+        group.collapsed() && !self.opened.contains(&group.id())
+    }
+
+    /// The lines of the list, with the groups open that opened for what is carried.
+    pub fn rows<'a>(&self, workspace: &'a Workspace) -> Vec<Row<'a>> {
+        workspace.rows_with(&self.opened)
+    }
+
+    fn take_aim(&mut self, aim: Option<Place>, workspace: &Workspace, tx: &mut Tx) {
+        self.aim = aim;
+        let over = workspace.groups().iter().find(|group| self.enters(group)).map(Group::id);
+        if self.waits.map(|(id, _)| id) != over {
+            self.waits = over.map(|id| (id, tx.clock()));
+        }
+        match self.waits {
+            Some((_, since)) => tx.wake_at_key(TIMER, since + OPENS),
+            None => tx.cancel_wake(TIMER),
+        }
+    }
+}
+
+const TIMER: WakeKey = WakeKey::new(4);
+
+/// Opens the group that something has been held over for long enough.
+pub fn step(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
+    let Some((id, _)) = s.carry.waits.take_if(|(_, since)| now >= *since + OPENS) else { return false };
+    s.carry.opened.push(id);
+    tx.animated();
+    true
 }
 
 /// Lets a tab be carried, and all that are chosen with it.
@@ -100,7 +140,7 @@ fn source(item: El, t: &Theme, what: impl Fn(&Shell) -> Cargo + 'static) -> El {
     item.on_drag_payload(move |s: &Shell| Some(DragPayload::new(what(s))))
         .on_payload_drag_start(|s: &mut Shell, load: &DragPayload, tx: &mut Tx| {
             let grip = tx.active_app_drag().map_or([0.0; 2], |drag| drag.grab_offset());
-            s.carry = Carry { cargo: load.downcast_ref().cloned(), grip, aim: None };
+            s.carry = Carry { cargo: load.downcast_ref().cloned(), grip, ..Carry::default() };
         })
         .on_payload_drag_end(|s: &mut Shell, _: PayloadDragOutcome, _: &mut Tx| {
             s.carry = Carry::default();
@@ -113,6 +153,16 @@ fn source(item: El, t: &Theme, what: impl Fn(&Shell) -> Cargo + 'static) -> El {
 /// Lies over the whole list and takes what is let go there. It lets ordinary presses through.
 pub fn over_list(height: f32) -> El {
     target("carry-list", |_| true, |s, cargo, at| place(s, cargo, at.y)).h(height)
+}
+
+/// What is free below the list takes things to its end.
+pub fn below_list() -> El {
+    let end = |s: &Shell, _: &Cargo, _| Place {
+        workspace: s.browser.workspace().id(),
+        section: Section::Loose,
+        before: None,
+    };
+    el().key("below-list").grow(1.0).w_full().child(target("carry-below", |_| true, end).h_full())
 }
 
 /// Lies over the pinned tabs, `across` of them side by side.
@@ -143,7 +193,7 @@ fn target(key: &str, takes: fn(&Cargo) -> bool, aim: impl Fn(&Shell, &Cargo, Poi
         .accepts_payload(move |_: &Shell, load: &DragPayload| load.downcast_ref().is_some_and(takes))
         .on_payload_hover(move |s: &mut Shell, hover: &PayloadHover, tx: &mut Tx| {
             let aim = hover.downcast_ref().zip(hover.point()).map(|(cargo, at)| aim(s, cargo, at));
-            if s.carry.aim == aim { tx.live_only() } else { s.carry.aim = aim }
+            if s.carry.aim == aim { tx.live_only() } else { s.carry.take_aim(aim, s.browser.workspace(), tx) }
         })
         .on_payload_drop_as(move |s: &mut Shell, cargo: &Cargo, at: PointerEvent, tx: &mut Tx| {
             let place = to(s, cargo, at);
@@ -155,18 +205,23 @@ fn target(key: &str, takes: fn(&Cargo) -> bool, aim: impl Fn(&Shell, &Cargo, Poi
 /// The place `y` down the list.
 fn place(s: &Shell, cargo: &Cargo, y: f32) -> Place {
     let workspace = s.browser.workspace();
-    let tops = sidebar::tops(s, &workspace.rows());
+    let rows = s.carry.rows(workspace);
+    let tops = sidebar::tops(s, &rows);
     let row = tops.iter().skip(1).take_while(|top| y >= **top).count();
     let down = y - tops[row.min(tops.len() - 1)];
     // The pane of a group reaches a little below its last row.
     let part = if down > ROW_H + FOOT { 2.0 } else { (down / ROW_H).clamp(0.0, 1.0) };
-    workspace.landing(cargo, row, part)
+    workspace.landing(&rows, cargo, row, part)
 }
 
 /// The line where it would go, drawn in the list.
 pub fn line(s: &Shell, rows: &[Row], tops: &[f32], t: &Theme) -> Option<El> {
-    let aim = s.carry.aim.filter(|aim| aim.workspace == s.browser.workspace().id())?;
-    let (y, inset) = line_at(s.browser.workspace(), rows, tops, aim)?;
+    let workspace = s.browser.workspace();
+    let aim = s.carry.aim.filter(|aim| aim.workspace == workspace.id())?;
+    if workspace.groups().iter().any(|group| s.carry.enters(group)) {
+        return None;
+    }
+    let (y, inset) = line_at(workspace, rows, tops, aim)?;
     let line = el().w_full().h(2.0).radius(1.0).fill(t.accent);
     let above = el().key("above").w_full().animated_height(y - 1.0, SELECT).shrink_by(0.0);
     let track = rune::col().key("carry-line").absolute(0.0, 0.0).w_full().px(inset);
@@ -194,7 +249,7 @@ pub fn tile_line(s: &Shell, across: usize, width: f32, t: &Theme) -> Option<El> 
     Some(line.absolute(x.clamp(0.0, width - 2.0), y).w(2.0).h(TILE_H - 12.0))
 }
 
-/// How far down the list that line is, and how far in from its edges. A folded group has no room for one.
+/// How far down the list that line is, and how far in from its edges.
 fn line_at(workspace: &Workspace, rows: &[Row], tops: &[f32], aim: Place) -> Option<(f32, f32)> {
     let of = |row: &Row| match row {
         Row::Group(group) => Some(group.id()),
@@ -205,9 +260,6 @@ fn line_at(workspace: &Workspace, rows: &[Row], tops: &[f32], aim: Place) -> Opt
         Section::Pinned => None,
         Section::Group(id) => {
             let last = rows.iter().rposition(|row| of(row) == Some(id))?;
-            if row.is_none() && workspace.group(id)?.collapsed() {
-                return None;
-            }
             let y = row.map_or(tops[last] + ROW_H + ROW_GAP / 2.0, |row| tops[row] - ROW_GAP / 2.0);
             Some((y, INDENT + 4.0))
         }

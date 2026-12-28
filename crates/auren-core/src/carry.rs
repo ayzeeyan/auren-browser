@@ -43,10 +43,9 @@ struct Kept {
 }
 
 impl Workspace {
-    /// Where something goes that is let go over a row of the list, `part` of the way down it: 0 is its top and 1
-    /// its end. More than that is below it, and below the group if it is the last of one.
-    pub fn landing(&self, cargo: &Cargo, row: usize, part: f32) -> Place {
-        let rows = self.rows();
+    /// Where something goes that is let go over one of these rows of the list, `part` of the way down it: 0 is its
+    /// top and 1 its end. More than that is below it, and below the group if it is the last of one.
+    pub fn landing(&self, rows: &[Row], cargo: &Cargo, row: usize, part: f32) -> Place {
         let place = |section, before| Place { workspace: self.id, section, before };
         let of = |row: &Row| match row {
             Row::Group(group) => Some(group.id),
@@ -73,7 +72,9 @@ impl Workspace {
             (Row::Group(group), _) => {
                 let alone = end == row + 1;
                 let edge = if alone { 0.3 } else { 0.5 };
-                let first = self.members(group.id).next().filter(|_| !group.collapsed);
+                // Folded it takes things in at its end.
+                let whole = self.members(group.id).count() == end - row - 1;
+                let first = self.members(group.id).next().filter(|_| whole);
                 match part {
                     _ if part < edge => above(over),
                     _ if alone && part > 1.0 - edge => below(),
@@ -119,7 +120,7 @@ impl Workspace {
         let (first, last) = (rows.iter().position(moves)?, rows.iter().rposition(moves)?);
         let own = of(&rows[if down { last } else { first }]);
         if down && matches!(cargo, Cargo::Tabs(_)) && own.is_some() && rows.get(last + 1).and_then(of) != own {
-            return Some(self.landing(cargo, last, 2.0));
+            return Some(self.landing(&rows, cargo, last, 2.0));
         }
         let next = if down { last + 1 } else { first.checked_sub(1)? };
         let over = rows.get(next)?;
@@ -132,7 +133,7 @@ impl Workspace {
             (Cargo::Tabs(_), Some(id)) if !down && matches!(over, Row::Tab(_)) => (next, f32::from(own != Some(id))),
             _ => (next, f32::from(down)),
         };
-        Some(self.landing(cargo, row, part))
+        Some(self.landing(&rows, cargo, row, part))
     }
 }
 

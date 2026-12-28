@@ -136,6 +136,71 @@ fn a_group_is_carried_whole_and_a_folded_one_takes_tabs_in() {
 }
 
 #[test]
+fn a_folded_group_opens_for_what_is_held_over_it_and_folds_again() {
+    let (mut rt, t) = with_tabs(6);
+    drive(&mut rt, Command::NewGroup(t[1]));
+    plain(&mut rt, Key::Escape);
+    let id = rt.state.browser().tab(t[1]).unwrap().group().unwrap();
+    for other in &t[2..4] {
+        drive(&mut rt, Command::SetGroup(*other, Some(id)));
+    }
+    drive(&mut rt, Command::SetCollapsed(id, true));
+    let group = format!("group-{}", id.get());
+    let before = rt.state.browser().clone();
+
+    carry(&mut rt, &tab(t[5]), &group, 0.0);
+    moment(&mut rt, 0.3);
+    assert!(rt.find(&tab(t[2])).is_none(), "passing over it is not enough");
+    moment(&mut rt, 0.5);
+    assert!(rt.find(&tab(t[2])).is_some());
+    assert_eq!(*rt.state.browser(), before, "that is only how it is shown");
+    over(&mut rt, &tab(t[2]), 9.0);
+    plain(&mut rt, Key::Escape);
+    rest(&mut rt);
+    assert!(rt.find(&tab(t[2])).is_none(), "given up, it folds");
+    rt.pointer_up(60.0, 300.0);
+    rt.frame(FRAME);
+
+    carry(&mut rt, &tab(t[5]), &group, 0.0);
+    moment(&mut rt, 0.8);
+    over(&mut rt, &tab(t[2]), 9.0);
+    let_go(&mut rt, &tab(t[2]), 9.0);
+    assert_eq!(order(&rt, &t), "| 0 1' 2' 5' 3' 4");
+    assert!(rt.state.browser().workspace().group(id).unwrap().collapsed());
+
+    // Below the list is its end.
+    let (x, _) = rt.find(&tab(t[0])).unwrap();
+    carry(&mut rt, &tab(t[0]), "below-list", 0.0);
+    let (_, y) = rt.find("below-list").unwrap();
+    rt.pointer_up(x, y);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert_eq!(order(&rt, &t), "| 1' 2' 5' 3' 4 0");
+}
+
+#[test]
+fn held_at_the_edge_the_list_scrolls_and_the_line_with_it() {
+    let (mut rt, t) = with_tabs(60);
+    let shown = |rt: &Runtime<Shell>, id| rt.find(&tab(id)).unwrap().1 < rt.find("Settings").unwrap().1 - 24.0;
+    let lowest = |rt: &Runtime<Shell>| t.iter().rposition(|id| shown(rt, *id)).unwrap();
+    drive(&mut rt, Command::SelectTab(t[0]));
+    rest(&mut rt);
+    let first = lowest(&rt);
+    assert!(first < 50, "more than fit");
+    carry(&mut rt, &tab(t[0]), &tab(t[first]), 2.0);
+    moment(&mut rt, 6.0);
+    assert_eq!(lowest(&rt), 59, "with the pointer at rest, from {first}");
+    let (x, y) = rt.find(&tab(t[59])).unwrap();
+    rt.pointer_move(x, y + 9.0);
+    rt.frame(FRAME);
+    rt.pointer_up(x, y + 9.0);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    let last = rt.state.browser().workspace().tabs().last().unwrap().id();
+    assert_eq!(last, t[0], "a place that was out of sight");
+}
+
+#[test]
 fn the_keyboard_moves_what_the_pointer_can() {
     let (mut rt, t) = with_tabs(4);
     drive(&mut rt, Command::NewGroup(t[1]));

@@ -162,7 +162,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .scroll(ScrollSpec::default())
         .on_hover_change(|s: &mut Shell, over, tx: &mut Tx| s.closing.list.change(over, tx.clock()))
         .transition(Transition::offset(18.0, 0.0).combined(Transition::opacity()));
-    let rows = workspace.rows();
+    let rows = s.carry.rows(workspace);
     let tops = tops(s, &rows);
     // Each group lies on a pane of its own, tinted with its colour.
     for (start, row) in rows.iter().enumerate() {
@@ -219,7 +219,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .child(workspace_row(s, workspace, open, t))
         .child(command_row("New tab", Glyph::Plus, Command::NewTab, open, t).mb(ROW_GAP))
         .child(tabs)
-        .child(spacer())
+        .child(carry::below_list())
         .child(if open { utilities(s, t) } else { command_row("Settings", Glyph::Gear, SETTINGS, open, t) })
 }
 
@@ -307,7 +307,7 @@ fn group_row(s: &Shell, group: &Group, workspace: &Workspace, open: bool, t: &Th
                 .on_focus_lost(|s: &mut Shell, tx: &mut Tx| s.finish_rename(true, tx)),
         );
     }
-    let folded = group.collapsed();
+    let folded = s.carry.folded(group);
     let count = workspace.members(id).count();
     let state = if folded { "folded" } else { "open" };
     let row = base

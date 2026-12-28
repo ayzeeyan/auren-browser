@@ -62,6 +62,11 @@ impl Workspace {
 
     /// What the list shows, top to bottom.
     pub fn rows(&self) -> Vec<Row<'_>> {
+        self.rows_with(&[])
+    }
+
+    /// The same with these groups open, whether they are folded or not.
+    pub fn rows_with(&self, open: &[GroupId]) -> Vec<Row<'_>> {
         let mut rows = Vec::with_capacity(self.tabs.len());
         let mut last = None;
         for tab in self.tabs.iter().filter(|tab| !tab.pinned) {
@@ -70,7 +75,8 @@ impl Workspace {
                 rows.push(Row::Group(group));
             }
             last = tab.group;
-            if group.is_none_or(|group| !group.collapsed) || tab.id() == self.active {
+            let shows = |group: &Group| !group.collapsed || open.contains(&group.id);
+            if group.is_none_or(shows) || tab.id() == self.active {
                 rows.push(Row::Tab(tab));
             }
         }

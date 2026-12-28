@@ -2761,6 +2761,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= s.step_sidebar(now, tx);
     changed |= closing::step(s, now, tx);
+    changed |= carry::step(s, now, tx);
     let escape = s.reveal.shown() || s.peeking().is_some();
     if s.escape != escape {
         s.escape = escape;

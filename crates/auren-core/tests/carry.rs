@@ -144,7 +144,7 @@ fn landings(cargo: impl Fn(&[TabId], GroupId) -> Cargo, folded: bool) -> Vec<[St
     let drop = |row, part| {
         let mut b = b.clone();
         let cargo = cargo(&t, group);
-        b.put(&cargo, b.workspace().landing(&cargo, row, part)).unwrap();
+        b.put(&cargo, b.workspace().landing(&b.workspace().rows(), &cargo, row, part)).unwrap();
         b.set_collapsed(group, false).unwrap();
         here(&b, &t).split_once("| ").unwrap().1.to_owned()
     };
@@ -173,7 +173,11 @@ fn a_tab_lands_where_the_line_was() {
     let (mut b, t, group) = full();
     b.set_collapsed(group, true).unwrap();
     let six = Cargo::Tabs(vec![t[6]]);
-    assert_eq!(b.workspace().landing(&six, 1, 0.5), place(&b, Section::Group(group), None));
+    let to = |open: &[GroupId], row, part| b.workspace().landing(&b.workspace().rows_with(open), &six, row, part);
+    assert_eq!(to(&[], 1, 0.5), place(&b, Section::Group(group), None));
+    // Held open it takes them between its tabs, folded as it is.
+    assert_eq!(to(&[group], 1, 0.6), place(&b, Section::Group(group), Some(t[3])));
+    assert_eq!(to(&[group], 2, 0.6), place(&b, Section::Group(group), Some(t[4])));
 }
 
 #[test]
@@ -181,7 +185,7 @@ fn a_group_lands_beside_another_never_in_it() {
     let (mut b, t, _) = full();
     let other = b.new_group(t[6]).unwrap();
     let cargo = Cargo::Group(other);
-    let to = |row, part| b.workspace().landing(&cargo, row, part);
+    let to = |row, part| b.workspace().landing(&b.workspace().rows(), &cargo, row, part);
     let (above, below) = (place(&b, Section::Loose, Some(t[3])), place(&b, Section::Loose, Some(t[5])));
     assert_eq!([to(1, 0.1), to(1, 0.9), to(2, 0.4)], [above; 3], "the upper half of all of it");
     assert_eq!([to(2, 0.6), to(3, 0.1), to(3, 1.2)], [below; 3]);

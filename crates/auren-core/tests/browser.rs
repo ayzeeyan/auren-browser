@@ -359,7 +359,7 @@ fn invariants_hold_under_arbitrary_operations() {
             25 => drop(b.set_group(id, some)),
             26 => {
                 let cargo = if n.is_multiple_of(2) { Cargo::Tabs(vec![id]) } else { Cargo::Group(group) };
-                let place = b.workspace().landing(&cargo, n % 50, (n % 13) as f32 / 10.0);
+                let place = b.workspace().landing(&b.workspace().rows(), &cargo, n % 50, (n % 13) as f32 / 10.0);
                 b.put(&cargo, place).ok();
             }
             27 => drop(b.set_collapsed(group, n.is_multiple_of(2))),
