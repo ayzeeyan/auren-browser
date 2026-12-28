@@ -5,7 +5,7 @@ mod common;
 use auren_core::{Browser, SidebarMode, TabId};
 use auren_ui::{Command, EngineEvent, Shell};
 use common::*;
-use rune::Runtime;
+use rune::{Key, Runtime};
 
 fn ids(rt: &Runtime<Shell>) -> Vec<TabId> {
     rt.state.browser().workspace().tabs().iter().map(|tab| tab.id()).collect()
@@ -52,7 +52,7 @@ fn grouped() -> (Runtime<Shell>, Vec<TabId>) {
         let group = s.browser().tab(first).and_then(|tab| tab.group());
         s.run(Command::SetGroup(second, group), tx);
     });
-    plain(&mut rt, rune::Key::Enter);
+    plain(&mut rt, Key::Enter);
     (rt, t)
 }
 
@@ -212,4 +212,37 @@ fn one_press_too_many_beside_the_last_folded_tab_does_nothing() {
     moment(&mut rt, 0.4);
     rest(&mut rt);
     assert!(rt.find("tab-wing").is_none());
+}
+
+#[test]
+fn closing_with_the_keyboard_goes_on_to_the_row_beside() {
+    let (mut rt, t) = grouped();
+    let on = |rt: &Runtime<Shell>, id: TabId| {
+        rt.presented_focus_key().is_some_and(|key| key.ends_with(&format!("tab-{}", id.get())))
+    };
+    focus(&mut rt, &format!("tab-{}", t[2].get()));
+    plain(&mut rt, Key::Delete);
+    rest(&mut rt);
+    assert!(on(&rt, t[1]), "the other of its group, and not what comes after the group");
+    plain(&mut rt, Key::Delete);
+    rest(&mut rt);
+    assert!(on(&rt, t[3]));
+    plain(&mut rt, Key::Delete);
+    rest(&mut rt);
+    assert!(on(&rt, t[0]), "above, when nothing is below");
+    assert_eq!(ids(&rt), [t[0]]);
+}
+
+#[test]
+fn a_folded_tab_shows_its_wing_to_the_keyboard_too() {
+    let (mut rt, t) = folded();
+    focus(&mut rt, &format!("tab-{}", t[2].get()));
+    rest(&mut rt);
+    assert!(rt.find(&wing(t[2], "close")).is_some() && rt.find("tab-name").is_some());
+    plain(&mut rt, Key::Delete);
+    rest(&mut rt);
+    assert!(rt.find(&wing(t[3], "close")).is_some(), "it goes on with the keyboard");
+    rt.window_focus(false);
+    moment(&mut rt, 0.3);
+    assert!(rt.find("tab-wing").is_none(), "the page has the keyboard now");
 }

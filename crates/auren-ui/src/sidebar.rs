@@ -487,7 +487,11 @@ fn tab_key(s: &mut Shell, id: TabId, event: &KeyEvent, tx: &mut Tx) -> bool {
     let pinned = s.browser.tab(id).is_some_and(Tab::pinned);
     match event.key {
         Key::Delete if event.mods == Mods::NONE => {
-            s.run(if pinned { Command::PutAway(id) } else { Command::CloseTab(id) }, tx);
+            if pinned {
+                s.run(Command::PutAway(id), tx);
+            } else {
+                closing::close_by_key(s, id, tx);
+            }
         }
         Key::ContextMenu => s.open_menu_at_tab(id, tx),
         Key::Function(10) if event.mods.shift => s.open_menu_at_tab(id, tx),

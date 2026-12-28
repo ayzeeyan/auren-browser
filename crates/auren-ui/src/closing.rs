@@ -4,7 +4,7 @@
 //! something else would come there, such as the name of the next group, the room is kept until the
 //! pointer leaves: a second press must not do another thing than the first.
 
-use auren_core::{GroupId, Row, TabId, WorkspaceId};
+use auren_core::{GroupId, Row, TabId, Workspace, WorkspaceId};
 use rune::Tx;
 
 use crate::command::Command;
@@ -92,6 +92,31 @@ pub fn close(s: &mut Shell, id: TabId, tx: &mut Tx) {
     }
     s.wing.pass(heir, tops[place]);
     s.closing.heir = heir;
+}
+
+/// Closes a tab from its own row by the keyboard, which goes on to the row beside it.
+pub fn close_by_key(s: &mut Shell, id: TabId, tx: &mut Tx) {
+    // Held down, the key would empty the list.
+    if tx.key_repeat() {
+        return;
+    }
+    let next = beside(s.browser.workspace(), id);
+    s.run(Command::CloseTab(id), tx);
+    let next = next.unwrap_or(s.browser.active());
+    // The page of a tab that is now the one in use would have it otherwise.
+    s.with_engine(|engine| engine.unfocus());
+    tx.focus_when_shown(format!("tab-{}", next.get()), true);
+}
+
+/// The tab below, or the one above. One of the same group goes first.
+fn beside(workspace: &Workspace, id: TabId) -> Option<TabId> {
+    let rows = workspace.rows();
+    let tab = |row: &Row| if let Row::Tab(tab) = row { Some((tab.id(), tab.group())) } else { None };
+    let tabs: Vec<_> = rows.iter().filter_map(tab).collect();
+    let at = tabs.iter().position(|(tab, _)| *tab == id)?;
+    let near = [tabs.get(at + 1), at.checked_sub(1).and_then(|above| tabs.get(above))];
+    let mut near = near.into_iter().flatten();
+    near.clone().find(|(_, group)| *group == tabs[at].1).or(near.next()).map(|(tab, _)| *tab)
 }
 
 /// Lets go of the room kept once the pointer is elsewhere.

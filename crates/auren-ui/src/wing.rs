@@ -25,6 +25,8 @@ pub struct Wing {
     over_icon: bool,
     over_wing: bool,
     named: bool,
+    /// The keyboard is on the icon.
+    by_key: bool,
 }
 
 /// How long the pointer may be on neither, on its way from one to the other.
@@ -42,6 +44,14 @@ pub fn spread(icon: El, id: TabId) -> El {
                 s.wing = Wing { tab: Some(id), over_icon: true, named: s.wing.named, ..Wing::default() };
             } else if s.wing.tab == Some(id) {
                 s.wing.over_icon = false;
+                s.wing.settle();
+            }
+        })
+        .on_focus_change(move |s: &mut Shell, on, tx: &mut Tx| {
+            if on && tx.focus_visible() {
+                s.wing = Wing { tab: Some(id), named: true, by_key: true, ..Wing::default() };
+            } else if s.wing.tab == Some(id) {
+                s.wing.by_key = false;
                 s.wing.settle();
             }
         })
@@ -69,15 +79,18 @@ impl Wing {
     }
 
     fn settle(&mut self) {
-        if !self.over_icon && !self.over_wing {
+        if !self.over_icon && !self.over_wing && !self.by_key {
             *self = Self::default();
         }
     }
 }
 
-/// The wing, and the name beyond it.
-pub fn view(s: &Shell, t: &Theme) -> Vec<El> {
+/// The wing, and the name beyond it. `keyboard` tells whether Auren's own window has the keyboard.
+pub fn view(s: &Shell, keyboard: bool, t: &Theme) -> Vec<El> {
     let compact = s.browser.prefs.sidebar() == SidebarMode::Compact && s.overlay.is_none() && s.tab_drag.is_none();
+    // The icon keeps its focus while the page has the keyboard.
+    let pointed = s.wing.over_icon || s.wing.over_wing;
+    let compact = compact && (pointed || keyboard);
     if s.wing.spent.is_some() && compact {
         let still = el().size(TARGET, TARGET).center().child(glyph(Glyph::Close, t.muted)).opacity(0.35);
         return vec![attached(still, "Closed".to_owned(), SEAT.to_owned(), t)];

@@ -2820,7 +2820,7 @@ fn view(s: &Shell, cx: &mut Cx<Shell>) -> El {
             root = root.children(toolbar::crown(s, cx.chrome_insets(), &t)).child(toolbar::top(s));
         }
     }
-    root = root.children(wing::view(s, &t)).children(trail(s, cx.window_size(), &t));
+    root = root.children(wing::view(s, cx.window_focused(), &t)).children(trail(s, cx.window_size(), &t));
     root = root.children(peek::view(s, cx.window_size(), &t));
     root = root.children(worksets::note(s, cx.window_size(), &t));
     root = root.children(shield::picking(s, cx.window_size(), &t));
