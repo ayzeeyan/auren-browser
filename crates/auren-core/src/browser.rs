@@ -613,11 +613,11 @@ impl Browser {
         Ok(())
     }
 
-    fn current_index(&self) -> usize {
+    pub(crate) fn current_index(&self) -> usize {
         self.workspace_index(self.current).unwrap_or(0)
     }
 
-    fn workspace_index(&self, id: WorkspaceId) -> Option<usize> {
+    pub(crate) fn workspace_index(&self, id: WorkspaceId) -> Option<usize> {
         self.workspaces.iter().position(|w| w.id == id)
     }
 
@@ -644,7 +644,7 @@ impl Browser {
         id
     }
 
-    fn issue_tab_id(&mut self) -> TabId {
+    pub(crate) fn issue_tab_id(&mut self) -> TabId {
         TabId(self.issue_id())
     }
 

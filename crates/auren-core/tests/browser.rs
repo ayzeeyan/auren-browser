@@ -1,4 +1,6 @@
-use auren_core::{Browser, InternalPage, Load, Location, NotFound, Split, Step, TabId, Workspace};
+use auren_core::{
+    Browser, Cargo, InternalPage, Load, Location, NotFound, Place, Section, Split, Step, TabId, Workspace,
+};
 
 fn web(url: &str) -> Location {
     Location::Web(url.to_owned())
@@ -339,7 +341,7 @@ fn invariants_hold_under_arbitrary_operations() {
         let some = b.workspaces().iter().flat_map(|w| w.groups()).map(|g| g.id()).nth(n % 7);
         let group = some.unwrap_or(gone);
         gone = group;
-        match seed % 32 {
+        match seed % 33 {
             0..=3 if !crowded => drop(b.open_tab(web("https://a.example"))),
             4 if !crowded => drop(b.open_behind(id, Location::default())),
             5 if !crowded => drop(b.duplicate_tab(id)),
@@ -374,6 +376,16 @@ fn invariants_hold_under_arbitrary_operations() {
                 b.move_tab(b.active(), n % 50).ok();
                 b.rearrange(was);
                 assert_eq!(b.workspace(), before.workspace());
+            }
+            31 => {
+                let before = b.clone();
+                let cargo = if n.is_multiple_of(3) { Cargo::Group(group) } else { Cargo::Tabs(vec![id, b.active()]) };
+                let section = [Section::Pinned, Section::Loose, Section::Group(group)][n % 7 % 3];
+                let workspace = b.workspaces()[n % b.workspaces().len()].id();
+                let place = Place { workspace, section, before: n.is_multiple_of(2).then_some(id) };
+                if b.put(&cargo, place).is_err() {
+                    assert_eq!(b, before);
+                }
             }
             _ => drop(b.go_back(id)),
         }

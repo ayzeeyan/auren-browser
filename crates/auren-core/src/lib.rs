@@ -7,6 +7,7 @@
 
 mod bookmarks;
 mod browser;
+mod carry;
 mod group;
 mod library;
 mod location;
@@ -22,6 +23,7 @@ mod workspace;
 
 pub use bookmarks::{read_html, write_html};
 pub use browser::{Browser, NotFound};
+pub use carry::{Cargo, Place, Section};
 pub use group::{Arrangement, Group, GroupId, Row};
 pub use library::{Bookmark, Library, Visit};
 pub use location::{InternalPage, Location, SearchProvider, clean_link, display_url, resolve, site};
