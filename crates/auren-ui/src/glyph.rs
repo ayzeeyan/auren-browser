@@ -1,6 +1,6 @@
 //! Auren's own line icons and brand mark, drawn as vectors. No icon font and no image files.
 
-use rune::{Color, El, FillRule, LineCap, Path, Shape, ShapeGradient, canvas};
+use rune::{Color, El, LineCap, Path, Shape, ShapeGradient, canvas};
 
 use crate::theme::Theme;
 
@@ -154,32 +154,27 @@ pub fn glyph(glyph: Glyph, color: Color) -> El {
     canvas(shape).size(16.0, 16.0).a11y_hidden()
 }
 
-/// The Auren mark: the sun as a disc, an A cut out of it, and the horizon for the A's crossbar. The
-/// same shapes as `brand/auren-mark.svg`, and as `auren-mark-small.svg` where it is small.
+/// The Auren mark: an A folded into light and shade, and the sun coming up between its feet. The same shapes as
+/// `brand/auren-mark.svg`, or as the one-coloured marks beside it where the interface keeps to plain colours.
 pub fn mark(size: f32, t: &Theme) -> El {
-    const DISC: &str = "M128 10 A118 118 0 0 1 196 224.500 L181 181 C165 173.500 147 170 128 170 C109 170 91 173.500 75 181 L60 224.500 A118 118 0 0 1 128 10 Z";
-    const EYE: &str = "M116.500 66 L89 143 C101 138.500 114 136 128 136 C142 136 155 138.500 167 143 L139.500 66 C135.500 55 120.500 55 116.500 66 Z";
-    const HORIZON: &str = "M89 143 C101 138.500 114 136 128 136 C142 136 155 138.500 167 143 L181 181 C165 173.500 147 170 128 170 C109 170 91 173.500 75 181 Z";
-    const SMALL: &str = "M128 4 A124 124 0 0 1 200 229 L184 184 H72 L56 229 A124 124 0 0 1 128 4 Z M112 62 L84 144 H172 L144 62 C139 48 117 48 112 62 Z";
+    const LIGHT: &str =
+        "M128 10 C112 10 102 17 96 30 L12 212 C5 227 13 240 28 240 L46 240 C57 240 64 235 68 226 L128 84 Z";
+    const SHADE: &str =
+        "M128 10 C144 10 154 17 160 30 L244 212 C251 227 243 240 228 240 L210 240 C199 240 192 235 188 226 L128 84 Z";
+    const SUN: &str = "M82 240 A46 46 0 0 1 174 240 Z";
+    const WHOLE: &str = "M128 10 C144 10 154 17 160 30 L244 212 C251 227 243 240 228 240 L210 240 C199 240 192 235 188 226 L128 84 L68 226 C64 235 57 240 46 240 L28 240 C13 240 5 227 12 212 L96 30 C102 17 112 10 128 10 Z";
     let shape = Shape::new().view_box(256.0, 256.0);
-    let hex = |r: u8, g: u8, b: u8| Color::srgb_u8(r, g, b);
-    let disc = if size <= 24.0 { SMALL.to_owned() } else { format!("{DISC} {EYE}") };
     let shape = if t.glows {
-        let dawn = [(0.0, hex(0xFF, 0xDB, 0x9C)), (0.48, hex(0xF7, 0xA9, 0x5E)), (1.0, hex(0xDD, 0x5F, 0x4C))];
-        let shape = shape.fill_path_gradient_with(
-            &Path::from_svg(&disc),
-            FillRule::EvenOdd,
-            ShapeGradient::linear([66.0, 18.0], [196.0, 236.0], dawn),
-        );
-        if size <= 24.0 {
-            shape
-        } else {
-            let light = [(0.0, hex(0xFF, 0xF1, 0xD6)), (1.0, hex(0xFF, 0xC9, 0x87))];
-            let across = ShapeGradient::linear([75.0, 0.0], [181.0, 0.0], light);
-            shape.fill_path_gradient(&Path::from_svg(HORIZON), across)
-        }
+        let hex = |rgb: u32| Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+        let blend = |from: [f32; 2], to: [f32; 2], [first, last]: [u32; 2]| {
+            ShapeGradient::linear(from, to, [(0.0, hex(first)), (1.0, hex(last))])
+        };
+        shape
+            .fill_path_gradient(&Path::from_svg(LIGHT), blend([50.0, 240.0], [130.0, 10.0], [0xF07B36, 0xFFB548]))
+            .fill_path_gradient(&Path::from_svg(SHADE), blend([130.0, 10.0], [220.0, 240.0], [0xE9643A, 0xB23546]))
+            .fill_path_gradient(&Path::from_svg(SUN), blend([128.0, 194.0], [128.0, 240.0], [0xFFBE52, 0xF58D38]))
     } else {
-        shape.fill_svg_with(&disc, FillRule::EvenOdd, t.text)
+        shape.fill_svg(WHOLE, t.text).fill_svg(SUN, t.text)
     };
     canvas(shape).size(size, size).shrink_by(0.0).a11y_hidden()
 }

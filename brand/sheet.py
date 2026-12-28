@@ -1,6 +1,6 @@
-"""The six concepts side by side at every size, on dark and on light. Writes a PNG.
+"""The concepts side by side at every size, on dark and on light. Writes a PNG.
 
-    python brand/sheet.py artifacts/fluid-review/01-brand-concepts.png [chosen]
+    python brand/sheet.py artifacts/review-1.0/brand-concepts.png 8-dawn
 """
 import sys
 from pathlib import Path
@@ -26,7 +26,7 @@ def sheet(out, chosen=None):
     image = Image.new("RGB", (half * 2, 90 + row * len(files)), (24, 25, 28))
     pen = ImageDraw.Draw(image)
     pen.rectangle((half, 0, half * 2, image.height), fill=(244, 243, 240))
-    pen.text((28, 28), "Auren: six directions", font=font(26, 600), fill=(240, 240, 243))
+    pen.text((28, 28), "Auren: directions", font=font(26, 600), fill=(240, 240, 243))
     for n, file in enumerate(files):
         for side, ink in ((0, (240, 240, 243)), (half, (30, 31, 35))):
             x, y = side + 28, 90 + n * row

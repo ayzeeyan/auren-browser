@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Dawn">
+<defs>
+<linearGradient id="light" gradientUnits="userSpaceOnUse" x1="50" y1="240" x2="130" y2="10"><stop offset="0" stop-color="#F07B36" stop-opacity="1"/><stop offset="1" stop-color="#FFB548" stop-opacity="1"/></linearGradient>
+<linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="130" y1="10" x2="220" y2="240"><stop offset="0" stop-color="#E9643A" stop-opacity="1"/><stop offset="1" stop-color="#B23546" stop-opacity="1"/></linearGradient>
+<linearGradient id="sun" gradientUnits="userSpaceOnUse" x1="128" y1="194" x2="128" y2="240"><stop offset="0" stop-color="#FFBE52" stop-opacity="1"/><stop offset="1" stop-color="#F58D38" stop-opacity="1"/></linearGradient>
+</defs>
+<path fill="url(#light)" d="M128 10 C112 10 102 17 96 30 L12 212 C5 227 13 240 28 240 L46 240 C57 240 64 235 68 226 L128 84 Z"/>
+<path fill="url(#shade)" d="M128 10 C144 10 154 17 160 30 L244 212 C251 227 243 240 228 240 L210 240 C199 240 192 235 188 226 L128 84 Z"/>
+<path fill="url(#sun)" d="M82 240 A46 46 0 0 1 174 240 Z"/>
+</svg>

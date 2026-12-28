@@ -1,8 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Auren">
 <defs>
-<linearGradient id="dawn" gradientUnits="userSpaceOnUse" x1="66" y1="18" x2="196" y2="236"><stop offset="0" stop-color="#FFDB9C" stop-opacity="1"/><stop offset="0.48" stop-color="#F7A95E" stop-opacity="1"/><stop offset="1" stop-color="#DD5F4C" stop-opacity="1"/></linearGradient>
-<linearGradient id="horizon" gradientUnits="userSpaceOnUse" x1="75" y1="0" x2="181" y2="0"><stop offset="0" stop-color="#FFF1D6" stop-opacity="1"/><stop offset="1" stop-color="#FFC987" stop-opacity="1"/></linearGradient>
+<linearGradient id="light" gradientUnits="userSpaceOnUse" x1="50" y1="240" x2="130" y2="10"><stop offset="0" stop-color="#F07B36" stop-opacity="1"/><stop offset="1" stop-color="#FFB548" stop-opacity="1"/></linearGradient>
+<linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="130" y1="10" x2="220" y2="240"><stop offset="0" stop-color="#E9643A" stop-opacity="1"/><stop offset="1" stop-color="#B23546" stop-opacity="1"/></linearGradient>
+<linearGradient id="sun" gradientUnits="userSpaceOnUse" x1="128" y1="194" x2="128" y2="240"><stop offset="0" stop-color="#FFBE52" stop-opacity="1"/><stop offset="1" stop-color="#F58D38" stop-opacity="1"/></linearGradient>
 </defs>
-<path fill="url(#dawn)" fill-rule="evenodd" d="M128 10 A118 118 0 0 1 196 224.500 L181 181 C165 173.500 147 170 128 170 C109 170 91 173.500 75 181 L60 224.500 A118 118 0 0 1 128 10 Z M116.500 66 L89 143 C101 138.500 114 136 128 136 C142 136 155 138.500 167 143 L139.500 66 C135.500 55 120.500 55 116.500 66 Z"/>
-<path fill="url(#horizon)" d="M89 143 C101 138.500 114 136 128 136 C142 136 155 138.500 167 143 L181 181 C165 173.500 147 170 128 170 C109 170 91 173.500 75 181 Z"/>
+<path fill="url(#light)" d="M128 10 C112 10 102 17 96 30 L12 212 C5 227 13 240 28 240 L46 240 C57 240 64 235 68 226 L128 84 Z"/>
+<path fill="url(#shade)" d="M128 10 C144 10 154 17 160 30 L244 212 C251 227 243 240 228 240 L210 240 C199 240 192 235 188 226 L128 84 Z"/>
+<path fill="url(#sun)" d="M82 240 A46 46 0 0 1 174 240 Z"/>
 </svg>

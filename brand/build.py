@@ -1,10 +1,10 @@
 """Builds every brand asset from the SVG marks in this folder. Needs Pillow, pycairo and fontTools.
 
     python brand/build.py            the wordmark, PNG files in brand/png and the icon of auren.exe
-    python brand/build.py sheet      also artifacts/fluid-review/02-final-logo.png
+    python brand/build.py sheet      also artifacts/review-1.0/brand.png
 
-The wordmark is drawn from Inter's outlines (see licenses/Inter-OFL.txt), with an A of its own that has
-the mark's curved crossbar.
+The wordmark is drawn from Inter's outlines (see licenses/Inter-OFL.txt), with an A of its own that has the
+mark's sun for a crossbar.
 """
 import struct
 import sys
@@ -22,12 +22,11 @@ from render import render, size_of
 HERE = Path(__file__).parent
 ROOT = HERE.parent
 INTER = ROOT / "crates" / "auren-ui" / "fonts" / "Inter.ttf"
-SMALL = 24
-MARK, TINY = HERE / "auren-mark.svg", HERE / "auren-mark-small.svg"
+MARK = HERE / "auren-mark.svg"
 
 
 def mark(size):
-    return render(TINY if size <= SMALL else MARK, size)
+    return render(MARK, size)
 
 
 def wordmark():
@@ -37,9 +36,9 @@ def wordmark():
     cap = font["OS/2"].sCapHeight
     k = 140 / cap
     base, x = 170, 10
-    # Outer legs of the cap height; the crossbar bends as the horizon in the mark does.
-    paths = ["M%d 170 L62 30 H90 L142 170 H116 L105 139 C95 134.500 86 132.500 76 132.500 C66 132.500 57 134.500 47 139 L36 170 Z "
-             "M54.500 118 C61 115.500 68 114.300 76 114.300 C84 114.300 91 115.500 97.500 118 L76 56 Z" % x]
+    # Legs as heavy as Inter's stems, and the sun between their feet.
+    paths = ["M62.500 30 H89.500 L143 170 H115.500 L76 59.500 L36.500 170 H9 Z"]
+    sun = "M52 170 A24 24 0 0 1 100 170 Z"
     x = 146
     for letter in "uren":
         name = cmap[ord(letter)]
@@ -48,7 +47,7 @@ def wordmark():
         paths.append(quads(pen.getCommands()))
         x += glyphs[name].width * k - 2
     for name, ink in (("dark", "#17181B"), ("light", "#F4F4F6")):
-        body = "\n".join('<path fill="%s"%s d="%s"/>' % (ink, ' fill-rule="evenodd"' if i == 0 else "", d) for i, d in enumerate(paths))
+        body = "\n".join('<path fill="%s" d="%s"/>' % (colour, d) for colour, d in [(ink, d) for d in paths] + [("#F58D38", sun)])
         svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d 200" role="img" aria-label="Auren">\n%s\n</svg>\n' % (round(x + 4), body)
         (HERE / ("auren-wordmark-%s.svg" % name)).write_text(svg, newline="\n")
 
@@ -136,4 +135,4 @@ if __name__ == "__main__":
         render(HERE / ("auren-wordmark-%s.svg" % ink), 128).save(png / ("auren-wordmark-%s.png" % ink))
     icon(ROOT / "crates" / "auren-app" / "icon" / "auren.ico")
     if "sheet" in sys.argv:
-        sheet(ROOT / "artifacts" / "fluid-review" / "02-final-logo.png")
+        sheet(ROOT / "artifacts" / "review-1.0" / "brand.png")

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Refined sun">
+<defs>
+<linearGradient id="a" gradientUnits="userSpaceOnUse" x1="60" y1="12" x2="200" y2="240"><stop offset="0" stop-color="#FFBE5C" stop-opacity="1"/><stop offset="0.5" stop-color="#F58E3E" stop-opacity="1"/><stop offset="1" stop-color="#D4493F" stop-opacity="1"/></linearGradient>
+</defs>
+<path fill="url(#a)" fill-rule="evenodd" d="M128 6 A122 122 0 0 1 206 221.800 L186 176 C168 168 149 164 128 164 C107 164 88 168 70 176 L50 221.800 A122 122 0 0 1 128 6 Z M112 64 L84 134 C98 129.500 112 127 128 127 C144 127 158 129.500 172 134 L144 64 C138 49 118 49 112 64 Z"/>
+</svg>

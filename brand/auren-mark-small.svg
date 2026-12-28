@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Auren">
-<defs>
-<linearGradient id="dawn" gradientUnits="userSpaceOnUse" x1="66" y1="10" x2="196" y2="236"><stop offset="0" stop-color="#FFDB9C" stop-opacity="1"/><stop offset="0.48" stop-color="#F7A95E" stop-opacity="1"/><stop offset="1" stop-color="#DD5F4C" stop-opacity="1"/></linearGradient>
-</defs>
-<path fill="url(#dawn)" fill-rule="evenodd" d="M128 4 A124 124 0 0 1 200 229 L184 184 H72 L56 229 A124 124 0 0 1 128 4 Z M112 62 L84 144 H172 L144 62 C139 48 117 48 112 62 Z"/>
-</svg>

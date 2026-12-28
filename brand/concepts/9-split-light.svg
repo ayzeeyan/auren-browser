@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Split light">
+<defs>
+<linearGradient id="u" gradientUnits="userSpaceOnUse" x1="60" y1="230" x2="150" y2="10"><stop offset="0" stop-color="#EE7A3A" stop-opacity="1"/><stop offset="1" stop-color="#FFC163" stop-opacity="1"/></linearGradient>
+<linearGradient id="d" gradientUnits="userSpaceOnUse" x1="90" y1="170" x2="230" y2="240"><stop offset="0" stop-color="#E8653B" stop-opacity="1"/><stop offset="1" stop-color="#B93A45" stop-opacity="1"/></linearGradient>
+</defs>
+<path fill="url(#u)" d="M128 12 C143 12 153 19 159 32 L188 95 L70 214 C62 228 54 238 40 238 L28 238 C15 238 8 226 13 214 L97 32 C103 19 113 12 128 12 Z"/>
+<path fill="url(#d)" d="M198 117 L243 214 C248 226 241 238 228 238 L204 238 C194 238 187 233 183 224 L172 200 L112 200 Z"/>
+</svg>
