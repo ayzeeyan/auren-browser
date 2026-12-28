@@ -196,3 +196,20 @@ fn a_session_of_only_private_tabs_opens_with_a_new_tab() {
     assert!(restored.active_tab().is_blank() && !restored.active_tab().private());
     assert_eq!(restored.check(), Ok(()));
 }
+
+#[test]
+fn closed_tabs_keep_their_group_over_a_restart() {
+    let mut b = Browser::default();
+    let tabs: Vec<_> = (0..4).map(|i| b.open_tab(web(&format!("https://{i}.example")))).collect();
+    let group = b.new_group(tabs[1]).unwrap();
+    b.rename_group(group, "Trip").unwrap();
+    b.set_group(tabs[2], Some(group)).unwrap();
+    b.close_group(group).unwrap();
+    let mut r = reload(&b);
+    assert_eq!(r.session(), b.session());
+    r.reopen_tab().unwrap();
+    r.reopen_tab().unwrap();
+    assert_eq!(r.check(), Ok(()));
+    let [trip] = r.workspace().groups() else { panic!("one group, not one for each tab") };
+    assert_eq!((trip.name(), r.workspace().members(trip.id()).count()), ("Trip", 2));
+}

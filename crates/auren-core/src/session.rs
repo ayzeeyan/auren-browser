@@ -48,6 +48,17 @@ struct GroupEntry {
     collapsed: bool,
 }
 
+impl GroupEntry {
+    fn of(group: &Group) -> Self {
+        Self { name: group.name.clone(), accent: group.accent, collapsed: group.collapsed }
+    }
+
+    fn group(self, id: GroupId) -> Group {
+        let name = clean_name(&self.name).unwrap_or_else(|| "Group".to_owned());
+        Group { id, name, accent: self.accent % Workspace::ACCENTS, collapsed: self.collapsed }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct TabEntry {
@@ -89,6 +100,8 @@ struct ClosedEntry {
     url: Location,
     title: Option<String>,
     pinned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group: Option<GroupEntry>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -180,9 +193,7 @@ impl Browser {
                     split: w.split.and_then(|s| {
                         Some(SplitEntry { left: at(w, s.left)?, right: at(w, s.right)?, ratio: s.ratio })
                     }),
-                    groups: kept_groups(w)
-                        .map(|g| GroupEntry { name: g.name.clone(), accent: g.accent, collapsed: g.collapsed })
-                        .collect(),
+                    groups: kept_groups(w).map(GroupEntry::of).collect(),
                     tabs: w
                         .tabs
                         .iter()
@@ -212,6 +223,7 @@ impl Browser {
                     url: c.location.clone(),
                     title: c.title.clone(),
                     pinned: c.pinned,
+                    group: c.group.as_ref().map(GroupEntry::of),
                 })
                 .collect(),
         }
@@ -259,35 +271,37 @@ impl Browser {
             browser.current = browser.workspaces[index].id;
         }
         let excess = session.closed.len().saturating_sub(Self::MAX_CLOSED);
-        browser.closed = session
-            .closed
-            .into_iter()
-            .skip(excess)
-            .map(|c| Closed {
-                workspace: browser.workspaces.get(c.workspace).map_or(WorkspaceId(0), |w| w.id),
+        for c in session.closed.into_iter().skip(excess) {
+            let workspace = browser.workspaces.get(c.workspace).map_or(WorkspaceId(0), |w| w.id);
+            let group = c.group.map(|group| browser.known_group(workspace, group));
+            browser.closed.push(Closed {
+                workspace,
                 index: c.index,
                 location: c.url,
                 title: c.title,
                 pinned: c.pinned,
-            })
-            .collect();
+                group,
+                active: false,
+            });
+        }
         browser
+    }
+
+    /// The group a closed tab was in, which others may be in too: the file names groups only by what they show.
+    fn known_group(&mut self, workspace: WorkspaceId, entry: GroupEntry) -> Group {
+        let group = entry.group(GroupId(0));
+        let open = self.workspaces.iter().filter(|w| w.id == workspace).flat_map(|w| &w.groups);
+        let closed = self.closed.iter().filter(|c| c.workspace == workspace).filter_map(|c| c.group.as_ref());
+        let same = |g: &&Group| g.name == group.name && g.accent == group.accent;
+        let id = open.chain(closed).find(same).map(|g| g.id);
+        Group { id: id.unwrap_or_else(|| GroupId(self.issue_id())), ..group }
     }
 
     fn restore_workspace(&mut self, entry: WorkspaceEntry, fresh: bool) {
         let id = self.add_workspace(&entry.name);
         let last = self.workspaces.len() - 1;
         let blank = self.workspaces[last].tabs.remove(0);
-        let groups: Vec<Group> = entry
-            .groups
-            .into_iter()
-            .map(|g| Group {
-                id: GroupId(self.issue_id()),
-                name: clean_name(&g.name).unwrap_or_else(|| "Group".to_owned()),
-                accent: g.accent % Workspace::ACCENTS,
-                collapsed: g.collapsed,
-            })
-            .collect();
+        let groups: Vec<Group> = entry.groups.into_iter().map(|g| g.group(GroupId(self.issue_id()))).collect();
         // Positions refer to the file, so tabs keep theirs until the split and active tab are found.
         let mut tabs: Vec<Option<Tab>> = Vec::with_capacity(entry.tabs.len());
         for saved in entry.tabs {

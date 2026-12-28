@@ -1,6 +1,6 @@
 //! Tab groups: named, coloured runs of neighbouring tabs that can fold away.
 
-use crate::browser::clean_name;
+use crate::browser::{Closed, clean_name};
 use crate::{Browser, NotFound, Tab, TabId, Workspace, WorkspaceId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -134,6 +134,35 @@ impl Workspace {
                 None => others.iter().position(|other| other.id() == tab.id()).map_or(0, |i| i + 1),
             },
         }
+    }
+
+    /// What to remember of the tab at `index` once it is closed. Blank and private ones leave nothing.
+    pub(crate) fn closing(&self, index: usize) -> Option<Closed> {
+        let tab = &self.tabs[index];
+        tab.leaves_a_trace().then(|| Closed {
+            workspace: self.id,
+            index,
+            location: tab.location().clone(),
+            title: tab.page_title().map(str::to_owned),
+            pinned: tab.pinned,
+            group: tab.group.and_then(|id| self.group(id)).cloned(),
+            active: tab.id() == self.active,
+        })
+    }
+
+    /// Where a tab that comes back to `index` goes to be in its group, which starts again if it is gone.
+    pub(crate) fn regroup(&mut self, index: usize, group: Group) -> (usize, Option<GroupId>) {
+        let own = |tab: &Tab| tab.group == Some(group.id);
+        let id = Some(group.id);
+        if let Some(first) = self.tabs.iter().position(own) {
+            let last = self.tabs.iter().rposition(own).unwrap_or(first);
+            return (index.clamp(first, last + 1), id);
+        }
+        // Not inside another one.
+        let inside = self.group_at(index, None);
+        let end = self.tabs.iter().rposition(|tab| inside.is_some() && tab.group == inside);
+        self.groups.push(group);
+        (end.map_or(index, |last| last + 1), id)
     }
 
     /// Makes groups hold together again after tabs came, went or moved: pinned tabs are in none,

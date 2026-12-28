@@ -1045,12 +1045,7 @@ impl Shell {
                     }
                     Some(Undo::Removed(index, set)) => b.library.restore_workset(index, set),
                     Some(Undo::Hidden(rule)) => self.shield.remove_rule(&rule),
-                    Some(Undo::Closed(count)) => {
-                        for _ in 0..count {
-                            b.reopen_tab();
-                        }
-                        b.select_tab(active).ok();
-                    }
+                    Some(Undo::Closed(count)) => b.undo_close(count),
                     None => {}
                 }
             }

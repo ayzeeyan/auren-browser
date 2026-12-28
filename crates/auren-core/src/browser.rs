@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::{
-    Library, Load, Location, Material, PageView, Preferences, Split, Step, Tab, TabId, WindowFrame, Workspace,
+    Group, Library, Load, Location, Material, PageView, Preferences, Split, Step, Tab, TabId, WindowFrame, Workspace,
     WorkspaceId,
 };
 
@@ -25,6 +25,10 @@ pub(crate) struct Closed {
     pub location: Location,
     pub title: Option<String>,
     pub pinned: bool,
+    /// As it was, since it may be gone by the time the tab comes back.
+    pub group: Option<Group>,
+    /// It was the one in use.
+    pub active: bool,
 }
 
 /// Everything one Auren window knows.
@@ -285,11 +289,32 @@ impl Browser {
         let pinned = workspace.pinned_len();
         let index =
             if closed.pinned { closed.index.min(pinned) } else { closed.index.clamp(pinned, workspace.tabs.len()) };
-        tab.group = if tab.pinned { None } else { workspace.group_at(index, None) };
+        let group = closed.group.filter(|_| !closed.pinned);
+        let (index, group) = match group {
+            Some(group) => workspace.regroup(index, group),
+            None if closed.pinned => (index, None),
+            None => (index, workspace.group_at(index, None)),
+        };
+        tab.group = group;
         workspace.tabs.insert(index, tab);
         workspace.active = id;
         self.current = workspace.id;
         Some(id)
+    }
+
+    /// Takes back the closing of several tabs at once: they return to their places and groups, and the one
+    /// that was in use is again. Otherwise the tab in use now stays.
+    pub fn undo_close(&mut self, count: usize) {
+        let mut chosen = self.active();
+        for _ in 0..count {
+            let was_active = self.closed.last().is_some_and(|closed| closed.active);
+            let Some(id) = self.reopen_tab() else { break };
+            // The first to be closed comes back last. Only it was chosen by someone.
+            if was_active {
+                chosen = id;
+            }
+        }
+        self.select_tab(chosen).ok();
     }
 
     /// Pinning moves a tab to the end of the pinned section; unpinning, to the start of the rest.
@@ -476,7 +501,7 @@ impl Browser {
         let workspace = self.workspaces.remove(index);
         for (i, tab) in workspace.tabs.iter().enumerate() {
             self.peek.take_if(|(from, _)| *from == tab.id());
-            self.remember_closed(id, i, tab);
+            self.remember(workspace.closing(i));
         }
         if self.current == id {
             self.current = self.workspaces[index.min(self.workspaces.len() - 1)].id;
@@ -630,15 +655,24 @@ impl Browser {
     }
 
     pub(crate) fn close_at(&mut self, w: usize, index: usize) {
-        let tab = self.take_tab(w, index);
-        self.remember_closed(self.workspaces[w].id, index, &tab);
+        let closed = self.workspaces[w].closing(index);
+        self.take_tab(w, index);
+        self.remember(closed);
     }
 
     pub(crate) fn close_where(&mut self, w: usize, close: impl Fn(&Tab, usize) -> bool) {
         for index in (0..self.workspaces[w].tabs.len()).rev() {
             let tab = &self.workspaces[w].tabs[index];
-            if !tab.pinned && close(tab, index) {
-                self.close_at(w, index);
+            if tab.pinned || !close(tab, index) {
+                continue;
+            }
+            let recorded = tab.leaves_a_trace();
+            self.close_at(w, index);
+            // Those that leave nothing behind will not be there to count when this one comes back.
+            let lost = |(i, tab): &(usize, &Tab)| !tab.pinned && !tab.leaves_a_trace() && close(tab, *i);
+            let lost = self.workspaces[w].tabs[..index].iter().enumerate().filter(lost).count();
+            if let Some(closed) = self.closed.last_mut().filter(|_| recorded) {
+                closed.index -= lost;
             }
         }
     }
@@ -664,20 +698,12 @@ impl Browser {
         tab
     }
 
-    fn remember_closed(&mut self, workspace: WorkspaceId, index: usize, tab: &Tab) {
-        if tab.location().is_new_tab() || tab.private {
-            return;
-        }
+    fn remember(&mut self, closed: Option<Closed>) {
+        let Some(closed) = closed else { return };
         if self.closed.len() == Self::MAX_CLOSED {
             self.closed.remove(0);
         }
-        self.closed.push(Closed {
-            workspace,
-            index,
-            location: tab.location().clone(),
-            title: tab.page_title().map(str::to_owned),
-            pinned: tab.pinned,
-        });
+        self.closed.push(closed);
     }
 }
 

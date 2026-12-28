@@ -140,6 +140,11 @@ impl Tab {
         self.group
     }
 
+    /// Whether it is remembered once closed. Blank and private tabs are not.
+    pub(crate) fn leaves_a_trace(&self) -> bool {
+        !self.location().is_new_tab() && !self.private
+    }
+
     pub fn private(&self) -> bool {
         self.private
     }
