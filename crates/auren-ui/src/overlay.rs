@@ -1,6 +1,8 @@
 //! What floats above the window: the finder, menus and confirmations. One at a time.
 
-use auren_core::{Browser, GroupId, InternalPage, Material, SidebarMode, Tab, TabId, Workspace, WorkspaceId};
+use auren_core::{
+    Browser, Cargo, GroupId, InternalPage, Material, Place, Section, SidebarMode, Tab, TabId, Workspace, WorkspaceId,
+};
 use rune::{Align, ChromeInsets, El, ScrollSpec, Side, TextEdit, Tx, col, el, row, text};
 
 use crate::command::{Command, ZoomStep};
@@ -32,8 +34,8 @@ pub struct Menu {
     pub idle: bool,
     /// Opens beside the tab itself, for the keyboard.
     pub beside: bool,
-    /// How many tabs are chosen, if the tab is one of several.
-    pub chosen: usize,
+    /// All tabs that are chosen, if the tab is one of several.
+    pub chosen: Vec<TabId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,12 +89,12 @@ impl MenuItem {
 
 impl Menu {
     pub fn new(kind: MenuKind, at: [f32; 2]) -> Self {
-        Self { kind, at, selected: None, muted: None, idle: false, beside: false, chosen: 0 }
+        Self { kind, at, selected: None, muted: None, idle: false, beside: false, chosen: Vec::new() }
     }
 
     pub fn items(&self, b: &Browser) -> Vec<MenuItem> {
         match self.kind {
-            MenuKind::Tab(_) if self.chosen > 1 => chosen_items(self.chosen, b),
+            MenuKind::Tab(_) if self.chosen.len() > 1 => chosen_items(&self.chosen, b),
             MenuKind::Tab(id) => tab_items(id, self.muted, self.idle, b),
             MenuKind::Group(id) => group_items(id, b),
             MenuKind::Workspaces => workspace_items(b),
@@ -110,11 +112,16 @@ impl Menu {
 }
 
 /// What can be done to several tabs at once.
-fn chosen_items(count: usize, b: &Browser) -> Vec<MenuItem> {
+fn chosen_items(chosen: &[TabId], b: &Browser) -> Vec<MenuItem> {
+    let count = chosen.len();
     let mut items = vec![
         MenuItem::new(format!("Group {count} tabs"), Command::GroupChosen),
         MenuItem::new("Save as a workset", Command::KeepChosen),
     ];
+    let cargo = Cargo::Tabs(chosen.to_vec());
+    if !b.as_bookmarks(&cargo).is_empty() {
+        items.push(MenuItem::new("Bookmark all", Command::Bookmark(cargo)));
+    }
     for (i, w) in b.workspaces().iter().filter(|w| w.id() != b.workspace().id()).enumerate() {
         let mut item = MenuItem::new(format!("Move to {}", w.name()), Command::MoveChosen(w.id()));
         item.divided = i == 0;
@@ -137,6 +144,10 @@ fn tab_items(id: TabId, muted: Option<bool>, idle: bool, b: &Browser) -> Vec<Men
         items.insert(2, MenuItem::new("Reload", Command::ReloadTab(id)));
         items.push(MenuItem::new("Copy address", Command::CopyAddress(id)));
         items.extend(clean_item(id, tab.location().url()));
+        let cargo = Cargo::Tabs(vec![id]);
+        if !b.as_bookmarks(&cargo).is_empty() {
+            items.push(MenuItem::new("Bookmark", Command::Bookmark(cargo)));
+        }
     }
     if let Some(muted) = muted {
         items.push(MenuItem::new(if muted { "Unmute" } else { "Mute" }, Command::SetMuted(id, !muted)));
@@ -222,7 +233,17 @@ fn group_items(id: GroupId, b: &Browser) -> Vec<MenuItem> {
         MenuItem::new("Rename", Command::RenameGroup(id)),
     ];
     items.extend(swatches(group.accent(), |accent| Command::SetGroupAccent(id, accent)));
-    items.push(MenuItem::new("Save as a workset", Command::KeepGroup(id)).divided());
+    let whole = Cargo::Group(id);
+    items.push(MenuItem::new("Save as a workset", Command::KeepTabs(whole.clone())).divided());
+    if !b.as_bookmarks(&whole).is_empty() {
+        items.push(MenuItem::new("Bookmark all", Command::Bookmark(whole.clone())));
+    }
+    for (i, w) in b.workspaces().iter().filter(|w| w.id() != b.workspace().id()).enumerate() {
+        let end = Place { workspace: w.id(), section: Section::Loose, before: None };
+        let mut item = MenuItem::new(format!("Move to {}", w.name()), Command::Put(whole.clone(), end));
+        item.divided = i == 0;
+        items.push(item);
+    }
     items.push(MenuItem::new("Ungroup", Command::Ungroup(id)).divided());
     let mut close = MenuItem::new("Close group", Command::CloseGroup(id));
     close.danger = true;

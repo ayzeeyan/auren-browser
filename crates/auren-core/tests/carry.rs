@@ -230,3 +230,19 @@ fn steps_go_in_and_out_of_groups_and_stop_at_the_ends() {
     assert_eq!(walk(&mut b, &pin, true).len(), 1);
     assert_eq!(walk(&mut b, &pin, false).len(), 1);
 }
+
+#[test]
+fn what_is_kept_as_bookmarks_is_neither_private_nor_kept_already() {
+    let (mut b, t, group) = full();
+    let private = b.open_private_tab();
+    b.navigate(private, Location::Web("https://secret.example".into())).unwrap();
+    let page = b.open_tab(Location::default());
+    b.library.toggle_bookmark("https://0.example", "");
+    let kept = |b: &Browser, cargo| {
+        let all = b.as_bookmarks(&cargo).into_iter().map(|b| format!("{}/{}", b.folder, &b.url[8..9]));
+        all.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(kept(&b, Cargo::Tabs(vec![t[5], private, page, t[0], t[2]])), "/2 /5", "in the order of the list");
+    assert_eq!(kept(&b, Cargo::Group(group)), "G/3 G/4", "in a folder of that name");
+    assert_eq!(kept(&b, Cargo::Tabs(vec![private])), "");
+}

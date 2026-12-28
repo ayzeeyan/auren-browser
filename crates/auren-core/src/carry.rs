@@ -3,7 +3,8 @@
 //! Everything is named by ids. What is carried leaves gaps behind, and tabs come and go while it is on its
 //! way, so a position would soon mean another place.
 
-use crate::{Browser, Group, GroupId, NotFound, Row, Split, Tab, TabId, Workspace, WorkspaceId};
+use crate::workset::fits;
+use crate::{Bookmark, Browser, Group, GroupId, NotFound, Row, Split, Tab, TabId, Workspace, WorkspaceId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cargo {
@@ -183,6 +184,22 @@ impl Browser {
         workspace.tabs.splice(index..index, tabs);
         workspace.settle();
         Ok(())
+    }
+
+    /// Its pages as bookmarks: neither private ones nor those kept already. A group becomes a folder.
+    pub fn as_bookmarks(&self, cargo: &Cargo) -> Vec<Bookmark> {
+        let folder = match cargo {
+            Cargo::Group(id) => self.workspaces.iter().find_map(|w| w.group(*id)).map(|group| group.name.clone()),
+            Cargo::Tabs(_) => None,
+        };
+        let tabs = self.carried(cargo).unwrap_or_default().into_iter().filter_map(|id| self.tab(id));
+        tabs.filter(|tab| fits(tab) && !self.library.is_bookmarked(tab.location().url()))
+            .map(|tab| Bookmark {
+                url: tab.location().url().to_owned(),
+                title: tab.title().to_owned(),
+                folder: folder.clone().unwrap_or_default(),
+            })
+            .collect()
     }
 
     /// The tabs meant, in the order they are listed.

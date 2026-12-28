@@ -175,8 +175,8 @@ impl Library {
     }
 }
 
-/// Whether a tab can be part of a workset.
-fn fits(tab: &Tab) -> bool {
+/// Whether a tab can be part of a workset, or kept in another way.
+pub(crate) fn fits(tab: &Tab) -> bool {
     !tab.private() && tab.location().is_web()
 }
 

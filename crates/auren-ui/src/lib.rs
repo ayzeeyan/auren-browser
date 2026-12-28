@@ -975,12 +975,26 @@ impl Shell {
                 }
             }
             Command::CancelWorkset => self.draft = None,
-            Command::KeepGroup(id) => {
-                let set = b.workspace().group(id).and_then(|group| {
-                    let own: Vec<TabId> = b.workspace().members(id).map(Tab::id).collect();
-                    b.workset(group.name(), |id| own.contains(&id))
-                });
+            Command::KeepTabs(cargo) => {
+                let (ids, name) = match &cargo {
+                    Cargo::Tabs(ids) => match ids[..] {
+                        [id] => (ids.clone(), b.tab(id).map(|tab| tab.title().to_owned())),
+                        _ => (ids.clone(), Some("Chosen tabs".to_owned())),
+                    },
+                    Cargo::Group(id) => {
+                        let own = b.workspace().members(*id).map(Tab::id).collect();
+                        (own, b.workspace().group(*id).map(|group| group.name().to_owned()))
+                    }
+                };
+                let set = name.and_then(|name| b.workset(&name, |id| ids.contains(&id)));
                 self.keep_workset(set, tx);
+            }
+            Command::Bookmark(cargo) => {
+                let new = b.as_bookmarks(&cargo);
+                let urls: Vec<String> = new.iter().map(|bookmark| bookmark.url.clone()).collect();
+                if b.library.add_bookmarks(new) > 0 {
+                    self.can_undo(Undo::Bookmarked(urls), tx);
+                }
             }
             Command::OpenWorkset(index, own) => {
                 if let Some(name) = b.library.worksets().get(index).map(|set| set.name().to_owned())
@@ -1055,6 +1069,11 @@ impl Shell {
                     Some(Undo::Removed(index, set)) => b.library.restore_workset(index, set),
                     Some(Undo::Hidden(rule)) => self.shield.remove_rule(&rule),
                     Some(Undo::Closed(count)) => b.undo_close(count),
+                    Some(Undo::Bookmarked(urls)) => {
+                        for url in &urls {
+                            b.library.remove_bookmark(url);
+                        }
+                    }
                     Some(Undo::Moved(_, was, back)) => {
                         b.rearrange(was);
                         back.map(|id| b.select_tab(id));
@@ -1661,7 +1680,9 @@ impl Shell {
         let mut menu = Menu::new(kind, at);
         if let MenuKind::Tab(id) = kind {
             menu.muted = self.pages.get(&id).map(|page| page.muted);
-            menu.chosen = if self.chosen.contains(&id) { self.chosen.len() } else { 0 };
+            if self.chosen.contains(&id) {
+                menu.chosen = self.chosen.iter().copied().collect();
+            }
             menu.idle = self.pages.contains_key(&id) && !self.shown().contains(&id);
         }
         self.overlay = Some(Overlay::Menu(menu));

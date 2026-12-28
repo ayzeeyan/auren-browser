@@ -134,7 +134,9 @@ pub enum Command {
     SaveWorkset,
     CancelWorkset,
     /// Keeps a group's tabs as a workset.
-    KeepGroup(GroupId),
+    KeepTabs(Cargo),
+    /// Keeps the pages as bookmarks, those of a group in a folder.
+    Bookmark(Cargo),
     /// Opens one of the worksets here, or in a workspace of its own.
     OpenWorkset(usize, bool),
     RenameWorkset(usize),
