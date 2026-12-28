@@ -13,10 +13,11 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
 | 23 Drag and drop throughout | Done, up to `bc973a9`. Seen in the real window; by finger only in tests. |
 | 24 Shield 1.0 | Done, up to `d78caea`. Coverage and video tests on local servers; YouTube seen briefly, its in-video advertisements are not blocked. |
 | 25 Core and state | Done, up to `b5a9e3d`. A profile made by the 0.2 package opened with nothing lost, also after a hard stop. |
-| 26 Brand | Next. |
-| 27 Repository, 28 Release | Waiting. |
+| 26 Brand, look and two additions | Done, up to `68d89c1`. New mark, colours, sidebar and new tab; settings by search, tidying tabs, one panel for a site. Seen in the real window. |
+| 27 Repository | Next: tracked files and history, README, changelog, templates, notices, CI, packaging. |
+| 28 Release | Waiting. |
 
-    .\scripts\verify.ps1            formatting, lints, 285 tests
+    .\scripts\verify.ps1            formatting, lints, 299 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
     .\scripts\package.ps1           artifacts\package\Auren-0.2-Fluid-portable.zip
@@ -25,6 +26,11 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
 - Closing with the pointer goes through `closing::close`: it keeps room where a group ends, and passes the folded sidebar's
   wing (`wing.rs`) to the tab that comes next. `Contact` lingers 180 ms, because Rune forgets the pointer when the window
   loses the focus to a page; `input::remind` tells it again. A press on another tab's button gives the caret back.
+- Text on the glass over a pure white page, measured in pictures of the window: 7.8 to 1 in the dark theme, 9.9 to 1 in the light
+  one, and 4.6 to 1 at least for the grey name of a tab that is not loaded. A unit test in `theme.rs` computes it for every material.
+- A debug build stops in Rune (`sticky_nodes must stay sorted`) when an anchored menu or panel opens while a program reads
+  the window for accessibility, as `press:NAME` does. It is a `debug_assert`; the release build went through the same steps.
+- `drive.ps1` prints what the app said when it ended by itself, and keeps it as `NAME-errors.txt`.
 - A handler that waits for a page's answer must hold what it needs weakly: a page that closes never answers, and the runtime
   keeps the handler.
 - `drive.ps1`: `roll:NOTCHES` turns the real wheel under the real pointer, which is the only one Auren's own lists hear.
@@ -60,7 +66,8 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
 - Closing with downloads running asks first; Windows shutting down is never held up. Pause, resume, speed and time left
   were seen in the app, and so was the folder setting. File links leave the page as it was.
 - `auren://permissions` lists what the engine remembers; Block, then Ask again, were seen in the app. The runtime does
-  not remember answers given to `file:` pages. One site's data can be cleared from the palette.
+  not remember answers given to `file:` pages. One site's data can be cleared from the panel at the
+  address or the palette. A page that asked for notifications was refused without a prompt.
 - `drive.ps1` has `press:NAME` for the engine's own prompts, which posted clicks do not reach.
 - Tab groups: neighbouring tabs with a name and colour that fold, move whole and are saved. The active tab of a folded
   group stays in sight. Seen in the app.
@@ -101,7 +108,7 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
 - Peek, Quick switch, Worksets and sites kept awake: see ARCHITECTURE.md. `Browser::peek` is in no workspace, so nothing saves it.
 - A download the server breaks off: the engine announces it again and never says it gave up. Ten seconds without a byte counts
   as failed (`GIVES_UP` in `webview2.rs`).
-- `a11y_audit` runs over every page and overlay in a test. A new button needs 24 points and a name that holds its visible text.
+- `a11y_audit` runs over every page, menu, panel and question in a test. A new button needs 24 points and a name that holds its visible text.
 - Timings need the window in sight: Windows slows a covered one, and `compare.ps1 -Visit` needs an unlocked desktop.
 
 ## Works, seen in the real app

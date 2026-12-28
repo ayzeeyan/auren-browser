@@ -57,6 +57,20 @@ the row with the keyboard, what is being carried and a group being renamed. Empt
 scrolls and is measured as if every row were there. Rune's own virtual lists are not used: one holds a removed row for
 some frames, which delays closing, and the other places rows without gliding.
 
+Icons stand in one column 28 points from the sidebar's left edge and buttons in one 28 points from its right, with text from
+46 on; a test holds them there. Four pinned tabs or fewer share the whole line.
+
+## Tidying, and the panel of a site
+
+`tidy.rs` lists what could be closed (`Browser::duplicates`), grouped (`Browser::related`) or put to sleep, and holds what
+is ticked. Only the button runs `TidyUp` with that plan. It closes first and groups after, and its Undo goes back in the other
+order. Whatever keeps a page awake (`why_kept`) keeps it off the list, and a page that turns out to hold typed text stays.
+
+`site_panel.rs` gathers what holds for the site in use. It has no state of its own: each switch runs the command that
+the menus, the palette and Shield's panel run.
+
+`seek.rs` has the words by which settings are found, for the page and the palette. A test fails if a setting has none.
+
 ## Carrying tabs, groups and links
 
 What is on its way is one of `Cargo`, by stable ids. While it moves, `carry.rs` in `auren-ui` only keeps an `Aim`: where
