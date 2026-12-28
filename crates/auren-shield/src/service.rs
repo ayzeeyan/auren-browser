@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::cache;
 use crate::filter::{Engines, Filter, Reason};
 use crate::lists::{self, CATALOGUE, List};
 use crate::rules::{self, Refused, check_rule};
@@ -423,16 +424,28 @@ impl Shield {
     /// Compiles the lists of one kind anew.
     fn compile(&self, trackers: bool) {
         let mut texts = lock(&self.0.work);
+        let kept = self.0.dir.as_ref().map(|dir| dir.join(if trackers { "trackers.compiled" } else { "ads.compiled" }));
         let settings = lock(&self.0.state).settings.clone();
         let used = CATALOGUE
             .iter()
             .filter(|list| list.trackers == trackers && settings.list(list.id).is_some_and(|state| state.enabled));
         let basic = if trackers { BASIC_TRACKERS } else { BASIC_ADS };
         let read = used.filter_map(|list| std::fs::read_to_string(self.path_of(list)?).ok());
-        let (engine, _) = rules::compile(std::iter::once(basic.to_owned()).chain(read), false);
+        let sources: Vec<_> = std::iter::once(basic.to_owned()).chain(read).collect();
+        // The few rules Auren brings are compiled as fast as a file is read.
+        let kept = kept.filter(|_| sources.len() > 1);
+        let known = kept.as_deref().and_then(|path| cache::load(path, &sources));
+        let new = kept.filter(|_| known.is_none());
+        let engine = Arc::new(known.unwrap_or_else(|| rules::compile(sources.iter().cloned(), false).0));
         let engines = &mut texts.engines;
-        *(if trackers { &mut engines.trackers } else { &mut engines.ads }) = Some(Arc::new(engine));
+        *(if trackers { &mut engines.trackers } else { &mut engines.ads }) = Some(engine.clone());
         self.publish_with(&texts.engines);
+        drop(texts);
+        if let Some(path) = new {
+            let _one = lock(&self.0.disk);
+            // Without it the next start only takes longer.
+            cache::keep(&path, &sources, &engine).ok();
+        }
     }
 
     /// Puts the settings as they are now into effect, with the rules there are.
@@ -510,7 +523,7 @@ fn read_settings(dir: &Path) -> (Settings, bool) {
 }
 
 /// Replaces a file in one step, so that a crash leaves either the old one or the new one.
-fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;

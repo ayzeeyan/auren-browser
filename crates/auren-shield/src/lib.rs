@@ -4,6 +4,7 @@
 //! of rules that never changes; `Shield` keeps the settings and puts a new `Filter` in place of the old one
 //! when they change. Matching itself is done by the `adblock` crate.
 
+mod cache;
 mod filter;
 mod lists;
 mod rules;

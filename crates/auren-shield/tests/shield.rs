@@ -285,6 +285,25 @@ fn a_list_is_fetched_checked_kept_and_survives_bad_versions() {
     again.tend();
     assert_eq!(ASKED.lock().unwrap().len(), asked);
 
+    // What was compiled is taken as it is, but not if it is damaged or the list is another.
+    let compiled = dir.join("ads.compiled");
+    let start = |change: &dyn Fn()| {
+        change();
+        let shield = Shield::open(Some(dir.clone()), Some(server));
+        wait(&shield, |s| s.look().ready);
+        shield
+    };
+    wait(&again, |_| compiled.exists());
+    let whole = std::fs::read(&compiled).unwrap();
+    assert!(blocks(&start(&|| ()), "https://ad7.test/x", Kind::Image));
+    assert_eq!(std::fs::read(&compiled).unwrap(), whole);
+    let damaged = start(&|| std::fs::write(&compiled, &whole[..whole.len() - 9]).unwrap());
+    assert!(blocks(&damaged, "https://ad7.test/x", Kind::Image));
+    wait(&damaged, |_| std::fs::read(&compiled).is_ok_and(|now| now == whole));
+    let other = start(&|| std::fs::write(dir.join("easylist.txt"), "[Adblock]\n||other.test^\n").unwrap());
+    assert!(!blocks(&other, "https://ad7.test/x", Kind::Image) && blocks(&other, "https://other.test/", Kind::Image));
+    std::fs::write(dir.join("easylist.txt"), list(200)).unwrap();
+
     // Turned off it blocks nothing, and turning it on again fetches nothing.
     again.set_list("easylist", false);
     wait(&again, |s| !blocks(s, "https://ad7.test/x", Kind::Image));
