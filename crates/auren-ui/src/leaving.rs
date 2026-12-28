@@ -41,6 +41,11 @@ impl Shell {
         false
     }
 
+    /// Whether Auren is only waiting for pages to say where they are.
+    pub(crate) fn is_leaving(&self) -> bool {
+        self.leaving.until.is_some()
+    }
+
     pub(crate) fn scrolled(&mut self, id: TabId, scroll: [i32; 2]) {
         self.keep_view(id, |view| view.scroll = scroll);
         self.leaving.asked.remove(&id);

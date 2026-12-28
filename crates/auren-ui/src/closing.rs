@@ -60,42 +60,85 @@ impl Closing {
     }
 }
 
+/// What the sidebar does once a tab is closed: at once, or when its page has said that nothing typed is lost.
+pub enum After {
+    /// It was closed with the pointer, from here.
+    Pointer(Before),
+    /// It was closed by the keyboard, which goes on to this tab.
+    Key(TabId, Option<TabId>),
+}
+
+/// How the list stood before one of its tabs was closed.
+pub struct Before {
+    id: TabId,
+    here: WorkspaceId,
+    group: Option<GroupId>,
+    place: usize,
+    lines: Vec<Line>,
+    tops: Vec<f32>,
+}
+
+impl After {
+    pub fn settle(self, s: &mut Shell, tx: &mut Tx) {
+        match self {
+            Self::Pointer(before) => before.settle(s),
+            Self::Key(id, next) if s.browser.tab(id).is_none() => {
+                let next = next.unwrap_or(s.browser.active());
+                // The page of a tab that is now the one in use would have it otherwise.
+                s.with_engine(|engine| engine.unfocus());
+                tx.focus_when_shown(format!("tab-{}", next.get()), true);
+            }
+            Self::Key(..) => {}
+        }
+    }
+}
+
 /// Closes a tab whose button, or whose row with the middle button, was pressed.
 pub fn close(s: &mut Shell, id: TabId, tx: &mut Tx) {
     let workspace = s.browser.workspace();
     let (here, rows) = (workspace.id(), workspace.rows());
     let place = rows.iter().position(|row| Line::of(row) == Line::Tab(id));
     let group = s.browser.tab(id).and_then(|tab| tab.group());
-    let lines: Vec<Line> = rows.iter().map(Line::of).collect();
-    let tops = sidebar::tops(s, &rows);
+    let (lines, tops) = (rows.iter().map(Line::of).collect(), sidebar::tops(s, &rows));
     let wing = s.wing;
     s.run(Command::CloseTab(id), tx);
     s.wing = wing;
     s.give_back_caret();
-    let Some(place) = place.filter(|_| s.browser.tab(id).is_none()) else { return };
-    if lines.len() == 1 {
-        // A new tab has taken its place, which nobody means to close.
-        return s.wing.pass(None, place, tops[place]);
-    }
+    let Some(place) = place else { return };
+    let after = After::Pointer(Before { id, here, group, place, lines, tops });
+    if s.care.waits() { s.care.after = Some(after) } else { after.settle(s, tx) }
+}
 
-    if s.closing.workspace.replace(here) != Some(here) {
-        s.closing.holds.clear();
-    }
-    let rows = s.browser.workspace().rows();
-    let now = sidebar::tops(s, &rows);
-    let heir = rows.iter().zip(&now).find_map(|(row, top)| match row {
-        Row::Tab(tab) if (top - tops[place]).abs() < 0.5 && tab.group() == group => Some(tab.id()),
-        _ => None,
-    });
-    if heir.is_none() {
-        let above = lines.get(place + 1).copied();
-        let at = above.map_or(Some(rows.len()), |line| rows.iter().position(|row| Line::of(row) == line));
-        if let Some(at) = at {
-            s.closing.holds.push(Hold { above, height: tops[place + 1] - now[at] });
+impl Before {
+    fn settle(self, s: &mut Shell) {
+        let Self { id, here, group, place, lines, tops } = self;
+        if s.browser.tab(id).is_some() || s.browser.workspace().id() != here {
+            return;
         }
+        if lines.len() == 1 {
+            // A new tab has taken its place, which nobody means to close.
+            return s.wing.pass(None, place, tops[place]);
+        }
+
+        if s.closing.workspace.replace(here) != Some(here) {
+            s.closing.holds.clear();
+        }
+        let rows = s.browser.workspace().rows();
+        let now = sidebar::tops(s, &rows);
+        let heir = rows.iter().zip(&now).find_map(|(row, top)| match row {
+            Row::Tab(tab) if (top - tops[place]).abs() < 0.5 && tab.group() == group => Some(tab.id()),
+            _ => None,
+        });
+        if heir.is_none() {
+            let above = lines.get(place + 1).copied();
+            let at = above.map_or(Some(rows.len()), |line| rows.iter().position(|row| Line::of(row) == line));
+            if let Some(at) = at {
+                s.closing.holds.push(Hold { above, height: tops[place + 1] - now[at] });
+            }
+        }
+        s.wing.pass(heir, place, tops[place]);
+        s.closing.heir = heir;
     }
-    s.wing.pass(heir, place, tops[place]);
-    s.closing.heir = heir;
 }
 
 /// Closes a tab from its own row by the keyboard, which goes on to the row beside it.
@@ -104,12 +147,9 @@ pub fn close_by_key(s: &mut Shell, id: TabId, tx: &mut Tx) {
     if tx.key_repeat() {
         return;
     }
-    let next = beside(s.browser.workspace(), id);
+    let after = After::Key(id, beside(s.browser.workspace(), id));
     s.run(Command::CloseTab(id), tx);
-    let next = next.unwrap_or(s.browser.active());
-    // The page of a tab that is now the one in use would have it otherwise.
-    s.with_engine(|engine| engine.unfocus());
-    tx.focus_when_shown(format!("tab-{}", next.get()), true);
+    if s.care.waits() { s.care.after = Some(after) } else { after.settle(s, tx) }
 }
 
 /// The tab below, or the one above. One of the same group goes first.

@@ -110,6 +110,7 @@ fn closing_a_tab_behind_gives_the_engine_one_order() {
     b.navigate(b.active(), web("https://a.example")).unwrap();
     b.open_tab(web("https://b.example"));
     let (mut rt, log) = with_engine(b);
+    log.borrow_mut().edited = Some(false);
     let t = ids(&rt);
     click(&mut rt, &format!("tab-{}", t[0].get()));
     click(&mut rt, &format!("tab-{}", t[1].get()));
@@ -142,6 +143,7 @@ fn folded() -> (Runtime<Shell>, Vec<TabId>) {
     }
     b.prefs.set_sidebar(SidebarMode::Compact);
     let (mut rt, log) = with_engine(b);
+    log.borrow_mut().edited = Some(false);
     let t = ids(&rt);
     click(&mut rt, &format!("tab-{}", t[0].get()));
     click(&mut rt, &format!("tab-{}", t[5].get()));

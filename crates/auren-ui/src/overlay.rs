@@ -601,7 +601,18 @@ fn confirm_card(command: &Command, s: &Shell, t: &Theme) -> El {
         n => format!("{n} of them may hold something you typed, which would be lost."),
     };
     let (title, body, action) = match command {
-        Command::CloseChosen
+        Command::ClosePeek => (
+            "Close this page?".to_owned(),
+            "It may hold something you typed, which would be lost.".to_owned(),
+            "Close page",
+        ),
+        Command::Unload(_) | Command::PutAway(_) => (
+            "Unload this tab?".to_owned(),
+            "It may hold something you typed, which would be lost. The tab itself stays.".to_owned(),
+            "Unload",
+        ),
+        Command::CloseTab(_)
+        | Command::CloseChosen
         | Command::CloseOthers(_)
         | Command::CloseAfter(_)
         | Command::CloseDuplicates
@@ -641,6 +652,14 @@ fn confirm_card(command: &Command, s: &Shell, t: &Theme) -> El {
             "What you typed into it would be lost. Shield’s change applies the next time the page loads.".to_owned(),
             "Reload",
         ),
+        Command::Quit if s.care.typed > 0 => {
+            let body = match s.care.typed {
+                1 => "A tab may hold something you typed, which would be lost.".to_owned(),
+                n => format!("{n} tabs may hold something you typed, which would be lost."),
+            };
+            let downloads = if s.downloading() { " Files still arriving are cancelled." } else { "" };
+            ("Close Auren?".to_owned(), format!("{body}{downloads}"), "Close Auren")
+        }
         Command::Quit => (
             "Close and cancel downloads?".to_owned(),
             "Files are still arriving. Closing Auren cancels them and removes the unfinished parts.".to_owned(),
@@ -667,7 +686,7 @@ fn confirm_card(command: &Command, s: &Shell, t: &Theme) -> El {
                 .mt(20.0)
                 .gap(8.0)
                 .justify_end()
-                .children((*command == Command::Quit).then(|| {
+                .children((*command == Command::Quit && s.downloading()).then(|| {
                     let see = Command::ShowPage(auren_core::InternalPage::Downloads);
                     button("see-downloads", "See downloads", t.text, see, t)
                 }))

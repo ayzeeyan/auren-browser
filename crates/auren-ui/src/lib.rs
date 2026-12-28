@@ -560,6 +560,15 @@ impl Shell {
         if !matches!(command, Command::SetMuted(..)) {
             self.wing.let_go();
         }
+        // Settled now, since another tab may be in use by the time its page has answered.
+        let command = match command {
+            Command::CloseActiveTab if self.peeking().is_some() => Command::ClosePeek,
+            // A pin is there to stay. Closing it lets its page go.
+            Command::CloseActiveTab if self.browser.active_tab().pinned() => Command::PutAway(self.browser.active()),
+            Command::CloseActiveTab => Command::CloseTab(self.browser.active()),
+            Command::HideSidebar if self.peeking().is_some() && !self.reveal.shown() => Command::ClosePeek,
+            command => command,
+        };
         if self.looks_first(&command, tx) {
             self.overlay = None;
             return;
@@ -608,6 +617,10 @@ impl Shell {
 
     /// Asks before running a command. The keyboard may still be in the page, where Enter would follow a link.
     fn ask(&mut self, command: Command, tx: &mut Tx) {
+        if command == Command::Quit {
+            // Closed from the taskbar, a minimized window would keep the question to itself.
+            self.with_engine(|engine| engine.bring_up());
+        }
         self.overlay = Some(Overlay::Confirm(command));
         self.with_engine(|engine| engine.unfocus());
         tx.motion(motion::SNAP);
@@ -659,13 +672,6 @@ impl Shell {
 
     fn apply(&mut self, command: Command, tx: &mut Tx) {
         let peeking = self.peeking();
-        let command = match command {
-            Command::CloseActiveTab if peeking.is_some() => Command::ClosePeek,
-            // A pin is there to stay. Closing it lets its page go.
-            Command::CloseActiveTab if self.browser.active_tab().pinned() => Command::PutAway(self.browser.active()),
-            Command::HideSidebar if peeking.is_some() && !self.reveal.shown() => Command::ClosePeek,
-            command => command,
-        };
         // Whoever goes elsewhere in the tab is done with looking.
         if matches!(command, Command::Open(_) | Command::ShowPage(_) | Command::FindSetting(_) | Command::PasteAndGo) {
             self.browser.end_peek();
@@ -2864,14 +2870,19 @@ fn on_key(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-/// Closing the window would end downloads, so it asks. Windows shutting down is never held up.
+/// Closing the window would end downloads and lose what was typed, so it asks. Windows shutting down is never held up.
 fn on_quit(s: &mut Shell, reason: QuitReason, tx: &mut Tx) -> QuitResponse {
-    if reason.is_session_end() || !s.downloading() && s.may_leave(tx) {
+    if reason.is_session_end() {
         s.keep();
         return QuitResponse::Quit;
     }
-    if s.downloading() {
-        s.run(Command::Quit, tx);
+    if s.looks_first(&Command::Quit, tx) {
+        s.overlay = None;
+    } else if s.downloading() {
+        s.ask(Command::Quit, tx);
+    } else if s.may_leave(tx) {
+        s.keep();
+        return QuitResponse::Quit;
     }
     QuitResponse::Defer
 }

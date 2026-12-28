@@ -351,6 +351,7 @@ fn pages_load_when_shown_and_close_with_their_tab() {
     let hidden = b.open_tab(web("https://hidden.example"));
     b.select_tab(blank).unwrap();
     let (mut rt, log) = with_engine(b);
+    log.borrow_mut().edited = Some(false);
     let orders = || std::mem::take(&mut log.borrow_mut().orders);
     ctrl(&mut rt, 't');
     assert!(orders().is_empty(), "a tab never shown costs nothing");
@@ -459,6 +460,7 @@ fn a_paused_page_is_unloaded_later_and_loads_again_when_selected() {
 #[test]
 fn going_back_past_an_unload_makes_a_new_page() {
     let (mut rt, log, id) = one_page();
+    log.borrow_mut().edited = Some(false);
     let before = vec!["https://earlier.example/".to_owned()];
     tell(&mut rt, &log, id, EngineEvent::History { back: true, forward: false });
     tell(&mut rt, &log, id, EngineEvent::Trail { before, after: Vec::new() });
@@ -639,6 +641,7 @@ fn arriving(received: u64, state: DownloadState) -> EngineEvent {
 #[test]
 fn quitting_during_a_download_asks_and_otherwise_does_not() {
     let (mut rt, log, id) = one_page();
+    log.borrow_mut().edited = Some(false);
     tell(&mut rt, &log, id, arriving(10, DownloadState::Running));
     rt.update(|s, tx| s.run(Command::Quit, tx));
     rt.frame(FRAME);
@@ -1362,7 +1365,9 @@ fn icons_are_kept_for_open_and_bookmarked_sites_only() {
     rt.frame(FRAME);
     kept.borrow_mut().sort();
     assert_eq!(*kept.borrow(), ["a.example", "b.example"]);
+    log.borrow_mut().edited = Some(false);
     rt.update(move |s: &mut Shell, tx| s.run(Command::CloseTab(last), tx));
+    rt.frame(FRAME);
     rt.update(|s: &mut Shell, tx| s.run(Command::ClearHistory, tx));
     rt.frame(FRAME);
     if rt.find("confirm/ok").is_some() {
@@ -1394,6 +1399,7 @@ fn the_workspace_menu_opens_under_its_row() {
 #[test]
 fn a_link_is_peeked_at_and_leaves_no_trace() {
     let (mut rt, log, ids) = sleek();
+    log.borrow_mut().edited = Some(false);
     let (tab, orders) = (ids[1], || std::mem::take(&mut log.borrow_mut().orders));
     orders();
     tell(&mut rt, &log, tab, EngineEvent::Peek("https://c.example/x".into()));
@@ -1753,6 +1759,7 @@ fn a_tab_that_plays_can_still_be_closed() {
         b
     });
     let ids: Vec<TabId> = rt.state.browser().workspace().tabs().iter().map(|t| t.id()).collect();
+    log.borrow_mut().edited = Some(false);
     let controls = format!("tab-{}/controls", ids[0].get());
     click(&mut rt, &format!("tab-{}", ids[0].get()));
     click(&mut rt, &format!("tab-{}", ids[1].get()));
@@ -1829,6 +1836,7 @@ fn a_press_on_close_or_mute_never_drags_the_tab() {
 #[test]
 fn a_pinned_tab_is_not_lost_by_closing_it() {
     let (mut rt, log, id) = one_page();
+    log.borrow_mut().edited = Some(false);
     drive(&mut rt, Command::SetPinned(id, true));
     tell(&mut rt, &log, id, EngineEvent::Finished);
     log.borrow_mut().orders.clear();
@@ -2259,6 +2267,7 @@ fn quitting_waits_a_moment_for_pages_to_say_where_they_are() {
         b.navigate(secret, web("https://b.example/")).unwrap();
         let shelf = Shelf { log: files.clone(), day: None, trouble: None };
         let mut rt = open_with(Shell::new(b, Some(Box::new(shelf)), Some(Box::new(Fake(log.clone())))), SIZE);
+        log.borrow_mut().edited = Some(false);
         for id in [secret, page] {
             drive(&mut rt, Command::SelectTab(id));
             tell(&mut rt, &log, id, EngineEvent::Finished);

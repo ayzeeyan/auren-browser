@@ -121,6 +121,8 @@ pub struct Log {
     /// The page last given the keyboard back.
     pub caret: Option<TabId>,
     pub orders: Vec<String>,
+    /// What pages say at once when asked if something was typed. They do not answer if this is not set.
+    pub edited: Option<bool>,
     /// The computer's memory, free and in all.
     pub memory: Option<(u64, u64)>,
     pub events: Vec<(TabId, EngineEvent)>,
@@ -201,7 +203,11 @@ impl Engine for Fake {
         self.note(format!("cancel-pick {}", tab.get()));
     }
     fn ask_edited(&mut self, tab: TabId) {
-        self.note(format!("ask-edited {}", tab.get()));
+        let mut log = self.0.borrow_mut();
+        match log.edited {
+            Some(edited) => log.events.push((tab, EngineEvent::Edited(edited))),
+            None => log.orders.push(format!("ask-edited {}", tab.get())),
+        }
     }
     fn count_hidden(&mut self, tab: TabId) {
         self.note(format!("count-hidden {}", tab.get()));
