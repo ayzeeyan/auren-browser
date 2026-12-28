@@ -65,13 +65,17 @@ impl Browser {
         Portable { auren: NAME.to_owned(), version: Portable::VERSION, session: Some(session), ..Portable::default() }
     }
 
-    /// Takes a file in. Settings are replaced; worksets and tabs come beside those there are.
+    /// Takes a file in. Settings are replaced; worksets and tabs come beside those there are. A note that is here stays:
+    /// somebody wrote it, and nothing would bring it back.
     pub fn take_in(&mut self, file: Portable) -> Result<Taken, &'static str> {
         file.check()?;
         let mut taken = Taken::default();
         if let Some(mut preferences) = file.preferences {
             preferences.wallpaper = self.prefs.wallpaper.take();
             preferences.download_folder = self.prefs.download_folder.take();
+            if !self.prefs.notes.trim().is_empty() {
+                preferences.notes = std::mem::take(&mut self.prefs.notes);
+            }
             self.prefs = preferences.repaired();
             taken.settings = true;
         }

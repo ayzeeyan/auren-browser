@@ -34,6 +34,14 @@ fn settings_and_worksets_come_across_without_paths_of_this_pc() {
     assert_eq!(taken, Taken { settings: true, worksets: 1, tabs: 0 });
     assert!(!to.prefs.clock);
     assert_eq!(to.prefs.download_folder.as_deref(), Some("D:/Mine".as_ref()));
+    // A note comes along, but not over one that is here.
+    let mut noted = sample();
+    noted.prefs.notes = "Theirs".into();
+    to.take_in(noted.portable_settings()).unwrap();
+    assert_eq!(to.prefs.notes, "Theirs");
+    to.prefs.notes = "Mine".into();
+    to.take_in(noted.portable_settings()).unwrap();
+    assert_eq!(to.prefs.notes, "Mine");
     // Taken in twice, nothing is doubled.
     assert_eq!(to.take_in(from.portable_settings()).unwrap().worksets, 0);
     assert_eq!(to.check(), Ok(()));
