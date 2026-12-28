@@ -77,57 +77,6 @@ impl Workspace {
         rows
     }
 
-    /// Where a dragged tab lands if it becomes line `row` of the list: its index among the other tabs,
-    /// and its group. Past the last line it leaves its group.
-    pub fn tab_place(&self, id: TabId, row: usize) -> (usize, Option<GroupId>) {
-        let own = self.tabs.iter().find(|tab| tab.id() == id).and_then(|tab| tab.group);
-        let rows: Vec<Row> =
-            self.rows().into_iter().filter(|row| !matches!(row, Row::Tab(tab) if tab.id() == id)).collect();
-        let others: Vec<&Tab> = self.tabs.iter().filter(|tab| tab.id() != id).collect();
-        let past = row > rows.len();
-        let row = row.min(rows.len());
-        let Some(above) = row.checked_sub(1).map(|i| rows[i]) else { return (self.pinned_len(), None) };
-        let first = |g| others.iter().position(|tab| tab.group == Some(g));
-        let end = |g| others.iter().rposition(|tab| tab.group == Some(g)).map(|i| i + 1);
-        match above {
-            // A group of its own has no other tabs, and stays where it is.
-            Row::Group(group) if !group.collapsed || own == Some(group.id) => {
-                let here = self.tabs.iter().position(|tab| tab.id() == id).unwrap_or(0);
-                (first(group.id).unwrap_or(here), Some(group.id))
-            }
-            Row::Group(group) => (end(group.id).unwrap_or(0), None),
-            Row::Tab(tab) => {
-                let index = others.iter().position(|other| other.id() == tab.id()).map_or(0, |i| i + 1);
-                let Some(group) = tab.group else { return (index, None) };
-                let inside = matches!(rows.get(row), Some(Row::Tab(next)) if next.group == Some(group));
-                if inside || (own == Some(group) && !past) {
-                    (index, Some(group))
-                } else {
-                    (end(group).unwrap_or(index), None)
-                }
-            }
-        }
-    }
-
-    /// Where a dragged group starts if its header becomes line `row`, among the tabs not in it.
-    pub fn group_place(&self, id: GroupId, row: usize) -> usize {
-        let own = |row: &Row| match row {
-            Row::Group(group) => group.id == id,
-            Row::Tab(tab) => tab.group == Some(id),
-        };
-        let rows: Vec<Row> = self.rows().into_iter().filter(|row| !own(row)).collect();
-        let others: Vec<&Tab> = self.tabs.iter().filter(|tab| tab.group != Some(id)).collect();
-        let Some(above) = row.min(rows.len()).checked_sub(1).map(|i| rows[i]) else { return self.pinned_len() };
-        let end = |g| others.iter().rposition(|tab| tab.group == Some(g)).map_or(0, |i| i + 1);
-        match above {
-            Row::Group(group) => end(group.id),
-            Row::Tab(tab) => match tab.group {
-                Some(group) => end(group),
-                None => others.iter().position(|other| other.id() == tab.id()).map_or(0, |i| i + 1),
-            },
-        }
-    }
-
     /// What to remember of the tab at `index` once it is closed. Blank and private ones leave nothing.
     pub(crate) fn closing(&self, index: usize) -> Option<Closed> {
         let tab = &self.tabs[index];
@@ -266,36 +215,6 @@ impl Browser {
     pub fn close_group(&mut self, id: GroupId) -> Result<(), NotFound> {
         let w = self.group_workspace(id)?;
         self.close_where(w, |tab, _| tab.group == Some(id));
-        Ok(())
-    }
-
-    /// Moves a tab to `index` among the others of its workspace and into `group`, which has to have
-    /// a tab beside that place.
-    pub fn place_tab(&mut self, id: TabId, index: usize, group: Option<GroupId>) -> Result<(), NotFound> {
-        let (w, from) = self.locate(id)?;
-        let workspace = &mut self.workspaces[w];
-        let mut tab = workspace.tabs.remove(from);
-        tab.group = group;
-        let index = index.clamp(workspace.pinned_len(), workspace.tabs.len());
-        workspace.tabs.insert(index, tab);
-        workspace.settle();
-        Ok(())
-    }
-
-    /// Moves a whole group so that it starts at `index` among the tabs that are not in it. A place
-    /// inside another group becomes the one after it.
-    pub fn move_group(&mut self, id: GroupId, index: usize) -> Result<(), NotFound> {
-        let w = self.group_workspace(id)?;
-        let workspace = &mut self.workspaces[w];
-        let block: Vec<Tab> = workspace.tabs.extract_if(.., |tab| tab.group == Some(id)).collect();
-        let mut index = index.clamp(workspace.pinned_len(), workspace.tabs.len());
-        while index > 0
-            && let (Some(before), Some(after)) = (&workspace.tabs[index - 1].group, workspace.tabs.get(index))
-            && after.group == Some(*before)
-        {
-            index += 1;
-        }
-        workspace.tabs.splice(index..index, block);
         Ok(())
     }
 

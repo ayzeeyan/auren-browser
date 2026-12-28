@@ -334,33 +334,6 @@ impl Browser {
         Ok(())
     }
 
-    /// Moves a tab to `index` in its workspace's list, staying within its own section. Between two
-    /// tabs of a group it joins them.
-    pub fn move_tab(&mut self, id: TabId, index: usize) -> Result<(), NotFound> {
-        let (w, from) = self.locate(id)?;
-        let workspace = &mut self.workspaces[w];
-        let pinned = workspace.pinned_len();
-        let mut tab = workspace.tabs.remove(from);
-        let to = if tab.pinned { index.min(pinned - 1) } else { index.clamp(pinned, workspace.tabs.len()) };
-        tab.group = workspace.group_at(to, tab.group);
-        workspace.tabs.insert(to, tab);
-        workspace.settle();
-        Ok(())
-    }
-
-    /// Moves a tab to the end of another workspace, without following it there.
-    pub fn move_to_workspace(&mut self, id: TabId, target: WorkspaceId) -> Result<(), NotFound> {
-        let (w, index) = self.locate(id)?;
-        let target = self.workspace_index(target).ok_or(NotFound)?;
-        if w != target {
-            let mut tab = self.take_tab(w, index);
-            tab.pinned = false;
-            tab.group = None;
-            self.workspaces[target].tabs.push(tab);
-        }
-        Ok(())
-    }
-
     // Navigation. The content engine does the loading; this records where each tab is.
 
     pub fn navigate(&mut self, id: TabId, location: Location) -> Result<(), NotFound> {

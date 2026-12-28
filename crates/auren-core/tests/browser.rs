@@ -101,7 +101,8 @@ fn stale_ids_are_rejected_without_changing_state() {
     assert_eq!(b.close_after(gone), Err(NotFound));
     assert_eq!(b.duplicate_tab(gone), Err(NotFound));
     assert_eq!(b.set_pinned(gone, true), Err(NotFound));
-    assert_eq!(b.move_tab(gone, 0), Err(NotFound));
+    let end = Place { workspace: b.workspace().id(), section: Section::Loose, before: None };
+    assert_eq!(b.put(&Cargo::Tabs(vec![gone]), end), Err(NotFound));
     assert_eq!(b.split_with(gone), Err(NotFound));
     assert_eq!(b.navigate(gone, web("https://x.example")), Err(NotFound));
     assert_eq!(b.go_back(gone), None);
@@ -150,20 +151,6 @@ fn blank_tabs_are_not_worth_reopening_and_the_list_is_bounded() {
     }
     let reopened = std::iter::from_fn(|| b.reopen_tab()).count();
     assert_eq!(reopened, Browser::MAX_CLOSED);
-}
-
-#[test]
-fn moving_stays_within_the_section() {
-    let (mut b, t) = with_tabs(4);
-    b.set_pinned(t[0], true).unwrap();
-    b.set_pinned(t[1], true).unwrap();
-    b.move_tab(t[3], 0).unwrap();
-    assert_eq!(ids(&b), [t[0], t[1], t[3], t[2]], "an unpinned tab stops below the pinned ones");
-    b.move_tab(t[0], 99).unwrap();
-    assert_eq!(ids(&b), [t[1], t[0], t[3], t[2]], "a pinned tab stays pinned");
-    b.set_pinned(t[1], false).unwrap();
-    assert_eq!(ids(&b), [t[0], t[1], t[3], t[2]]);
-    valid(&b);
 }
 
 #[test]
@@ -278,7 +265,7 @@ fn renaming_reordering_and_moving_tabs_between_workspaces() {
     b.move_workspace(work, 0).unwrap();
     assert_eq!(b.workspaces().iter().map(Workspace::id).collect::<Vec<_>>(), [work, home]);
 
-    b.move_to_workspace(t[0], work).unwrap();
+    b.put(&Cargo::Tabs(vec![t[0]]), Place { workspace: work, section: Section::Loose, before: None }).unwrap();
     assert_eq!(b.workspace().id(), home);
     assert!(b.active_tab().is_blank(), "the emptied workspace gets a new tab");
     assert!(!b.can_reopen(), "a moved tab was not closed");
@@ -351,8 +338,12 @@ fn invariants_hold_under_arbitrary_operations() {
             9 | 10 => drop(b.close_tab(id)),
             11 => drop(b.close_tab(b.active())),
             12 => drop(b.set_pinned(id, n.is_multiple_of(2))),
-            13 => drop(b.move_tab(id, n % 50)),
-            14 => drop(b.move_to_workspace(id, ws)),
+            13 | 14 => {
+                let cargo = if n.is_multiple_of(2) { Cargo::Tabs(vec![id]) } else { Cargo::Group(group) };
+                if let Some(place) = b.workspace().nudge(&cargo, n.is_multiple_of(3)) {
+                    b.put(&cargo, place).unwrap();
+                }
+            }
             15 => drop(b.reopen_tab()),
             16 => drop(b.split_with(id)),
             17 => b.select_relative(n as isize % 9 - 4),
@@ -366,7 +357,11 @@ fn invariants_hold_under_arbitrary_operations() {
             }
             23 | 24 => gone = b.new_group(id).unwrap_or(gone),
             25 => drop(b.set_group(id, some)),
-            26 => drop(b.move_group(group, n % 50)),
+            26 => {
+                let cargo = if n.is_multiple_of(2) { Cargo::Tabs(vec![id]) } else { Cargo::Group(group) };
+                let place = b.workspace().landing(&cargo, n % 50, (n % 13) as f32 / 10.0);
+                b.put(&cargo, place).ok();
+            }
             27 => drop(b.set_collapsed(group, n.is_multiple_of(2))),
             28 if n.is_multiple_of(4) => drop(b.ungroup(group)),
             29 if n.is_multiple_of(4) => drop(b.close_group(group)),
