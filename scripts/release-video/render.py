@@ -17,6 +17,8 @@ sys.path.insert(0, str(ROOT / "brand"))
 sys.dont_write_bytecode = True
 from render import render as drawn  # noqa: E402
 
+import sound  # noqa: E402
+
 OUT = ROOT / "artifacts" / "release-video"
 W, H, FPS = 1920, 1080, 30
 IVORY, ORANGE = (244, 236, 222), (240, 145, 90)
@@ -256,6 +258,7 @@ def main():
     for clip in film.clips.values():
         clip.close()
     print(f"{round(END * FPS)} frames in {time.perf_counter() - begun:.1f} s")
+    sound.add()
     poster(film)
 
 
