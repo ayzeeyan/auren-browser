@@ -1934,10 +1934,15 @@ fn prepare(
         controller.add_GotFocus(
             &FocusChangedEventHandler::create(Box::new(move |_, _| {
                 // Finding text, or a script in the page, must not take the keyboard mid-word.
-                let owner = Some(keyboard.borrow()).filter(|s| s.typing).and_then(|s| s.window);
-                match owner {
-                    Some(window) => input::focus_window(window),
-                    None => focused(),
+                let (typing, window) = Some(keyboard.borrow()).map(|s| (s.typing, s.window)).unwrap_or_default();
+                match window {
+                    Some(window) if typing => input::focus_window(window),
+                    _ => {
+                        focused();
+                        if let Some(window) = window {
+                            input::remind(window);
+                        }
+                    }
                 }
                 Ok(())
             })),

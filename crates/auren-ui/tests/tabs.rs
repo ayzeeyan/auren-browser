@@ -72,7 +72,7 @@ fn a_second_press_never_crosses_the_edge_of_a_group() {
     }
     assert_eq!(ids(&rt), [t[0], t[3]], "nothing else is there to be closed");
     rt.pointer_move(900.0, 400.0);
-    rt.frame(FRAME);
+    moment(&mut rt, 0.3);
     rest(&mut rt);
     let first = row(&rt, t[0]);
     assert!((row(&rt, t[3]) - first - 37.0).abs() < 0.5, "the room goes once the pointer has left");
@@ -284,4 +284,26 @@ fn a_finger_can_close_folded_tabs_too() {
     rt.update(|s: &mut Shell, tx| s.run(Command::NewTab, tx));
     moment(&mut rt, 0.4);
     assert!(rt.find("tab-wing").is_none(), "it goes with the next thing done");
+}
+
+#[test]
+fn the_page_taking_the_keyboard_back_changes_nothing_under_the_pointer() {
+    for fold in [false, true] {
+        let (mut rt, t) = if fold { folded() } else { with_tabs(4) };
+        rt.window_focus(true);
+        point_at(&mut rt, &format!("tab-{}", t[2].get()));
+        let close = |id| if fold { wing(id, "close") } else { close_of(id) };
+        let at = point_at(&mut rt, &close(t[2]));
+        // Rune forgets the pointer with the focus, and is told of it again.
+        for _ in 0..3 {
+            press_at(&mut rt, at);
+            rt.window_focus(false);
+            rt.frame(FRAME);
+            rt.pointer_move(at.0, at.1);
+            moment(&mut rt, 0.3);
+            rt.window_focus(true);
+        }
+        let left = if fold { vec![t[0], t[1], t[5]] } else { vec![t[0], t[1]] };
+        assert_eq!(ids(&rt), left);
+    }
 }

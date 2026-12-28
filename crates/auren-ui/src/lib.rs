@@ -2726,7 +2726,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
         tx.set_full_screen(false);
     }
     changed |= s.step_sidebar(now, tx);
-    changed |= closing::step(s, tx);
+    changed |= closing::step(s, now, tx);
     let escape = s.reveal.shown() || s.peeking().is_some();
     if s.escape != escape {
         s.escape = escape;

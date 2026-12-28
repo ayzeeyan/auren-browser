@@ -18,14 +18,15 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
+    GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
+    TrackMouseEvent, VK_LBUTTON,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DM_POINTERHITTEST, GetCursorPos, GetForegroundWindow, HCURSOR, HTCLIENT, HTTOP, SetCursor, WM_CAPTURECHANGED,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
-    WM_NCDESTROY, WM_NCMOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
-    WM_XBUTTONUP,
+    DM_POINTERHITTEST, GetCursorPos, GetForegroundWindow, HCURSOR, HTCLIENT, HTTOP, PostMessageW, SetCursor,
+    WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_NCMOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK,
+    WM_XBUTTONDOWN, WM_XBUTTONUP, WindowFromPoint,
 };
 use windows::core::Interface;
 
@@ -445,6 +446,28 @@ fn button_or_move(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
 /// Whether a link that asks for a window now was pressed with Shift.
 pub fn shifted() -> bool {
     MOUSE.with_borrow(|mouse| mouse.shifted.is_some_and(|at| at.elapsed() < Duration::from_millis(1500)))
+}
+
+/// Tells Rune once more where the pointer is. It lets go of what lies under the pointer when the window loses the
+/// keyboard to a page, and then waits for a move, which a hand at rest never makes.
+pub fn remind(window: HWND) {
+    let mut point = POINT::default();
+    // SAFETY: `window` is a live window of this thread, and `point` is a local.
+    let here = unsafe {
+        GetCursorPos(&mut point).is_ok()
+            && WindowFromPoint(point) == window
+            && ScreenToClient(window, &mut point).as_bool()
+    };
+    // SAFETY: takes a constant and reads this thread's own state.
+    let pressed = unsafe { GetKeyState(i32::from(VK_LBUTTON.0)) } < 0;
+    if here && !pressed && target_at(point).is_none() {
+        // A move to where it was last is taken for none, so it goes one pixel aside first.
+        for x in [point.x ^ 1, point.x] {
+            let at = LPARAM(((point.y << 16) | (x & 0xFFFF)) as isize);
+            // SAFETY: posts a message this window gets anyway.
+            unsafe { PostMessageW(Some(window), WM_MOUSEMOVE, WPARAM(0), at).ok() };
+        }
+    }
 }
 
 /// Gives the keyboard to Auren's window if a page inside it has it.

@@ -167,7 +167,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .shrink()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .on_hover_change(|s: &mut Shell, over, _: &mut Tx| s.closing.over_list = over)
+        .on_hover_change(|s: &mut Shell, over, tx: &mut Tx| s.closing.list.change(over, tx.clock()))
         .transition(Transition::offset(18.0, 0.0).combined(Transition::opacity()));
     let rows = workspace.rows();
     let tops = tops(s, &rows);
@@ -199,7 +199,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         let track = col().key("selection-track").absolute(0.0, 0.0).w_full().px(inset);
         tabs = tabs.child(track.child(above).child(slab));
     }
-    tabs = tabs.children(s.wing.seat(&rows, &tops).filter(|_| !open));
+    tabs = tabs.children((!open).then(|| s.wing.seats(&tops)).into_iter().flatten());
     for (i, row) in rows.iter().enumerate() {
         let below = tops[i + 1] - tops[i] - ROW_H - ROW_GAP;
         let line = match row {

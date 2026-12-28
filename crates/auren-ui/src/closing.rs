@@ -5,9 +5,10 @@
 //! pointer leaves: a second press must not do another thing than the first.
 
 use auren_core::{GroupId, Row, TabId, Workspace, WorkspaceId};
-use rune::Tx;
+use rune::{Tx, WakeKey};
 
 use crate::command::Command;
+use crate::wing::Contact;
 use crate::{Shell, sidebar};
 
 /// A line of the sidebar's list, whatever its place.
@@ -39,7 +40,7 @@ pub struct Closing {
     holds: Vec<Hold>,
     /// The tab that has come under the pointer, which Rune notices only once nothing moves any more.
     pub heir: Option<TabId>,
-    pub over_list: bool,
+    pub list: Contact,
 }
 
 impl Closing {
@@ -74,7 +75,7 @@ pub fn close(s: &mut Shell, id: TabId, tx: &mut Tx) {
     let Some(place) = place.filter(|_| s.browser.tab(id).is_none()) else { return };
     if lines.len() == 1 {
         // A new tab has taken its place, which nobody means to close.
-        return s.wing.pass(None, tops[place]);
+        return s.wing.pass(None, place, tops[place]);
     }
 
     if s.closing.workspace.replace(here) != Some(here) {
@@ -93,7 +94,7 @@ pub fn close(s: &mut Shell, id: TabId, tx: &mut Tx) {
             s.closing.holds.push(Hold { above, height: tops[place + 1] - now[at] });
         }
     }
-    s.wing.pass(heir, tops[place]);
+    s.wing.pass(heir, place, tops[place]);
     s.closing.heir = heir;
 }
 
@@ -123,11 +124,21 @@ fn beside(workspace: &Workspace, id: TabId) -> Option<TabId> {
 }
 
 /// Lets go of the room kept once the pointer is elsewhere.
-pub fn step(s: &mut Shell, tx: &mut Tx) -> bool {
-    if s.closing.over_list || s.wing.is_out() || (s.closing.holds.is_empty() && s.closing.heir.is_none()) {
-        return false;
+pub fn step(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
+    const TIMER: WakeKey = WakeKey::new(3);
+    let (folded, due) = s.wing.step(now);
+    let there = s.closing.list.holds(now) || s.wing.is_out();
+    match due.into_iter().chain(s.closing.list.due()).filter(|due| *due > now).reduce(f64::max) {
+        Some(due) => tx.wake_at_key(TIMER, due),
+        None => tx.cancel_wake(TIMER),
     }
-    s.closing = Closing::default();
-    tx.animated();
-    true
+    let keeps = !s.closing.holds.is_empty() || s.closing.heir.is_some();
+    if keeps && !there {
+        s.closing = Closing::default();
+    }
+    if folded || (keeps && !there) {
+        tx.animated();
+        return true;
+    }
+    false
 }

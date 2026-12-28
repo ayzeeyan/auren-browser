@@ -20,11 +20,11 @@ use crate::widgets::overlay;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wing {
     pub tab: Option<TabId>,
-    /// Where in the list the last tab closed was, if none took its place. The wing stays there with
-    /// nothing to press, so that one press too many does not land on the page.
-    spent: Option<f32>,
-    over_icon: bool,
-    over_wing: bool,
+    /// The line of the list where the last tab closed was and how far down that is, if none took its place. The
+    /// wing stays there with nothing to press, so that one press too many does not land on the page.
+    spent: Option<(usize, f32)>,
+    icon: Contact,
+    wing: Contact,
     named: bool,
     /// The keyboard is on the icon.
     by_key: bool,
@@ -32,11 +32,39 @@ pub struct Wing {
     by_touch: bool,
 }
 
-/// How long the pointer may be on neither, on its way from one to the other.
-const BRIDGE: Duration = Duration::from_millis(180);
+/// Whether the pointer is on something. It counts as there for a moment longer: on its way from an icon to its wing
+/// it is on neither, and when a page is given the keyboard back Rune takes it for gone.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Contact {
+    #[default]
+    None,
+    On,
+    Left(f64),
+}
+
+impl Contact {
+    const LINGER: f64 = 0.18;
+
+    pub fn change(&mut self, over: bool, now: f64) {
+        *self = if over { Self::On } else { Self::Left(now + Self::LINGER) };
+    }
+
+    pub fn holds(self, now: f64) -> bool {
+        self == Self::On || self.due().is_some_and(|due| now < due)
+    }
+
+    /// When it stops holding, unless the pointer comes back.
+    pub fn due(self) -> Option<f64> {
+        if let Self::Left(due) = self { Some(due) } else { None }
+    }
+}
+
 /// How long it rests before the name comes. After that, names follow it from icon to icon.
 const REST: Duration = Duration::from_millis(350);
-const SEAT: &str = "wing-seat";
+
+fn seat(line: usize) -> String {
+    format!("wing-seat-{line}")
+}
 
 /// Gives an icon of the folded sidebar its wing.
 pub fn spread(icon: El, id: TabId) -> El {
@@ -47,13 +75,11 @@ pub fn spread(icon: El, id: TabId) -> El {
             s.wing.tapped(id);
         }
     })
-    .hover_delays(Duration::ZERO, BRIDGE)
-    .on_hover_change(move |s: &mut Shell, over, _: &mut Tx| {
+    .on_hover_change(move |s: &mut Shell, over, tx: &mut Tx| {
         if over {
-            s.wing = Wing { tab: Some(id), over_icon: true, named: s.wing.named, ..Wing::default() };
+            s.wing = Wing { tab: Some(id), icon: Contact::On, named: s.wing.named, ..Wing::default() };
         } else if s.wing.tab == Some(id) {
-            s.wing.over_icon = false;
-            s.wing.settle();
+            s.wing.icon.change(false, tx.clock());
         }
     })
     .on_focus_change(move |s: &mut Shell, on, tx: &mut Tx| {
@@ -61,7 +87,6 @@ pub fn spread(icon: El, id: TabId) -> El {
             s.wing = Wing { tab: Some(id), named: true, by_key: true, ..Wing::default() };
         } else if s.wing.tab == Some(id) {
             s.wing.by_key = false;
-            s.wing.settle();
         }
     })
     .child(rested.on_hover_change(|s: &mut Shell, over, _: &mut Tx| s.wing.named |= over))
@@ -78,29 +103,39 @@ impl Wing {
 
     /// Something else was pressed.
     pub fn let_go(&mut self) {
-        self.by_touch = false;
-        self.settle();
-    }
-
-    /// Goes on to the tab that came to where the closed one was, `top` down the list.
-    pub fn pass(&mut self, heir: Option<TabId>, top: f32) {
-        // Beside an icon that is gone, the next one calls its own wing.
-        let kept = Self { tab: heir, spent: heir.is_none().then_some(top), over_icon: false, ..*self };
-        *self = if self.over_wing || (self.by_touch && heir.is_some()) { kept } else { Self::default() };
-    }
-
-    /// Where in the list it hangs. Icons slide when one is closed, and a wing that slid along would leave
-    /// the pointer over the page meanwhile.
-    pub fn seat(&self, rows: &[Row], tops: &[f32]) -> Option<El> {
-        let of = |id| rows.iter().position(|row| matches!(row, Row::Tab(tab) if tab.id() == id));
-        let top = self.tab.and_then(of).map(|at| tops[at]).or(self.spent)?;
-        Some(el().key(SEAT).absolute(0.0, top).w_full().h(ROW_H).inert())
-    }
-
-    fn settle(&mut self) {
-        if !self.over_icon && !self.over_wing && !self.by_key && !self.by_touch {
+        if self.by_touch {
             *self = Self::default();
         }
+    }
+
+    /// Goes on to the tab that came to where the closed one was, on line `at` and `top` down the list.
+    pub fn pass(&mut self, heir: Option<TabId>, at: usize, top: f32) {
+        // Beside an icon that is gone, the next one calls its own wing.
+        let kept = Self { tab: heir, spent: heir.is_none().then_some((at, top)), icon: Contact::None, ..*self };
+        *self = if self.wing != Contact::None || (self.by_touch && heir.is_some()) { kept } else { Self::default() };
+    }
+
+    /// Where in the list wings hang: one place for each line, whatever tab is on it. Icons slide when one is
+    /// closed, and a wing that slid along would leave the pointer over the page meanwhile.
+    pub fn seats(&self, tops: &[f32]) -> impl Iterator<Item = El> {
+        let spent = self.spent;
+        tops.iter().copied().enumerate().map(move |(i, top)| {
+            let top = spent.filter(|(at, _)| *at == i).map_or(top, |(_, top)| top);
+            el().key(seat(i)).absolute(0.0, top).w_full().h(ROW_H).inert()
+        })
+    }
+
+    /// Folds it away once nothing holds it. Returns whether it did, and when to look again.
+    pub fn step(&mut self, now: f64) -> (bool, Option<f64>) {
+        let held = self.icon.holds(now) || self.wing.holds(now) || self.by_key || self.by_touch;
+        if held || !self.is_out() {
+            return (
+                false,
+                self.icon.due().into_iter().chain(self.wing.due()).filter(|due| *due > now).reduce(f64::max),
+            );
+        }
+        *self = Self::default();
+        (true, None)
     }
 }
 
@@ -108,14 +143,16 @@ impl Wing {
 pub fn view(s: &Shell, keyboard: bool, t: &Theme) -> Vec<El> {
     let compact = s.browser.prefs.sidebar() == SidebarMode::Compact && s.overlay.is_none() && s.tab_drag.is_none();
     // The icon keeps its focus while the page has the keyboard.
-    let pointed = s.wing.over_icon || s.wing.over_wing || s.wing.by_touch;
+    let pointed = s.wing.icon != Contact::None || s.wing.wing != Contact::None || s.wing.by_touch;
     let compact = compact && (pointed || keyboard);
-    if s.wing.spent.is_some() && compact {
+    if let Some((at, _)) = s.wing.spent.filter(|_| compact) {
         let still = el().size(TARGET, TARGET).center().child(glyph(Glyph::Close, t.muted)).opacity(0.35);
-        return vec![attached(still, "Closed".to_owned(), SEAT.to_owned(), t)];
+        return vec![attached(still, "Closed".to_owned(), seat(at), t)];
     }
     let Some(tab) = s.wing.tab.filter(|_| compact).and_then(|id| s.browser.tab(id)) else { return Vec::new() };
-    let icon = if tab.pinned() { format!("tab-{}", tab.id().get()) } else { SEAT.to_owned() };
+    let own = |row: &Row| matches!(row, Row::Tab(other) if other.id() == tab.id());
+    let line = s.browser.workspace().rows().iter().position(own);
+    let icon = line.map_or_else(|| format!("tab-{}", tab.id().get()), seat);
     let actions: Vec<El> = close_button(tab, s, t).into_iter().chain(sound_button(tab, s, t)).collect();
     let bare = actions.is_empty();
     let mut parts = Vec::new();
@@ -134,10 +171,7 @@ pub fn view(s: &Shell, keyboard: bool, t: &Theme) -> Vec<El> {
 /// The wing itself. It touches the icon, so that nothing lies between the two.
 fn attached(inside: El, label: String, to: String, t: &Theme) -> El {
     let place = el().key("tab-wing").role("group").label(label).pl(2.0);
-    let place = place.hover_delays(Duration::ZERO, BRIDGE).on_hover_change(|s: &mut Shell, over, _: &mut Tx| {
-        s.wing.over_wing = over;
-        s.wing.settle();
-    });
+    let place = place.on_hover_change(|s: &mut Shell, over, tx: &mut Tx| s.wing.wing.change(over, tx.clock()));
     place.child(overlay(t).radius(10.0).padding(3.0).child(inside)).anchored(to, Side::Right, Align::Center, 0.0)
 }
 
