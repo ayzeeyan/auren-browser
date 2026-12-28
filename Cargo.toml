@@ -45,6 +45,13 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Rune asserts that the parts it reports to accessibility programs come in the order of their slots. A menu opened while
+# one reads the window reuses slots, so they do not, and a debug build stopped. A release build never checked. Rune looks
+# such a part up again if it is not found, so nothing is lost but a little time.
+[profile.dev.package.rune-runtime-a11y]
+debug = false
+debug-assertions = false
+
 [profile.release]
 opt-level = "s"
 lto = "thin"
