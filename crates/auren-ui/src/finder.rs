@@ -259,6 +259,7 @@ fn palette_offers(query: &str, undo: Option<&str>, browser: &Browser) -> Vec<Off
         all.push(offer(Glyph::Page, "Print", "", Command::Print));
         all.push(offer(Glyph::Page, "Copy address", "", Command::CopyAddress(active)));
         if !site(browser.active_tab().location().url()).is_empty() {
+            all.push(offer(Glyph::Lock, "About this site", "Permissions, sound, zoom", Command::ShowSite));
             all.push(offer(Glyph::Shield, "Shield for this site", "", Command::ShowShield));
             all.push(offer(Glyph::ShieldOff, "Fix this site", "Pauses Shield and reloads", Command::FixSite(true)));
             all.push(offer(Glyph::Lock, "Clear this site’s data", "", Command::ClearThisSite));

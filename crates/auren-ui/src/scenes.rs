@@ -132,6 +132,15 @@ pub const SCENES: &[Scene] = &[
         shielded(s);
         s.overlay = Some(crate::Overlay::Shield([20.0, 84.0]));
     }),
+    ("site", |s| {
+        shielded(s);
+        playing(s);
+        use crate::{Grant, Permission};
+        let grant = |origin: &str, permission, allowed| Grant { origin: origin.to_owned(), permission, allowed };
+        let here = s.browser.active_tab().location().url().to_owned();
+        s.grants = Some(vec![grant(&here, Permission::Camera, true), grant(&here, Permission::Notifications, false)]);
+        s.overlay = Some(crate::Overlay::Site([20.0, 84.0]));
+    }),
     ("shield-settings", |s| {
         shielded(s);
         s.show_page(InternalPage::Shield);

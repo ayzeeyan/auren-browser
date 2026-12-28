@@ -12,6 +12,7 @@ pub enum Glyph {
     Forward,
     Reload,
     Plus,
+    Minus,
     Close,
     Page,
     Globe,
@@ -96,6 +97,7 @@ impl Glyph {
             Self::Forward => &["M3.1 8 H12.6", "M8.7 4.1 L12.6 8 L8.7 11.9"],
             Self::Reload => &["M12.6 6.2 A5 5 0 1 0 13 8.6", "M13 3.4 V6.4 H10"],
             Self::Plus => &["M8 3.5 V12.5", "M3.5 8 H12.5"],
+            Self::Minus => &["M3.5 8 H12.5"],
             Self::Close => &["M4.75 4.75 L11.25 11.25", "M11.25 4.75 L4.75 11.25"],
             Self::Page => &["M3 12.5 C4.8 6.8 6.2 3.75 8 3.75 C9.8 3.75 11.2 6.8 13 12.5"],
             Self::Globe => &[

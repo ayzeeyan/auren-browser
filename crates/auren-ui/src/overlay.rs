@@ -1,17 +1,15 @@
 //! What floats above the window: the finder, menus and confirmations. One at a time.
 
-use auren_core::{
-    Browser, Cargo, GroupId, InternalPage, Material, Place, Section, SidebarMode, Tab, TabId, Workspace, WorkspaceId,
-};
+use auren_core::{Browser, Cargo, GroupId, Material, Place, Section, SidebarMode, Tab, TabId, Workspace, WorkspaceId};
 use rune::{Align, ChromeInsets, El, ScrollSpec, Side, TextEdit, Tx, col, el, row, text};
 
-use crate::command::{Command, ZoomStep};
+use crate::command::Command;
 use crate::finder::{Finder, FinderMode};
 use crate::glyph::{Glyph, glyph};
 use crate::keymap::shown;
-use crate::theme::{BODY, GUTTER, HEADING, INPUT, LABEL, RADIUS, SMALL, STRONG, TOOLBAR_H, Theme};
+use crate::theme::{BODY, GUTTER, HEADING, INPUT, LABEL, RADIUS, SMALL, TOOLBAR_H, Theme};
 use crate::widgets::{button, field, hairline, keys, overlay, row_button, runs};
-use crate::{Shell, favourites, shield, sidebar, toolbar};
+use crate::{Shell, favourites, shield, sidebar, site_panel, toolbar};
 use auren_core::{clean_link, site};
 
 pub enum Overlay {
@@ -21,6 +19,8 @@ pub enum Overlay {
     Confirm(Command),
     /// What Shield did on the page, opening here.
     Shield([f32; 2]),
+    /// All that holds for the site of the page being shown, opening here.
+    Site([f32; 2]),
 }
 
 pub struct Menu {
@@ -45,8 +45,6 @@ pub enum MenuKind {
     Workspaces,
     /// One of the favourites on a new tab, by its place.
     Favourite(usize),
-    /// The site of the page being shown.
-    Site,
 }
 
 pub struct MenuItem {
@@ -101,7 +99,6 @@ impl Menu {
             MenuKind::Group(id) => group_items(id, b),
             MenuKind::Workspaces => workspace_items(b),
             MenuKind::Favourite(at) => favourite_items(at, b),
-            MenuKind::Site => site_items(b),
         }
     }
 
@@ -284,24 +281,6 @@ fn awake_item(tab: &Tab, b: &Browser) -> Option<MenuItem> {
     Some(item)
 }
 
-fn site_items(b: &Browser) -> Vec<MenuItem> {
-    let tab = b.active_tab();
-    let id = tab.id();
-    let mut items = vec![MenuItem::new("Copy address", Command::CopyAddress(id)).divided()];
-    items.extend(clean_item(id, tab.location().url()));
-    if tab.view.zoom != 100 {
-        items.push(MenuItem::new(format!("Zoom {}%. Reset", tab.view.zoom), Command::Zoom(ZoomStep::Reset)));
-    }
-    items.extend(awake_item(tab, b));
-    items.push(MenuItem::new("Site permissions", Command::ShowPage(InternalPage::Permissions)));
-    if tab.location().url().starts_with("http") {
-        let mut clear = MenuItem::new("Clear this site’s data", Command::ClearThisSite).divided();
-        clear.danger = true;
-        items.push(clear);
-    }
-    items
-}
-
 fn workspace_items(b: &Browser) -> Vec<MenuItem> {
     let current = b.workspace();
     let id = current.id();
@@ -386,6 +365,7 @@ pub fn view(s: &Shell, sidebar_w: f32, height: f32, insets: ChromeInsets, t: &Th
         }
         Overlay::Menu(menu) => layer().key("menu-layer").child(menu_card(menu, height, &s.browser, t)),
         Overlay::Shield(at) => layer().key("shield-layer").children(shield::panel(s, *at, height, insets, t)),
+        Overlay::Site(at) => layer().key("site-layer").child(site_panel::panel(s, *at, height, t)),
         Overlay::Confirm(command) => {
             layer().key("confirm-layer").fill(t.scrim).center().child(confirm_card(command, s, t))
         }
@@ -534,7 +514,6 @@ fn switch_row(tab: &Tab, s: &Shell, i: usize, chosen: bool, t: &Theme) -> El {
 
 const ROW: f32 = 34.0;
 const MENU_ROW: f32 = 30.0;
-const SITE_H: f32 = 48.0;
 const SWATCH_ROW: f32 = 32.0;
 
 fn menu_card(menu: &Menu, height: f32, b: &Browser, t: &Theme) -> El {
@@ -543,14 +522,12 @@ fn menu_card(menu: &Menu, height: f32, b: &Browser, t: &Theme) -> El {
     let swatches = items.iter().filter(|item| item.swatch).count();
     let lines = (items.len() - swatches) as f32 * MENU_ROW + if swatches > 0 { SWATCH_ROW } else { 0.0 };
     let tall = lines + items.iter().filter(|item| item.divided).count() as f32 * 9.0 + 12.0;
-    let tall = if menu.kind == MenuKind::Site { tall + SITE_H } else { tall };
     let top = menu.at[1].min(height - tall - 10.0).max(6.0);
     let label = match menu.kind {
         MenuKind::Tab(_) => "Tab",
         MenuKind::Group(_) => "Group",
         MenuKind::Workspaces => "Workspaces",
         MenuKind::Favourite(_) => "Favourite",
-        MenuKind::Site => "About this site",
     };
     let card = overlay(t)
         .key("menu")
@@ -565,25 +542,6 @@ fn menu_card(menu: &Menu, height: f32, b: &Browser, t: &Theme) -> El {
     let card = match menu.kind {
         MenuKind::Tab(id) if menu.beside => card.anchored(format!("tab-{}", id.get()), Side::Bottom, Align::Start, 2.0),
         _ => card.anchored_rect([menu.at[0], top, 0.0, 0.0], Side::Bottom, Align::Start, 2.0),
-    };
-    let card = if menu.kind == MenuKind::Site {
-        let tab = b.active_tab();
-        let here = site(tab.location().url());
-        let name = if here.is_empty() { "A file on this PC" } else { here };
-        let known = if here.is_empty() { "It was not loaded from the internet." } else { toolbar::said(tab.trust()) };
-        card.child(
-            col()
-                .key("site-about")
-                .w_full()
-                .shrink_by(0.0)
-                .h(SITE_H)
-                .px(10.0)
-                .justify_center()
-                .child(text(name.to_owned()).font(STRONG).color(t.text).truncate())
-                .child(text(known).font(SMALL).color(t.muted)),
-        )
-    } else {
-        card
     };
     let mut colours = Vec::new();
     items.into_iter().enumerate().fold(card, |mut card, (i, item)| {

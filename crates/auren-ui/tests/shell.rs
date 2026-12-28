@@ -1210,6 +1210,44 @@ fn the_address_offers_its_site_and_a_bookmark() {
 }
 
 #[test]
+fn one_panel_holds_all_there_is_to_set_about_a_site() {
+    let (mut rt, log, id, shield) = shielded();
+    click(&mut rt, "site");
+    assert_eq!(count(&log, "list-grants"), 1, "asked anew, for the site itself may have asked since");
+    let grant = |origin: &str, allowed| Grant { origin: origin.into(), permission: Permission::Camera, allowed };
+    let grants = vec![grant("https://b.example", false), grant("https://a.example", true)];
+    tell(&mut rt, &log, id, EngineEvent::Grants(grants));
+    click(&mut rt, "Camera");
+    assert_eq!(count(&log, "grant https://a.example Camera Some(false)"), 1);
+    assert!(rt.find("site-grant-1").is_none(), "another site is not shown");
+    click(&mut rt, "zoom-in");
+    assert_eq!(rt.state.browser().tab(id).unwrap().view.zoom, 110);
+    click(&mut rt, "zoom-reset");
+    click(&mut rt, "Sound in this tab");
+    assert_eq!(count(&log, &format!("mute {} true", id.get())), 1);
+    click(&mut rt, "Keep this site awake");
+    assert!(rt.state.browser().library.is_awake("a.example"));
+    click(&mut rt, "Shield on this site");
+    assert!(shield.look().settings.sites.contains("a.example"));
+    assert!(rt.find("shield-stale").is_some() && rt.find("site-panel").is_some());
+    click(&mut rt, "clear-site");
+    assert!(rt.find("confirm").is_some() && rt.find("site-panel").is_none());
+}
+
+#[test]
+fn a_private_tabs_site_panel_writes_nothing_down() {
+    let (mut rt, log, _) = one_page();
+    drive(&mut rt, Command::NewPrivateTab);
+    drive(&mut rt, Command::Open(web("https://a.example/")));
+    let id = rt.state.browser().active();
+    let grant = Grant { origin: "https://a.example".into(), permission: Permission::Camera, allowed: true };
+    drive(&mut rt, Command::ShowSite);
+    tell(&mut rt, &log, id, EngineEvent::Grants(vec![grant]));
+    assert!(rt.find("site-permissions").is_some() && rt.find("Camera").is_none());
+    assert!(rt.find("Keep this site awake").is_none());
+}
+
+#[test]
 fn an_open_sidebar_has_its_tools_at_its_foot() {
     let mut rt = open(SIZE);
     for (key, page) in [

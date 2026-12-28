@@ -19,6 +19,7 @@ mod seek;
 mod shield;
 mod sidebar;
 mod sight;
+mod site_panel;
 mod stage;
 mod theme;
 mod toolbar;
@@ -558,9 +559,21 @@ impl Shell {
         if self.asks(&command) {
             return self.ask(command, tx);
         }
-        // What is set in Shield's panel shows in the panel.
-        let stays = matches!(command, Command::SetShieldHere(_) | Command::GetShieldLists | Command::SetShieldLevel(_))
-            && matches!(self.overlay, Some(Overlay::Shield(_)));
+        // What is set in a panel shows in the panel.
+        let stays = match self.overlay {
+            Some(Overlay::Shield(_)) => {
+                matches!(command, Command::SetShieldHere(_) | Command::GetShieldLists | Command::SetShieldLevel(_))
+            }
+            Some(Overlay::Site(_)) => matches!(
+                command,
+                Command::SetShieldHere(_)
+                    | Command::Zoom(_)
+                    | Command::SetMuted(..)
+                    | Command::SetAwake(..)
+                    | Command::SetGrant(..)
+            ),
+            _ => false,
+        };
         if !stays {
             self.overlay = None;
         }
@@ -1376,8 +1389,9 @@ impl Shell {
             }
             Command::HideSidebar => self.hide_sidebar(tx),
             Command::ShowSite if b.active_tab().location().is_web() => {
-                let at = self.under_address();
-                self.open_menu(MenuKind::Site, at, tx);
+                self.overlay = Some(Overlay::Site(self.under_address()));
+                self.with_engine(|engine| engine.list_grants());
+                tx.motion(motion::SNAP);
             }
             Command::ShowSite => {}
             Command::SetDwell(dwell) => b.prefs.sidebar_dwell = dwell,
