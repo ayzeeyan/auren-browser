@@ -292,6 +292,23 @@ fn compact_offers_the_workspaces_beside_the_rail() {
 }
 
 #[test]
+fn the_first_tab_is_pinned_where_new_tab_was() {
+    let (mut rt, t) = with_tabs(3);
+    let height = rt.find(&tab(t[0])).unwrap().1;
+    carry(&mut rt, &tab(t[1]), &tab(t[0]), 9.0);
+    assert_eq!(rt.find(&tab(t[0])).unwrap().1, height, "the list stays where it is");
+    over(&mut rt, "carry-pin", 0.0);
+    let_go(&mut rt, "carry-pin", 0.0);
+    assert_eq!(order(&rt, &t), "1 | 0 2");
+    // Beside a pinned one there is a place already, and a group cannot be pinned.
+    carry(&mut rt, &tab(t[2]), &tab(t[0]), 9.0);
+    assert!(rt.find("carry-pin").is_none() && rt.find("New tab").is_some());
+    plain(&mut rt, Key::Escape);
+    rt.pointer_up(60.0, 300.0);
+    rest(&mut rt);
+}
+
+#[test]
 fn a_move_is_taken_back_whole_whoever_asked_for_it() {
     let (mut rt, t) = with_tabs(5);
     let home = rt.state.browser().workspace().id();

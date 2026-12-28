@@ -243,6 +243,22 @@ pub fn beside_rail(s: &Shell, t: &Theme) -> Option<El> {
     ))
 }
 
+/// The place to pin the first tab, where there is no pinned one to put it beside.
+pub fn pin(s: &Shell, open: bool, t: &Theme) -> Option<El> {
+    let tabs = matches!(s.carry.cargo, Some(Cargo::Tabs(_)));
+    if !tabs {
+        return None;
+    }
+    let end = |s: &Shell, _: &Cargo, _| Place { workspace: s.here().id(), section: Section::Pinned, before: None };
+    let lit = s.carry.aim.is_some_and(|aim| aim.section == Section::Pinned);
+    let place = row().key("carry-pin").w_full().h(ROW_H).px(10.0).gap(10.0).center_y().radius(RADIUS).shrink_by(0.0);
+    let place =
+        if lit { place.fill(t.accent.alpha(0.14)).border(1.0, t.accent) } else { place.border(1.0, t.hairline) };
+    let place = place.child(glyph(Glyph::Pin, if lit { t.accent } else { t.muted }));
+    let place = place.children(open.then(|| text("Pin").font(LABEL).color(t.text)));
+    Some(place.child(target("carry-tiles", |cargo| matches!(cargo, Cargo::Tabs(_)), end).h_full()))
+}
+
 /// The workspace the sidebar shows: the one in use, or another that something is carried to.
 fn here<'a>(b: &'a Browser, carry: &Carry) -> &'a Workspace {
     let visits = |w: &&Workspace| carry.visits == Some(w.id());

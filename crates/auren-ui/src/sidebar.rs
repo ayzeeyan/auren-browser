@@ -205,6 +205,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
     // Nothing above the list moves while another workspace is looked at, or the pointer would be over something else.
     let room = tile_room(b.workspace(), open);
     let pins = tiles(s, workspace, open, t).filter(|_| room > 0.0);
+    let first = if pins.is_none() { carry::pin(s, open, t) } else { None };
     let away = workspace.id() != b.workspace().id();
     let pins = if away && room > 0.0 {
         Some(el().key("pins").w_full().h(room).shrink_by(0.0).clip_soft(0.0).children(pins))
@@ -228,7 +229,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .children(holds_address.then(|| row().w_full().pb(8.0).child(toolbar::address(s, t))))
         .children(pins)
         .child(switch)
-        .child(command_row("New tab", Glyph::Plus, Command::NewTab, open, t).mb(ROW_GAP))
+        .child(first.unwrap_or_else(|| command_row("New tab", Glyph::Plus, Command::NewTab, open, t)).mb(ROW_GAP))
         .child(tabs)
         .child(carry::below_list())
         .child(if open { utilities(s, t) } else { command_row("Settings", Glyph::Gear, SETTINGS, open, t) })
