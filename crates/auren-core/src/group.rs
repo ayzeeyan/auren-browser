@@ -1,7 +1,7 @@
 //! Tab groups: named, coloured runs of neighbouring tabs that can fold away.
 
 use crate::browser::{Closed, clean_name};
-use crate::{Browser, NotFound, Tab, TabId, Workspace};
+use crate::{Browser, NotFound, Tab, TabId, Workspace, site};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GroupId(pub(crate) u64);
@@ -142,6 +142,9 @@ impl Workspace {
     }
 }
 
+/// How many tabs of one site are worth a group.
+const RELATED: usize = 3;
+
 impl Browser {
     /// Starts a group with one tab in it.
     pub fn new_group(&mut self, tab: TabId) -> Result<GroupId, NotFound> {
@@ -188,6 +191,43 @@ impl Browser {
         workspace.tabs.insert(index, tab);
         workspace.settle();
         Ok(())
+    }
+
+    /// Loose tabs of the active workspace that are of one site, by its name: `RELATED` or more, or any that belong
+    /// in a group already named so. Tabs someone put somewhere are not among them, nor those open twice.
+    pub fn related(&self) -> Vec<(String, Vec<TabId>)> {
+        let workspace = self.workspace();
+        let twice = self.duplicates();
+        let mut sites: Vec<(String, Vec<TabId>)> = Vec::new();
+        for tab in &workspace.tabs {
+            let put = tab.pinned() || tab.private() || tab.group.is_some();
+            let beside = workspace.split().is_some_and(|split| split.contains(tab.id()));
+            let here = site(tab.location().url());
+            let here = here.strip_prefix("www.").unwrap_or(here);
+            if put || beside || here.is_empty() || !tab.location().is_web() || twice.contains(&tab.id()) {
+                continue;
+            }
+            match sites.iter_mut().find(|(name, _)| name == here) {
+                Some((_, tabs)) => tabs.push(tab.id()),
+                None => sites.push((here.to_owned(), vec![tab.id()])),
+            }
+        }
+        sites.retain(|(name, tabs)| tabs.len() >= RELATED || workspace.groups.iter().any(|group| group.name == *name));
+        sites
+    }
+
+    /// Puts tabs of the active workspace into the group of that name, which is started if there is none.
+    pub fn gather(&mut self, name: &str, tabs: &[TabId]) {
+        let mut group = self.workspace().groups.iter().find(|group| group.name == name).map(|group| group.id);
+        for &tab in tabs {
+            match group {
+                Some(id) => drop(self.set_group(tab, Some(id))),
+                None => {
+                    group = self.new_group(tab).ok();
+                    group.map(|id| self.rename_group(id, name));
+                }
+            }
+        }
     }
 
     /// Renames a group. A blank name is ignored.

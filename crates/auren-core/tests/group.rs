@@ -139,3 +139,34 @@ fn a_tab_goes_back_to_its_group_wherever_that_is_now() {
     b.reopen_tab().unwrap();
     assert!(titles(&b).ends_with("[New group] 0 2 [G] 1 3 4"), "{}", titles(&b));
 }
+
+#[test]
+fn tabs_of_one_site_are_gathered_and_let_go_again() {
+    let mut b = Browser::default();
+    let urls = ["https://a.example/1", "https://b.example/", "https://www.a.example/2", "https://a.example/3"];
+    let tabs: Vec<TabId> = urls.iter().map(|url| b.open_tab(Location::Web((*url).to_owned()))).collect();
+    let again = b.open_tab(Location::Web(urls[0].to_owned()));
+    b.select_tab(tabs[1]).unwrap();
+    assert_eq!(b.duplicates(), [again]);
+    assert_eq!(b.related(), [("a.example".to_owned(), vec![tabs[0], tabs[2], tabs[3]])], "not one that is open twice");
+    b.close_tab(again).unwrap();
+    let was = b.arrangement();
+    b.gather("a.example", &[tabs[0], tabs[2], tabs[3]]);
+    assert_eq!(list(&b, &tabs), "- [a.example] 0 2 3 1");
+    assert!(b.related().is_empty());
+    b.rearrange(was);
+    b.undo_close(1);
+    assert_eq!(list(&b, &tabs), "- 0 1 2 3 -", "both steps are taken back");
+}
+
+#[test]
+fn a_tab_is_gathered_into_the_group_its_site_has() {
+    let mut b = Browser::default();
+    let tabs = [1, 2].map(|i| b.open_tab(Location::Web(format!("https://a.example/{i}"))));
+    assert!(b.related().is_empty(), "two are not worth a group");
+    b.gather("a.example", &tabs[..1]);
+    assert_eq!(b.related(), [("a.example".to_owned(), vec![tabs[1]])]);
+    b.gather("a.example", &tabs[1..]);
+    assert_eq!(list(&b, &tabs), "- [a.example] 0 1");
+    assert_eq!(b.workspace().groups().len(), 1);
+}
