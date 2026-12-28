@@ -1,5 +1,6 @@
 //! Auren's native interface: draws [`auren_core::Browser`] with Rune and turns input into commands.
 
+mod closing;
 mod command;
 mod engine;
 mod find;
@@ -249,6 +250,7 @@ pub struct Shell {
     /// What the history and bookmarks pages are filtered by.
     filter: TextEdit,
     tab_drag: Option<TabDrag>,
+    closing: closing::Closing,
     clock: String,
     clock_due: f64,
     engine: Option<Box<dyn Engine>>,
@@ -2727,6 +2729,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
         tx.set_full_screen(false);
     }
     changed |= s.step_sidebar(now, tx);
+    changed |= closing::step(s, tx);
     let escape = s.reveal.shown() || s.peeking().is_some();
     if s.escape != escape {
         s.escape = escape;

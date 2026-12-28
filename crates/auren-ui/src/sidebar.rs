@@ -19,7 +19,7 @@ use crate::theme::{
     STRONG, TAB, TAB_ON, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
 };
 use crate::widgets::{field, glass, hairline, icon_button, overlay, panel, row_button, runs, sheen};
-use crate::{Named, SELECT, Shell, TabDrag, toolbar};
+use crate::{Named, SELECT, Shell, TabDrag, closing, toolbar};
 
 pub fn width(prefs: &Preferences) -> f32 {
     match prefs.sidebar() {
@@ -98,11 +98,12 @@ const FOOT: f32 = 5.0;
 const APART: f32 = 4.0;
 
 /// Where each row of the list begins, and where the next one would.
-pub(crate) fn tops(rows: &[Row]) -> Vec<f32> {
-    let mut y = 0.0;
+pub(crate) fn tops(s: &Shell, rows: &[Row]) -> Vec<f32> {
+    let rooms = s.closing.rooms(s.browser.workspace().id(), rows);
+    let mut y = rooms[0];
     let mut tops = vec![y];
     for (i, row) in rows.iter().enumerate() {
-        y += ROW_H + ROW_GAP + if ends_group(rows, i, row) { FOOT + APART } else { 0.0 };
+        y += ROW_H + ROW_GAP + if ends_group(rows, i, row) { FOOT + APART } else { 0.0 } + rooms[i + 1];
         tops.push(y);
     }
     tops
@@ -168,9 +169,10 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .shrink()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .on_hover_change(|s: &mut Shell, over, _: &mut Tx| s.closing.over_list = over)
         .transition(Transition::offset(18.0, 0.0).combined(Transition::opacity()));
     let rows = workspace.rows();
-    let tops = tops(&rows);
+    let tops = tops(s, &rows);
     // Each group lies on a pane of its own, tinted with its colour.
     for (start, row) in rows.iter().enumerate() {
         let Row::Group(group) = row else { continue };
@@ -205,6 +207,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
             Row::Group(group) => group_row(s, group, workspace, open, t),
             Row::Tab(tab) => tab_row(tab, s, open, t),
         };
+        let line = if i == 0 && tops[0] > 0.0 { line.mt(tops[0]) } else { line };
         tabs = tabs.child(if below > 0.0 { line.mb(below) } else { line });
     }
 
@@ -360,7 +363,7 @@ fn drag_group(s: &mut Shell, id: GroupId, d: &mut Drag, tx: &mut Tx) {
                 from,
                 start: d.window_point(),
                 was,
-                tops: tops(&s.browser.workspace().rows()),
+                tops: tops(s, &s.browser.workspace().rows()),
             });
         }
         Phase::Move => {
@@ -476,7 +479,8 @@ fn close_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
         return s.pages.contains_key(&id).then(|| button.help("Unload. The pin stays"));
     }
     let label = format!("Close {}", tab.title());
-    Some(own_target(row_button("close", label, Glyph::Close, t.muted, Command::CloseTab(id), t)))
+    let button = own_target(row_button("close", label, Glyph::Close, t.muted, Command::CloseTab(id), t));
+    Some(button.on_press(move |s: &mut Shell, tx: &mut Tx| closing::close(s, id, tx)))
 }
 
 /// What the keyboard can do to a tab it is on.
@@ -622,7 +626,7 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
         .on_press(runs(Command::SelectTab(id)))
         .on_press_with(Mods { cmd: true, ..Mods::default() }, runs(Command::ChooseTab(id)))
         .on_press_with(Mods { shift: true, ..Mods::default() }, runs(Command::ChooseTo(id)))
-        .on_middle_press(runs(Command::CloseTab(id)))
+        .on_middle_press(move |s: &mut Shell, tx: &mut Tx| closing::close(s, id, tx))
         .on_secondary_press(move |s: &mut Shell, at: PointerPress, tx: &mut Tx| {
             s.open_menu(MenuKind::Tab(id), [at.x, at.y], tx);
         })
@@ -651,7 +655,7 @@ fn tab_row(tab: &Tab, s: &Shell, open: bool, t: &Theme) -> El {
     // Each has a place of its own. Closing is there whatever the page does: on the selected row and the
     // one under the pointer it is seen, and elsewhere its place is kept, so that nothing jumps.
     let end = row().key("controls").gap(2.0).mr(-6.0).shrink_by(0.0).center_y().children(sound_button(tab, s, t));
-    let close = if active {
+    let close = if active || s.closing.heir == Some(id) {
         1.0
     } else if s.browser.prefs.close_shown {
         0.6
@@ -679,7 +683,7 @@ fn drag_tab(s: &mut Shell, id: TabId, d: &mut Drag, tx: &mut Tx) {
                 from,
                 start: d.window_point(),
                 was,
-                tops: tops(&s.browser.workspace().rows()),
+                tops: tops(s, &s.browser.workspace().rows()),
             });
         }
         Phase::Move => {

@@ -1,0 +1,91 @@
+//! Closing, muting and choosing tabs in the sidebar.
+
+mod common;
+
+use auren_core::TabId;
+use auren_ui::{Command, Shell};
+use common::*;
+use rune::Runtime;
+
+fn ids(rt: &Runtime<Shell>) -> Vec<TabId> {
+    rt.state.browser().workspace().tabs().iter().map(|tab| tab.id()).collect()
+}
+
+fn close_of(id: TabId) -> String {
+    format!("tab-{}/controls/close", id.get())
+}
+
+/// Presses where the pointer is, and lets as much time pass as a quick hand needs.
+fn press_at(rt: &mut Runtime<Shell>, (x, y): (f32, f32)) {
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    moment(rt, 0.12);
+}
+
+fn point_at(rt: &mut Runtime<Shell>, key: &str) -> (f32, f32) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    rest(rt);
+    (x, y)
+}
+
+#[test]
+fn five_tabs_close_under_a_pointer_that_does_not_move() {
+    let (mut rt, t) = with_tabs(8);
+    let at = point_at(&mut rt, &close_of(t[1]));
+    for next in &t[2..=6] {
+        press_at(&mut rt, at);
+        let shown = rt.presented(&close_of(*next)).unwrap().1;
+        assert!(shown > 0.5, "the next one shows its button at once");
+    }
+    assert_eq!(ids(&rt), [t[0], t[6], t[7]]);
+    assert_eq!(rt.state.browser().active(), t[7], "and the page being read stays");
+}
+
+/// Tabs 0, then 1 and 2 in a group, then 3.
+fn grouped() -> (Runtime<Shell>, Vec<TabId>) {
+    let (mut rt, t) = with_tabs(4);
+    let (first, second) = (t[1], t[2]);
+    rt.update(move |s: &mut Shell, tx| {
+        s.run(Command::NewGroup(first), tx);
+        let group = s.browser().tab(first).and_then(|tab| tab.group());
+        s.run(Command::SetGroup(second, group), tx);
+    });
+    plain(&mut rt, rune::Key::Enter);
+    (rt, t)
+}
+
+#[test]
+fn a_second_press_never_crosses_the_edge_of_a_group() {
+    let (mut rt, t) = grouped();
+    let row = |rt: &Runtime<Shell>, id: TabId| rt.presented(&format!("tab-{}", id.get())).unwrap().0[1];
+    let below = row(&rt, t[3]);
+    let at = point_at(&mut rt, &close_of(t[1]));
+    press_at(&mut rt, at);
+    press_at(&mut rt, at);
+    rest(&mut rt);
+    assert_eq!(ids(&rt), [t[0], t[3]], "both of the group are closed");
+    assert!((row(&rt, t[3]) - below + 37.0).abs() < 0.5, "what follows has moved up by the first only");
+    for _ in 0..3 {
+        press_at(&mut rt, at);
+    }
+    assert_eq!(ids(&rt), [t[0], t[3]], "nothing else is there to be closed");
+    rt.pointer_move(900.0, 400.0);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    let first = row(&rt, t[0]);
+    assert!((row(&rt, t[3]) - first - 37.0).abs() < 0.5, "the room goes once the pointer has left");
+}
+
+#[test]
+fn closing_the_last_line_leaves_the_others_where_they_are() {
+    let (mut rt, t) = with_tabs(4);
+    let above = rt.presented(&format!("tab-{}", t[2].get())).unwrap().0;
+    let at = point_at(&mut rt, &close_of(t[3]));
+    for _ in 0..3 {
+        press_at(&mut rt, at);
+    }
+    assert_eq!(ids(&rt), t[..3]);
+    assert_eq!(rt.presented(&format!("tab-{}", t[2].get())).unwrap().0, above);
+}
