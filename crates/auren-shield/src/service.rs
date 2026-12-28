@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -64,6 +64,8 @@ struct Inner {
     trackers: AtomicU64,
     /// Goes up with every new filter, so that others notice.
     edition: AtomicU64,
+    /// The settings on the disk could not be read or put aside, so they are not written over.
+    held: AtomicBool,
     born: Instant,
 }
 
@@ -91,7 +93,10 @@ pub struct Look {
     pub fetching: BTreeSet<&'static str>,
     /// Rules are in place.
     pub ready: bool,
+    /// The settings made no sense and were put aside.
     pub lost: bool,
+    /// The settings could not be read or put aside, so nothing is kept.
+    pub held: bool,
     pub counts: Counts,
 }
 
@@ -115,8 +120,9 @@ impl Shield {
     /// Opens the Shield of a profile. Its rules are compiled away from the caller, and are in place a moment
     /// later.
     pub fn open(dir: Option<PathBuf>, fetch: Option<Fetch>) -> Self {
-        let read = dir.as_deref().map(read_settings).unwrap_or_default();
-        let shield = Self::with(read.0, read.1, dir, fetch);
+        let (settings, lost, held) = dir.as_deref().map(read_settings).unwrap_or_default();
+        let shield = Self::with(settings, lost, dir, fetch);
+        shield.0.held.store(held, Ordering::Relaxed);
         let worker = shield.clone();
         let started = std::thread::Builder::new().name("auren-shield".into()).spawn(move || worker.compile_all());
         if started.is_err() {
@@ -145,6 +151,7 @@ impl Shield {
             blocked: AtomicU64::new(0),
             trackers: AtomicU64::new(0),
             edition: AtomicU64::new(0),
+            held: AtomicBool::new(false),
             born: Instant::now(),
         }))
     }
@@ -180,6 +187,7 @@ impl Shield {
             fetching: state.fetching.clone(),
             ready: state.ready,
             lost: state.lost,
+            held: self.0.held.load(Ordering::Relaxed),
             counts,
         }
     }
@@ -502,7 +510,7 @@ impl Shield {
 
     /// Writes the settings, with the counts so far. For when Auren closes.
     pub fn save_now(&self) -> io::Result<()> {
-        let Some(dir) = &self.0.dir else { return Ok(()) };
+        let Some(dir) = self.0.dir.as_ref().filter(|_| !self.0.held.load(Ordering::Relaxed)) else { return Ok(()) };
         let _one = lock(&self.0.disk);
         let settings = {
             let mut state = lock(&self.0.state);
@@ -536,16 +544,27 @@ fn spawn(work: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new().name("auren-shield".into()).spawn(work).ok();
 }
 
-/// Reads the settings. Ones that make no sense are put aside, never written over.
-fn read_settings(dir: &Path) -> (Settings, bool) {
+/// Reads the settings, and says whether they were lost and whether the file has to be left alone. Ones that make no
+/// sense are put aside, and ones that another program holds for more than a second are not written over.
+fn read_settings(dir: &Path) -> (Settings, bool, bool) {
     let path = dir.join(FILE);
-    let Ok(text) = std::fs::read(&path) else { return Default::default() };
-    match Settings::read(&text) {
-        Ok(settings) => (settings, false),
-        Err(_) => {
-            std::fs::rename(&path, dir.join("shield.damaged.json")).ok();
-            (Settings::default(), true)
+    let missing = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
+    let mut text = std::fs::read(&path);
+    for _ in 0..20 {
+        if text.as_ref().err().is_none_or(missing) {
+            break;
         }
+        std::thread::sleep(Duration::from_millis(50));
+        text = std::fs::read(&path);
+    }
+    match text.map(|text| Settings::read(&text)) {
+        Ok(Ok(settings)) => (settings, false, false),
+        Ok(Err(_)) => {
+            let aside = std::fs::rename(&path, dir.join("shield.damaged.json")).is_ok();
+            (Settings::default(), aside, !aside)
+        }
+        Err(error) if missing(&error) => Default::default(),
+        Err(_) => (Settings::default(), false, true),
     }
 }
 

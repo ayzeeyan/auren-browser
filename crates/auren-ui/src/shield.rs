@@ -375,6 +375,13 @@ pub fn page(s: &Shell, t: &Theme) -> El {
             column = column
                 .child(notice("Shield’s settings could not be read and were put aside as shield.damaged.json.", t));
         }
+        if look.held {
+            column = column.child(notice(
+                "Shield’s settings could not be read, perhaps because another program is using them. These are the usual \
+                 ones, and nothing you change here is kept. Open Auren again to have yours back.",
+                t,
+            ));
+        }
         column = column.child(section("Protection", t)).child(setting(
             "Level",
             match settings.level {

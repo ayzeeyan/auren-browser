@@ -346,6 +346,31 @@ fn damaged_settings_are_put_aside() {
 }
 
 #[test]
+fn settings_somebody_holds_are_waited_for_and_never_replaced() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = scratch("held");
+    let path = dir.join("shield.json");
+    let kept = br#"{"version":1,"level":"Off"}"#;
+    std::fs::write(&path, kept).unwrap();
+    let hold = || std::fs::File::options().read(true).share_mode(0).open(&path).unwrap();
+    let held = hold();
+    let shield = Shield::open(Some(dir.clone()), None);
+    drop(held);
+    assert!(shield.look().held, "the person is told");
+    shield.save_now().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), kept);
+    let held = hold();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        drop(held);
+    });
+    let shield = Shield::open(Some(dir.clone()), None);
+    release.join().unwrap();
+    assert!(shield.look().settings.level == Level::Off && !shield.look().held);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn rules_come_in_and_go_out_as_text() {
     let shield = with(&[]);
     assert_eq!(shield.add_rules("! mine\n||one.test^\n||one.test^\nx.test##+js(a)\n\n##.two"), (2, 1));
