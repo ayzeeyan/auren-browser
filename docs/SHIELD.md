@@ -27,25 +27,36 @@ then. A request is answered from memory; nothing reads the disk or waits for the
 
 ## What can be blocked
 
-Checked with `scripts/shield-fixture.mjs` on 27 December 2026, by what its server was asked for with Shield off and
-on. The page asks four sites of its own on this PC.
+Checked with `node scripts/shield-coverage.mjs` on 28 December 2026 (debug build, WebView2 159). It runs Auren with a
+throwaway profile against a server of its own on this PC and goes by what that server is asked for, with Shield off, on,
+and on a site that is left alone. Of 111 probes, 95 were stopped, and 95 were counted. `scripts/shield-fixture.mjs` is
+the same idea for looking at by hand.
 
 | Request | On the page | In a frame of another site |
 | --- | --- | --- |
-| Style sheets, scripts, pictures | Blocked | Pictures blocked; the others go the same way but were not tried |
-| Fonts, media | Blocked | Not tried |
-| `fetch` | Blocked | Blocked |
-| `XMLHttpRequest`, `EventSource` | Blocked | Not tried |
-| Frames, also inside frames | Blocked | Blocked |
-| `sendBeacon` | Blocked | Not tried |
-| Requests of a dedicated worker | Blocked | Not tried |
-| Shared and service workers | Not tried | Not tried |
-| **Web sockets** | **Not blocked.** WebView2 does not ask about them | **Not blocked** |
+| Style sheets, `@import`, scripts, modules, preload, prefetch | Blocked | Blocked |
+| Pictures, `srcset`, backgrounds, posters, fonts, media | Blocked | Blocked |
+| `fetch`, `keepalive`, `XMLHttpRequest`, `EventSource`, `sendBeacon` | Blocked | Blocked |
+| Frames, `object`, `embed`, and scripts in `srcdoc` | Blocked | Blocked |
+| A harmless address that redirects to a blocked one | Blocked | Blocked |
+| Dedicated workers, also inside workers and from a `blob:` | Blocked | Blocked |
+| Service workers, also what they pass on for the page | Blocked, except now and then the first request after one starts | The same way, but not tried |
+| What is already in the cache | Blocked | Not tried |
+| **Shared workers** | **Not blocked** | **Not blocked** |
+| **Web sockets** | **Not blocked** | **Not blocked** |
 | The page itself | Never blocked | |
 
-WebView2 asks about most requests through `WebResourceRequested`. It does not do so for frames of other sites, which
-run in processes of their own, and its answer does not hold back a beacon. For those two, Shield asks the engine
-through its own protocol (`Target.setAutoAttach`, `Fetch.enable`), inside the process and with no port open.
+WebView2 asks about most requests of the page through `WebResourceRequested`. It does not do so for frames of other
+sites, which run in processes of their own, nor for service workers, and its answer does not hold back a beacon. For
+those, Shield asks the engine through its own protocol (`Target.setAutoAttach`, `Fetch.enable`), inside the process
+and with no port open.
+
+Two things are out of reach. WebView2 asks about web sockets nowhere. Shared workers have a value of their own in
+`COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS`, but no event ever came for one, with any filter tried, and the
+protocol does not name them to a page.
+
+Rules go by who asks: the page, the frame or the worker. Leaving a site alone goes by the page that is shown, so its
+frames are let through on its own pages and nowhere else.
 
 ## Rules
 
