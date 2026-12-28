@@ -1,0 +1,40 @@
+name: Something goes wrong
+description: A page, a tab or a control does not do what it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is public. Leave out private addresses, account names and files of your profile. For a security problem, see SECURITY.md instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what should
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps, from a new tab
+      description: If only one public page shows it, name the page.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From About Auren, with the web engine's.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows build and scaling
+      placeholder: Windows 11 24H2, 150%
+  - type: dropdown
+    id: shield
+    attributes:
+      label: Does it still happen with Auren Shield switched off for the site?
+      options: ["Not tried", "Yes, also without Shield", "No, only with Shield"]
+    validations:
+      required: true
