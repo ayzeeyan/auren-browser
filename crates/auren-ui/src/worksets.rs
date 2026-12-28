@@ -217,12 +217,14 @@ fn saved(s: &Shell, i: usize, set: &Workset, t: &Theme) -> El {
 /// Says that something is wrong with the profile's files.
 pub fn alarm(s: &Shell, window: (f32, f32), t: &Theme) -> Option<El> {
     let what = s.alarm.clone()?;
+    // Paths may break after each folder, or a long one would run under the button.
+    let shown = what.replace('\\', "\\\u{200b}").replace('/', "/\u{200b}");
     let width = 520.0_f32.min(window.0 - 32.0);
     Some(
         overlay(t).key("alarm").absolute((window.0 - width) / 2.0, 56.0).w(width).border(1.0, t.danger).child(
             row()
                 .role("alert")
-                .label(what.clone())
+                .label(what)
                 .w_full()
                 .py(10.0)
                 .pl(16.0)
@@ -230,7 +232,7 @@ pub fn alarm(s: &Shell, window: (f32, f32), t: &Theme) -> Option<El> {
                 .gap(12.0)
                 .center_y()
                 .child(glyph(Glyph::Warning, t.danger))
-                .child(text(what).font(LABEL).color(t.text).grow(1.0).min_w(0.0).wrap())
+                .child(text(shown).font(LABEL).color(t.text).grow(1.0).min_w(0.0).wrap())
                 .child(button("dismiss-alarm", "Close", t.text, Command::DismissAlarm, t)),
         ),
     )
