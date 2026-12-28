@@ -40,6 +40,14 @@ pub const SCENES: &[Scene] = &[
         dark(s);
         s.show_page(InternalPage::Settings);
     }),
+    ("settings-search", |s| {
+        dark(s);
+        s.show_page(InternalPage::Settings);
+        s.filter = rune::TextEdit::new("wallpaper");
+        let mut finder = Finder::palette(None);
+        finder.edit = rune::TextEdit::new("battery");
+        s.overlay = Some(Overlay::Finder(Box::new(finder)));
+    }),
     ("settings-light", |s| {
         dark(s);
         light(s);

@@ -19,7 +19,7 @@ use crate::theme::{
 };
 use crate::widgets::{button, field, glass, hairline, rim, row_button, runs, segmented, toggle};
 use crate::{Kept, Rest, Retitled, Shell};
-use crate::{favourites, profiles, shield, worksets};
+use crate::{favourites, profiles, seek, shield, worksets};
 
 /// History rows drawn at once. Older visits are still found by typing in the filter.
 const MOST_VISITS: usize = 150;
@@ -537,16 +537,32 @@ fn all_settings(s: &Shell, t: &Theme) -> Vec<(&'static str, Vec<Setting>)> {
     ]
 }
 
+/// Whether a page has a field that narrows down what it lists.
+pub fn filtered(location: &Location) -> bool {
+    use InternalPage::{Bookmarks, History, Keyboard, Settings};
+    matches!(location, Location::Internal(Settings | History | Bookmarks | Keyboard))
+}
+
 fn settings(s: &Shell, t: &Theme) -> El {
     let query = s.filter.text.trim().to_lowercase();
     page("Settings", |mut column| {
-        column = column.child(heading("Settings", t)).child(filter_box(s, "Filter settings", t));
+        let all = all_settings(s, t);
+        // Each section by itself. Pressed again, all of them.
+        let sections = all.iter().map(|(name, _)| {
+            let on = query == name.to_lowercase();
+            let chip = chip(format!("section-{name}"), name, Command::FindSetting(if on { "" } else { name }), t);
+            if on { chip.checked(true).fill(t.accent.alpha(0.16)).border(1.0, t.accent.alpha(0.55)) } else { chip }
+        });
+        column = column
+            .child(heading("Settings", t))
+            .child(filter_box(s, "Search settings", t))
+            .child(row().w_full().mt(4.0).gap(8.0).flex_wrap().children(sections));
         let mut any = false;
-        for (name, list) in all_settings(s, t) {
+        for (name, list) in all {
             // A section's own name finds all of it.
             let whole = matches(&query, name, "");
-            let mut found =
-                list.into_iter().filter(|(title, about, _)| whole || matches(&query, title, about)).peekable();
+            let fits = |title: &str, about: &str| matches(&query, title, &format!("{about} {}", seek::words(title)));
+            let mut found = list.into_iter().filter(|(title, about, _)| whole || fits(title, about)).peekable();
             if found.peek().is_none() {
                 continue;
             }
@@ -1480,4 +1496,18 @@ pub fn clock() -> String {
 pub fn until_next_minute() -> u64 {
     use chrono::Timelike;
     60 - u64::from(Local::now().second().min(59))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_setting_can_be_searched_for() {
+        let t = Theme::new(auren_core::Appearance::Dark, Material::default(), true);
+        let shell = Shell::default();
+        let all = all_settings(&shell, &t);
+        let shown: Vec<&str> = all.iter().flat_map(|(_, list)| list.iter().map(|(name, ..)| *name)).collect();
+        assert_eq!(shown, seek::SETTINGS.iter().map(|(name, _)| *name).collect::<Vec<_>>());
+    }
 }

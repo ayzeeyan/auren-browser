@@ -63,6 +63,8 @@ pub enum Command {
     /// A link another program handed over, in a tab in front.
     OpenLink(Location),
     ShowPage(InternalPage),
+    /// Shows the settings that have these words, or a whole section by its name.
+    FindSetting(&'static str),
     /// Shows an address over the page without opening a tab for it.
     Peek(Location),
     ClosePeek,

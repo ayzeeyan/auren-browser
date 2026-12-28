@@ -15,6 +15,7 @@ mod overlay;
 mod pages;
 mod peek;
 mod profiles;
+mod seek;
 mod shield;
 mod sidebar;
 mod sight;
@@ -644,7 +645,7 @@ impl Shell {
             command => command,
         };
         // Whoever goes elsewhere in the tab is done with looking.
-        if matches!(command, Command::Open(_) | Command::ShowPage(_) | Command::PasteAndGo) {
+        if matches!(command, Command::Open(_) | Command::ShowPage(_) | Command::FindSetting(_) | Command::PasteAndGo) {
             self.browser.end_peek();
         }
         // Whoever asks for a page wants to see it, not the sidebar it was asked from.
@@ -658,6 +659,7 @@ impl Shell {
                 | Command::NewPrivateTab
                 | Command::Open(_)
                 | Command::ShowPage(_)
+                | Command::FindSetting(_)
                 | Command::OpenWorkset(..)
                 | Command::NewWorkset
                 | Command::Reopen(_)
@@ -675,6 +677,7 @@ impl Shell {
                 | Command::CloseDuplicates
                 | Command::CloseGroup(_)
         );
+        let sought = if let Command::FindSetting(name) = command { Some(name) } else { None };
         let goes = matches!(command, Command::PutAndGo(..) | Command::SplitAt(..));
         let moves = self.moving(&command).map(|what| (self.browser.arrangement(), what));
         let worth = |b: &Browser| b.all_tabs().filter(|tab| !tab.private() && !tab.location().is_new_tab()).count();
@@ -800,6 +803,7 @@ impl Shell {
             Command::Open(location) => self.go(active, location),
             Command::OpenInNewTab(location) => drop(b.open_behind(active, location)),
             Command::ShowPage(page) => self.show_page(page),
+            Command::FindSetting(_) => self.show_page(InternalPage::Settings),
             Command::Peek(location) => {
                 if location.is_web() && self.immersed.is_none() && b.peek(active, location).is_ok() {
                     tx.motion(motion::SNAP);
@@ -929,6 +933,9 @@ impl Shell {
                         _ => self.find = Some(Find::new(active)),
                     }
                     tx.motion(motion::SNAP);
+                } else if pages::filtered(b.active_tab().location()) {
+                    self.filter.focused = true;
+                    self.filter.set_selection(0, self.filter.text.len());
                 }
             }
             Command::FindNext(forward) => self.with_page(active, |engine| engine.find_next(active, forward)),
@@ -1520,6 +1527,9 @@ impl Shell {
             self.asking = None;
             self.filter = TextEdit::default();
             self.show_active(tx);
+        }
+        if let Some(name) = sought {
+            self.filter = TextEdit::new(name);
         }
         if arrives {
             self.reveal.dismiss(tx.clock());

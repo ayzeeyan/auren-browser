@@ -7,6 +7,7 @@ use rune::TextEdit;
 use crate::command::Command;
 use crate::glyph::Glyph;
 use crate::keymap::shown_for;
+use crate::seek::SETTINGS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinderMode {
@@ -310,6 +311,14 @@ fn palette_offers(query: &str, undo: Option<&str>, browser: &Browser) -> Vec<Off
     });
     all.extend(tab_offers(query, browser));
     if !query.is_empty() {
+        // Behind a command of the same name, and by another word for it behind both.
+        for (name, words) in SETTINGS {
+            let fit = rank(query, name, "").or_else(|| matches(query, words, name).then_some(5));
+            all.extend(fit.map(|rank| Offer {
+                rank: rank + 1,
+                ..offer(Glyph::Settings, name, "Setting", Command::FindSetting(name))
+            }));
+        }
         for (index, title, location) in browser.closed_tabs() {
             let shown = if title.is_empty() { display_url(location.url()) } else { title };
             if let Some(rank) = rank(query, title, location.url()) {

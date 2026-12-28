@@ -525,6 +525,24 @@ fn settings_are_filtered() {
     type_text(&mut rt, "cookies");
     assert!(rt.find("Theme").is_none());
     assert!(rt.find("clear-site-data").is_some());
+    // By a word it does not use itself, with the field taken by the keyboard.
+    ctrl(&mut rt, 'f');
+    type_text(&mut rt, "wallpaper");
+    assert!(rt.find("Picture brightness").is_some() && rt.find("clear-site-data").is_none());
+    click(&mut rt, "section-Privacy");
+    assert!(rt.find("Tracking prevention").is_some() && rt.find("Theme").is_none());
+    click(&mut rt, "section-Privacy");
+    assert!(rt.find("Tracking prevention").is_some() && rt.find("Theme").is_some());
+}
+
+#[test]
+fn the_palette_finds_a_setting_by_another_word() {
+    let (mut rt, _, _) = one_page();
+    ctrl(&mut rt, 'k');
+    type_text(&mut rt, "battery");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.browser().active_tab().title(), "Settings");
+    assert!(rt.find("Save power").is_some() && rt.find("Theme").is_none());
 }
 
 #[test]
