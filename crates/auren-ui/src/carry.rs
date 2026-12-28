@@ -177,11 +177,7 @@ pub fn key(s: &mut Shell, cargo: Cargo, event: &KeyEvent, tx: &mut Tx) -> bool {
     let down = match event.key {
         Key::Up | Key::Left => false,
         Key::Down | Key::Right => true,
-        Key::Text(ref z) if event.mods == CTRL && z.eq_ignore_ascii_case("z") && s.undo.is_some() => {
-            s.run(Command::Undo, tx);
-            return true;
-        }
-        _ => return false,
+        _ => return takes_back(s, event, tx),
     };
     if !(event.mods.alt && event.mods.shift) {
         return false;
@@ -198,7 +194,15 @@ pub fn key(s: &mut Shell, cargo: Cargo, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-const CTRL: Mods = Mods { cmd: true, ..Mods::NONE };
+pub fn takes_back(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
+    const CTRL: Mods = Mods { cmd: true, ..Mods::NONE };
+    let asked = matches!(&event.key, Key::Text(z) if event.mods == CTRL && z.eq_ignore_ascii_case("z"));
+    let can = asked && s.undo.is_some();
+    if can {
+        s.run(Command::Undo, tx);
+    }
+    can
+}
 
 pub fn group(item: El, id: GroupId, t: &Theme) -> El {
     source(item, t, move |_| Cargo::Group(id))
@@ -550,7 +554,6 @@ fn line_at(workspace: &Workspace, rows: &[Row], tops: &[f32], aim: Place) -> Opt
 /// What follows the pointer. It hangs below it, clear of the line.
 fn preview(s: &Shell, t: &Theme) -> El {
     let Some(cargo) = &s.carry.cargo else { return el() };
-    let [x, y] = s.carry.grip;
     let (icon, name, count) = match cargo {
         Cargo::Group(id) => {
             let Some(group) = s.browser.workspaces().iter().find_map(|w| w.group(*id)) else { return el() };
@@ -563,11 +566,31 @@ fn preview(s: &Shell, t: &Theme) -> El {
             (site_icon(tab, s, true, t), tab.title().to_owned(), ids.len())
         }
     };
+    let what = s.carry.aim.map(|aim| verb(s, aim));
+    let card = card(icon, name, count, what, t);
+    let left = matches!(s.carry.aim, Some(Aim::Beside { left: false }));
+    hang(card, s.carry.grip, left, matches!(s.carry.aim, Some(Aim::Bookmark | Aim::Workset)))
+}
+
+/// Hangs a card below the pointer and to its right. Where the window ends there it goes to the left, or above.
+pub fn hang(card: El, [x, y]: [f32; 2], left: bool, above: bool) -> El {
+    const WIDEST: f32 = 280.0;
+    if !(left || above) {
+        return row().pl(x + 14.0).pt(y + 12.0).child(card);
+    }
+    let place = row().w(WIDEST);
+    let (place, along) = if left { (place.justify_end(), x - 14.0 - WIDEST) } else { (place, x + 14.0) };
+    let down = if above { y - 46.0 } else { y + 12.0 };
+    el().size(x + 1.0, y + 1.0).child(place.absolute(along, down).child(card))
+}
+
+/// What is carried, how many of them, and what letting go would do.
+pub fn card(icon: El, name: String, count: usize, what: Option<String>, t: &Theme) -> El {
     let badge = (count > 1).then(|| {
         let number = text(count.to_string()).font(SMALL).color(t.stage);
         row().h(18.0).min_w(18.0).px(5.0).center().radius(9.0).fill(t.accent).shrink_by(0.0).child(number)
     });
-    let what = s.carry.aim.map(|aim| text(verb(s, aim)).font(SMALL).color(t.accent).max_w(140.0).truncate());
+    let what = what.map(|what| text(what).font(SMALL).color(t.accent).max_w(140.0).truncate());
     let card = row()
         .role("status")
         .h(32.0)
@@ -579,19 +602,7 @@ fn preview(s: &Shell, t: &Theme) -> El {
         .child(text(name).font(if count > 1 { STRONG } else { LABEL }).color(t.text).shrink().min_w(0.0).truncate())
         .children(badge)
         .children(what);
-    let card = overlay(t).key("carry-card").radius(10.0).child(card);
-    // At the right and at the foot of the window there is no room left, so there it hangs on the pointer's other side.
-    const WIDEST: f32 = 280.0;
-    let at = match s.carry.aim {
-        Some(Aim::Beside { left: false }) => Some((x - 14.0 - WIDEST, y + 12.0)),
-        Some(Aim::Bookmark | Aim::Workset) => Some((x + 14.0, y - 46.0)),
-        _ => None,
-    };
-    if let Some((left, top)) = at {
-        let place = row().absolute(left, top).w(WIDEST);
-        return el().size(x + 1.0, y + 1.0).child(if left < x { place.justify_end() } else { place }.child(card));
-    }
-    row().pl(x + 14.0).pt(y + 12.0).child(card)
+    overlay(t).key("carry-card").radius(10.0).child(card)
 }
 
 /// What letting go would do, in a word or two.
