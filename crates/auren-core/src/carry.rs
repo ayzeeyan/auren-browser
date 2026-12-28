@@ -3,7 +3,7 @@
 //! Everything is named by ids. What is carried leaves gaps behind, and tabs come and go while it is on its
 //! way, so a position would soon mean another place.
 
-use crate::{Browser, Group, GroupId, NotFound, Tab, TabId, WorkspaceId};
+use crate::{Browser, Group, GroupId, NotFound, Split, Tab, TabId, WorkspaceId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cargo {
@@ -27,6 +27,19 @@ pub struct Place {
     pub section: Section,
     /// The tab it goes in front of. Without one it goes to the end of the section.
     pub before: Option<TabId>,
+}
+
+/// Which place every tab had, to go back to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arrangement(Vec<Kept>);
+
+#[derive(Clone, Debug, PartialEq)]
+struct Kept {
+    workspace: WorkspaceId,
+    tabs: Vec<(TabId, bool, Option<GroupId>)>,
+    groups: Vec<Group>,
+    active: TabId,
+    split: Option<Split>,
 }
 
 impl Browser {
@@ -112,5 +125,92 @@ impl Browser {
         let group: Vec<Group> =
             self.workspaces.iter_mut().flat_map(|w| w.groups.extract_if(.., |g| g.id == id)).collect();
         self.workspaces[to].groups.extend(group);
+    }
+
+    pub fn arrangement(&self) -> Arrangement {
+        let kept = self.workspaces.iter().map(|w| Kept {
+            workspace: w.id,
+            tabs: w.tabs.iter().map(|tab| (tab.id(), tab.pinned, tab.group)).collect(),
+            groups: w.groups.clone(),
+            active: w.active,
+            split: w.split,
+        });
+        Arrangement(kept.collect())
+    }
+
+    /// Puts tabs back where they were, and nothing else: a tab closed since stays closed, one opened since stays
+    /// after the others, and a group keeps the name and colour it has by now.
+    pub fn rearrange(&mut self, was: Arrangement) {
+        let had = |id| was.0.iter().any(|kept| kept.tabs.iter().any(|(tab, ..)| *tab == id));
+        let mut tabs: Vec<Tab> = Vec::new();
+        let mut groups: Vec<Group> = Vec::new();
+        let mut emptied = Vec::new();
+        let left = |kept: &&Kept| {
+            let there = self.workspaces.iter().find(|w| w.id == kept.workspace);
+            there.is_some_and(|w| w.index_of(kept.active).is_none())
+        };
+        let left: Vec<TabId> = was.0.iter().filter(left).map(|kept| kept.active).collect();
+        for w in &mut self.workspaces {
+            let before = tabs.len();
+            tabs.extend(w.tabs.extract_if(.., |tab| had(tab.id())));
+            groups.extend(
+                w.groups.extract_if(.., |group| was.0.iter().any(|kept| kept.groups.iter().any(|g| g.id == group.id))),
+            );
+            if tabs.len() == before {
+                emptied.push(w.id);
+            }
+        }
+        for kept in was.0 {
+            let Some(w) = self.workspaces.iter_mut().find(|w| w.id == kept.workspace) else { continue };
+            let mut back = Vec::with_capacity(kept.tabs.len());
+            for (id, pinned, group) in kept.tabs {
+                if let Some(at) = tabs.iter().position(|tab| tab.id() == id) {
+                    let mut tab = tabs.remove(at);
+                    (tab.pinned, tab.group) = (pinned, group);
+                    back.push(tab);
+                }
+            }
+            // The blank tab that kept an emptied workspace open is not needed any more.
+            if !back.is_empty() && emptied.contains(&w.id) {
+                w.tabs.retain(|tab| !tab.location().is_new_tab());
+            }
+            let pinned = w.pinned_len();
+            let since = w.tabs.split_off(pinned);
+            let at = back.iter().take_while(|tab| tab.pinned).count();
+            back.splice(at..at, w.tabs.drain(..));
+            back.extend(since);
+            w.tabs = back;
+            w.groups.extend(
+                kept.groups
+                    .into_iter()
+                    .map(|was| groups.iter().find(|group| group.id == was.id).cloned().unwrap_or(was)),
+            );
+            w.split = kept.split.filter(|split| w.index_of(split.left).is_some() && w.index_of(split.right).is_some());
+            // It was in use here until it was carried off.
+            if left.contains(&kept.active) && w.index_of(kept.active).is_some() {
+                w.active = kept.active;
+            }
+        }
+        self.house(tabs);
+    }
+
+    /// Takes in tabs whose workspace is gone, and leaves none without a tab, or with one in use that is not there.
+    fn house(&mut self, mut homeless: Vec<Tab>) {
+        let home = self.current_index();
+        for tab in &mut homeless {
+            (tab.pinned, tab.group) = (false, None);
+        }
+        self.workspaces[home].tabs.extend(homeless);
+        for w in 0..self.workspaces.len() {
+            if self.workspaces[w].tabs.is_empty() {
+                let blank = Tab::new(self.issue_tab_id(), crate::Location::default());
+                self.workspaces[w].tabs.push(blank);
+            }
+            let workspace = &mut self.workspaces[w];
+            if workspace.index_of(workspace.active).is_none() {
+                workspace.active = workspace.tabs[0].id();
+            }
+            workspace.settle();
+        }
     }
 }

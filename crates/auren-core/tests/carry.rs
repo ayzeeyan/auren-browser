@@ -98,3 +98,40 @@ fn what_is_gone_stops_the_whole_move() {
     b.ungroup(group).unwrap();
     assert!(b.put(&Cargo::Tabs(vec![t[2]]), ungrouped).is_err());
 }
+
+#[test]
+fn a_move_to_another_workspace_can_be_taken_back() {
+    let (mut b, t, group) = full();
+    let home = b.workspace().id();
+    b.select_tab(t[4]).unwrap();
+    b.split_with(t[5]).unwrap();
+    let work = b.add_workspace("Work");
+    b.select_workspace(home).unwrap();
+    let was = b.clone();
+
+    let there = Place { workspace: work, section: Section::Loose, before: None };
+    b.put(&Cargo::Group(group), there).unwrap();
+    assert_eq!(here(&b, &t), "0 1 | 2 5 6");
+    assert_eq!(show(&b, &t, work), "| - [G] 3' 4'");
+    assert_eq!(b.active(), t[5], "the other pane stays");
+    b.rearrange(was.arrangement());
+    assert_eq!(b, was, "the group, the split and the tab in use are back");
+
+    // What was done since is not part of the move.
+    b.put(&Cargo::Group(group), Place { workspace: home, section: Section::Loose, before: Some(t[2]) }).unwrap();
+    b.rename_group(group, "New").unwrap();
+    b.select_tab(t[6]).unwrap();
+    b.rearrange(was.arrangement());
+    assert_eq!(here(&b, &t), "0 1 | 2 [New] 3' 4' 5 6");
+    assert_eq!(b.active(), t[6]);
+    b.rename_group(group, "G").unwrap();
+
+    // All of them, which leaves a blank tab behind until they return.
+    b.put(&Cargo::Tabs(t.clone()), Place { section: Section::Pinned, ..there }).unwrap();
+    assert_eq!(here(&b, &t), "| -");
+    let opened = b.open_tab(Location::Web("https://since.example".into()));
+    b.close_tab(t[6]).unwrap();
+    b.rearrange(was.arrangement());
+    assert_eq!(here(&b, &t), "0 1 | 2 [G] 3' 4' 5 -", "closed since and opened since are left as they are");
+    assert!(b.tab(opened).is_some() && b.tab(t[6]).is_none());
+}

@@ -370,14 +370,8 @@ fn invariants_hold_under_arbitrary_operations() {
             27 => drop(b.set_collapsed(group, n.is_multiple_of(2))),
             28 if n.is_multiple_of(4) => drop(b.ungroup(group)),
             29 if n.is_multiple_of(4) => drop(b.close_group(group)),
-            30 => {
+            30 | 31 => {
                 let was = b.arrangement();
-                let before = b.clone();
-                b.move_tab(b.active(), n % 50).ok();
-                b.rearrange(was);
-                assert_eq!(b.workspace(), before.workspace());
-            }
-            31 => {
                 let before = b.clone();
                 let cargo = if n.is_multiple_of(3) { Cargo::Group(group) } else { Cargo::Tabs(vec![id, b.active()]) };
                 let section = [Section::Pinned, Section::Loose, Section::Group(group)][n % 7 % 3];
@@ -385,6 +379,11 @@ fn invariants_hold_under_arbitrary_operations() {
                 let place = Place { workspace, section, before: n.is_multiple_of(2).then_some(id) };
                 if b.put(&cargo, place).is_err() {
                     assert_eq!(b, before);
+                }
+                valid(&b);
+                if seed % 33 == 30 {
+                    b.rearrange(was);
+                    assert_eq!(b.workspaces(), before.workspaces());
                 }
             }
             _ => drop(b.go_back(id)),

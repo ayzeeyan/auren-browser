@@ -1,7 +1,7 @@
 //! Tab groups: named, coloured runs of neighbouring tabs that can fold away.
 
 use crate::browser::{Closed, clean_name};
-use crate::{Browser, NotFound, Tab, TabId, Workspace, WorkspaceId};
+use crate::{Browser, NotFound, Tab, TabId, Workspace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GroupId(pub(crate) u64);
@@ -45,14 +45,6 @@ impl Group {
 pub enum Row<'a> {
     Group(&'a Group),
     Tab(&'a Tab),
-}
-
-/// The order and grouping of a workspace's tabs, to go back to if a drag is given up.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Arrangement {
-    workspace: WorkspaceId,
-    tabs: Vec<(TabId, Option<GroupId>)>,
-    groups: Vec<Group>,
 }
 
 impl Workspace {
@@ -305,30 +297,6 @@ impl Browser {
         }
         workspace.tabs.splice(index..index, block);
         Ok(())
-    }
-
-    pub fn arrangement(&self) -> Arrangement {
-        let workspace = self.workspace();
-        Arrangement {
-            workspace: workspace.id,
-            tabs: workspace.tabs.iter().map(|tab| (tab.id(), tab.group)).collect(),
-            groups: workspace.groups.clone(),
-        }
-    }
-
-    /// Puts tabs back as they were. Does nothing if any has come or gone since.
-    pub fn rearrange(&mut self, was: Arrangement) {
-        let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == was.workspace) else { return };
-        let place = |tab: &Tab| was.tabs.iter().position(|(id, _)| *id == tab.id());
-        if was.tabs.len() != workspace.tabs.len() || workspace.tabs.iter().any(|tab| place(tab).is_none()) {
-            return;
-        }
-        workspace.tabs.sort_by_key(place);
-        for (tab, (_, group)) in workspace.tabs.iter_mut().zip(&was.tabs) {
-            tab.group = *group;
-        }
-        workspace.groups = was.groups;
-        workspace.settle();
     }
 
     fn group_workspace(&self, id: GroupId) -> Result<usize, NotFound> {
