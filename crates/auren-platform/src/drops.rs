@@ -83,12 +83,14 @@ impl Over {
 }
 
 impl Drops {
-    /// The pointer in the window, and what lies there.
+    /// The pointer in the window, and what lies there. For a link that is also the edge that calls a hidden sidebar out.
     fn at(&self, screen: &POINTL) -> (POINT, Over) {
         let mut point = POINT { x: screen.x, y: screen.y };
         // SAFETY: `window` is live while its drop target is called, and `point` is a local.
         let _ = unsafe { ScreenToClient(self.window, &mut point) };
-        let page = input::target_at(point).and_then(|target| {
+        let link = self.going.borrow().link.is_some();
+        let target = input::target_at(point).filter(|target| !(link && input::waits_at(target, point)));
+        let page = target.and_then(|target| {
             let page = target.page.cast().ok()?;
             Some(Over::Page(target, page))
         });
@@ -203,9 +205,9 @@ impl IDropTarget_Impl for Drops_Impl {
         at: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
+        let (point, now) = self.at(at);
         let over = self.going.take().over;
         (self.tell)(None);
-        let (point, now) = self.at(at);
         if !over.same(&now) {
             // Something else has come there since the pointer last moved, so nobody has agreed to take it.
             self.leave(&over);

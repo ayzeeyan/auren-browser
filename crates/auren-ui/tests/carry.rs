@@ -507,6 +507,34 @@ fn a_link_is_opened_where_it_is_let_go_or_kept() {
 }
 
 #[test]
+fn a_link_at_the_edge_calls_the_hidden_sidebar() {
+    let (mut rt, log, id) = one_page();
+    drive(&mut rt, Command::SetSidebar(SidebarMode::Sleek));
+    let at_edge = |rt: &mut Runtime<Shell>| {
+        rt.drag_text(Some((1.0, 400.0)));
+        rt.frame(FRAME);
+        moment(rt, 0.8);
+        rt.find("floating").is_some()
+    };
+    assert!(!at_edge(&mut rt), "other text does not");
+    rt.drag_files_leave();
+    rt.frame(FRAME);
+    log.borrow_mut().link = Some(CarriedLink { url: "https://linked.example".into(), from: None });
+    assert!(at_edge(&mut rt));
+    let (x, y) = rt.find(&tab(id)).unwrap();
+    rt.drag_text(Some((x, y - 9.0)));
+    rt.frame(FRAME);
+    moment(&mut rt, 1.5);
+    assert!(rt.find("carry-line").is_some(), "it stays for as long as the link is over it");
+    log.borrow_mut().link = None;
+    rt.drop_text("", Some((x, y - 9.0)));
+    rt.frame(FRAME);
+    moment(&mut rt, 1.5);
+    assert_eq!(rt.state.browser().workspace().tabs()[0].location().url(), "https://linked.example");
+    assert!(rt.find("floating").is_none(), "and goes afterwards");
+}
+
+#[test]
 fn a_link_from_a_private_page_stays_private() {
     let (mut rt, log, id) = one_page();
     drive(&mut rt, Command::NewPrivateTab);

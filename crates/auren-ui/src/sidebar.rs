@@ -35,11 +35,14 @@ pub fn origin(s: &Shell) -> [f32; 2] {
 /// Along the window's edge, where the pointer calls a hidden sidebar out.
 pub fn edge(s: &Shell) -> El {
     let top = if s.immersive() { 0.0 } else { STRIP_H };
-    el().key(EDGE).absolute(0.0, top).w(s.browser.prefs.sidebar_sense.points()).h_full().on_hover_change(
-        |s: &mut Shell, over, _: &mut Tx| {
-            s.over_edge = over;
-        },
-    )
+    el().key(EDGE)
+        .absolute(0.0, top)
+        .w(s.browser.prefs.sidebar_sense.points())
+        .h_full()
+        .on_hover_change(|s: &mut Shell, over, _: &mut Tx| s.over_edge = over)
+        // A link that is dragged there calls it out as well. Let go right there it goes nowhere.
+        .on_drop_hover(|s: &mut Shell, over, _: &mut Tx| s.over_edge = over && carry::link(s).is_some())
+        .on_drop_text(|_: &mut Shell, _: &str, _: &mut Tx| {})
 }
 
 pub const EDGE: &str = "sidebar-call";

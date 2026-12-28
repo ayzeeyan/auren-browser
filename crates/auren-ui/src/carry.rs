@@ -125,11 +125,16 @@ const TIMER: WakeKey = WakeKey::new(4);
 /// Nothing of Auren's: a place takes a link as it would take a tab that is in no list yet.
 const OUTSIDE: Cargo = Cargo::Tabs(Vec::new());
 
+/// The link that is dragged over Auren's own controls now.
+pub fn link(s: &Shell) -> Option<CarriedLink> {
+    let link = s.engine.as_ref()?.carried()?;
+    (s.carry.cargo.is_none() && Location::from_outside(&link.url).is_some()).then_some(link)
+}
+
 /// Follows a link that is dragged in. Returns whether that changed anything.
 pub fn follow_link(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
     const FADES: WakeKey = WakeKey::new(5);
-    let link = s.engine.as_ref().and_then(|engine| engine.carried());
-    let link = link.filter(|link| s.carry.cargo.is_none() && Location::from_outside(&link.url).is_some());
+    let link = link(s);
     if link.is_none() {
         if s.carry.link.is_none() {
             return false;

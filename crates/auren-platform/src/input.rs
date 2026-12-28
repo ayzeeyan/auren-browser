@@ -250,10 +250,15 @@ pub fn target_at(point: POINT) -> Option<Target> {
     })
 }
 
+/// Whether something of Auren's waits at a point over a page.
+pub fn waits_at(target: &Target, point: POINT) -> bool {
+    target.watched.iter().any(|r| within(r, point))
+}
+
 /// Whether a pointer passing here is Auren's to notice. Only in the window being used, so the edge
 /// does nothing while another program's pointer crosses it.
 fn watched(window: HWND, target: &Target, point: POINT) -> bool {
-    let inside = target.watched.iter().any(|r| within(r, point));
+    let inside = waits_at(target, point);
     let spent = MOUSE.with_borrow_mut(|mouse| {
         mouse.pressed_watched &= inside;
         mouse.pressed_watched
