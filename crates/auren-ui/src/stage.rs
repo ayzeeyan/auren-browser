@@ -8,7 +8,7 @@ use crate::command::Command;
 use crate::glyph::{Glyph, glyph};
 use crate::theme::{BODY, HEADING, RADIUS, STAGE_RADIUS, Theme};
 use crate::widgets::{button, runs};
-use crate::{find, pages};
+use crate::{carry, find, pages};
 
 const DIVIDER_W: f32 = 9.0;
 
@@ -26,7 +26,8 @@ pub fn view(s: &Shell, stage_w: f32, sidebar_w: f32, t: &Theme) -> El {
         .shadow(2.0, 14.0, t.shadow);
     let workspace = s.browser.workspace();
     let Some(split) = workspace.split() else {
-        return stage.child(page(s, s.browser.active_tab(), t).grow(1.0)).children(find::view(s, t));
+        let page = page(s, s.browser.active_tab(), t).grow(1.0);
+        return stage.child(page).children(find::view(s, t)).children(carry::over_page(s, stage_w, None, t));
     };
     let (Some(left), Some(right)) = (s.browser.tab(split.left), s.browser.tab(split.right)) else {
         return stage;
@@ -38,6 +39,7 @@ pub fn view(s: &Shell, stage_w: f32, sidebar_w: f32, t: &Theme) -> El {
         .child(divider(sidebar_w, room, t))
         .child(pane(s, right, t).w(room - left_w))
         .children(find::view(s, t))
+        .children(carry::over_page(s, stage_w, Some(left_w + DIVIDER_W / 2.0), t))
 }
 
 /// One side of a split. A line along the top marks the side with the focus.

@@ -37,6 +37,8 @@ pub enum Command {
     Put(Cargo, Place),
     /// The same, and turns to the workspace it went to.
     PutAndGo(Cargo, Place),
+    /// Shows a tab on the left side of the page in view, or on its right.
+    SplitAt(TabId, bool),
     /// Brings back one of the closed tabs.
     Reopen(usize),
     // Groups.

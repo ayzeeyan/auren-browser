@@ -308,6 +308,77 @@ fn the_first_tab_is_pinned_where_new_tab_was() {
     rest(&mut rt);
 }
 
+/// Carries a tab over the page, this far from its left side to its right one.
+fn over_page(rt: &mut Runtime<Shell>, part: f32) -> (f32, f32) {
+    let (rect, _) = rt.presented("stage").unwrap();
+    let at = (rect[0] + rect[2] * part, rect[1] + rect[3] / 2.0);
+    rt.pointer_move(at.0, at.1);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    at
+}
+
+#[test]
+fn at_a_side_of_the_page_a_tab_opens_beside_it() {
+    let (mut rt, t) = with_tabs(4);
+    drive(&mut rt, Command::SelectTab(t[0]));
+    let panes = |rt: &Runtime<Shell>| rt.state.browser().workspace().split().map(|split| (split.left, split.right));
+    let before = rt.state.browser().clone();
+    let drop_at = |rt: &mut Runtime<Shell>, id: TabId, part: f32| {
+        let away = if id == t[3] { t[2] } else { t[3] };
+        carry(rt, &tab(id), &tab(away), 0.0);
+        let (x, y) = over_page(rt, part);
+        rt.pointer_up(x, y);
+        rt.frame(FRAME);
+        rest(rt);
+    };
+
+    carry(&mut rt, &tab(t[1]), &tab(t[3]), 0.0);
+    over_page(&mut rt, 0.1);
+    assert!(rt.find("beside-left").is_some() && rt.find("beside-right").is_none());
+    over_page(&mut rt, 0.9);
+    assert!(rt.find("beside-right").is_some());
+    over_page(&mut rt, 0.5);
+    assert!(rt.find("beside-right").is_none(), "not in the middle");
+    over_page(&mut rt, 0.1);
+    plain(&mut rt, Key::Escape);
+    rt.pointer_up(60.0, 300.0);
+    rest(&mut rt);
+    assert_eq!(*rt.state.browser(), before);
+
+    drop_at(&mut rt, t[1], 0.5);
+    drop_at(&mut rt, t[0], 0.1);
+    assert_eq!(*rt.state.browser(), before, "nor beside itself");
+
+    drop_at(&mut rt, t[1], 0.1);
+    assert_eq!((panes(&rt), rt.state.browser().active()), (Some((t[1], t[0])), t[1]));
+    assert_eq!(order(&rt, &t), "| 0 1 2 3", "the list is as it was");
+    assert!(rt.find("note").is_none());
+    drop_at(&mut rt, t[2], 0.9);
+    assert_eq!(panes(&rt), Some((t[1], t[2])));
+    assert!(rt.find("note").is_some(), "one went out of sight");
+    drive(&mut rt, Command::Undo);
+    assert_eq!((panes(&rt), rt.state.browser().active()), (Some((t[1], t[0])), t[1]));
+    drop_at(&mut rt, t[0], 0.1);
+    assert_eq!(panes(&rt), Some((t[0], t[1])), "both in view change sides");
+}
+
+#[test]
+fn a_group_or_several_tabs_do_not_open_beside_the_page() {
+    let (mut rt, t) = with_tabs(4);
+    drive(&mut rt, Command::SelectTab(t[0]));
+    drive(&mut rt, Command::ChooseTab(t[1]));
+    drive(&mut rt, Command::ChooseTab(t[2]));
+    carry(&mut rt, &tab(t[1]), &tab(t[3]), 0.0);
+    let (x, y) = over_page(&mut rt, 0.1);
+    assert!(rt.find("beside-left").is_none());
+    rt.pointer_up(x, y);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert!(rt.state.browser().workspace().split().is_none());
+    assert_eq!(order(&rt, &t), "| 0 1 2 3");
+}
+
 #[test]
 fn a_move_is_taken_back_whole_whoever_asked_for_it() {
     let (mut rt, t) = with_tabs(5);

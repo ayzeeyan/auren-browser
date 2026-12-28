@@ -40,7 +40,7 @@ impl Undo {
     fn says(&self) -> String {
         match self {
             Self::Hidden(_) => "Hidden on this site from now on".to_owned(),
-            Self::Moved(what, ..) => format!("Moved {what}"),
+            Self::Moved(what, ..) => what.clone(),
             Self::Closed(count) => format!("Closed {}", tabs(*count)),
             Self::Opened(name, opened) => match (opened.added.len(), opened.already) {
                 (0, _) => format!("{name} was open already"),

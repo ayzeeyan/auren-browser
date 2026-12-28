@@ -9,14 +9,14 @@ use auren_core::{
     Browser, Cargo, Group, GroupId, Place, Row, Section, SidebarMode, Tab, TabId, Workspace, WorkspaceId,
 };
 use rune::{
-    Align, DragPayload, El, Key, KeyEvent, Mods, PayloadDragOutcome, PayloadHover, PointerEvent, Side, Tx, WakeKey, el,
-    row, text,
+    Align, DragPayload, El, Key, KeyEvent, Mods, PayloadDragOutcome, PayloadHover, PointerEvent, Side, Transition, Tx,
+    WakeKey, el, row, text,
 };
 
 use crate::command::Command;
 use crate::glyph::{Glyph, glyph};
 use crate::sidebar::{self, FOOT, INDENT, site_icon};
-use crate::theme::{LABEL, RADIUS, ROW_GAP, ROW_H, SMALL, STRONG, TILE_GAP, TILE_H, Theme};
+use crate::theme::{INSET, LABEL, RADIUS, ROW_GAP, ROW_H, SMALL, STRONG, TILE_GAP, TILE_H, Theme};
 use crate::widgets::overlay;
 use crate::{SELECT, Shell};
 
@@ -29,13 +29,23 @@ pub struct Carry {
     cargo: Option<Cargo>,
     /// Where on the row it was taken hold of.
     grip: [f32; 2],
-    aim: Option<Place>,
+    aim: Option<Aim>,
     /// What it is held over that opens after a while, and since when.
     waits: Option<(Opens, f64)>,
     /// Groups that opened to let it in. They fold again once it is let go.
     opened: Vec<GroupId>,
     /// The workspace whose tabs the sidebar shows meanwhile. The page stays.
     visits: Option<WorkspaceId>,
+}
+
+/// What becomes of something that is let go now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Aim {
+    Put(Place),
+    /// Shown on the left side of the page in view, or on its right.
+    Beside {
+        left: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,9 +75,17 @@ impl Carry {
         self.cargo == Some(Cargo::Group(id))
     }
 
+    /// The place in a list it would go to.
+    fn place(&self) -> Option<Place> {
+        match self.aim? {
+            Aim::Put(place) => Some(place),
+            Aim::Beside { .. } => None,
+        }
+    }
+
     /// Whether it would go into this group while that is folded.
     pub fn enters(&self, group: &Group) -> bool {
-        self.aim.is_some_and(|aim| aim.section == Section::Group(group.id())) && self.folded(group)
+        self.place().is_some_and(|aim| aim.section == Section::Group(group.id())) && self.folded(group)
     }
 
     /// Whether a group hides its tabs. One that opened for what is carried does not.
@@ -80,9 +98,9 @@ impl Carry {
         workspace.rows_with(&self.opened)
     }
 
-    fn take_aim(&mut self, aim: Option<Place>, workspace: &Workspace, tx: &mut Tx) {
+    fn take_aim(&mut self, aim: Option<Aim>, workspace: &Workspace, tx: &mut Tx) {
         self.aim = aim;
-        let elsewhere = aim.map(|aim| aim.workspace).filter(|id| *id != workspace.id()).map(Opens::Workspace);
+        let elsewhere = self.place().map(|aim| aim.workspace).filter(|id| *id != workspace.id()).map(Opens::Workspace);
         let group = || workspace.groups().iter().find(|group| self.enters(group)).map(|group| Opens::Group(group.id()));
         let over = elsewhere.or_else(group);
         if self.waits.map(|(what, _)| what) != over {
@@ -208,7 +226,7 @@ pub fn workspaces(s: &Shell, t: &Theme) -> Option<El> {
         let id = workspace.id();
         let ink = t.workspace(workspace.accent());
         let shown = s.here().id() == id;
-        let lit = !shown && s.carry.aim.is_some_and(|aim| aim.workspace == id);
+        let lit = !shown && s.carry.place().is_some_and(|aim| aim.workspace == id);
         let dot = row().w(ROW_H).min_w(0.0).center().child(el().size(10.0, 10.0).radius(5.0).fill(ink));
         let chip = row()
             .key(format!("carry-workspace-{}", id.get()))
@@ -250,7 +268,7 @@ pub fn pin(s: &Shell, open: bool, t: &Theme) -> Option<El> {
         return None;
     }
     let end = |s: &Shell, _: &Cargo, _| Place { workspace: s.here().id(), section: Section::Pinned, before: None };
-    let lit = s.carry.aim.is_some_and(|aim| aim.section == Section::Pinned);
+    let lit = s.carry.place().is_some_and(|aim| aim.section == Section::Pinned);
     let place = row().key("carry-pin").w_full().h(ROW_H).px(10.0).gap(10.0).center_y().radius(RADIUS).shrink_by(0.0);
     let place =
         if lit { place.fill(t.accent.alpha(0.14)).border(1.0, t.accent) } else { place.border(1.0, t.hairline) };
@@ -271,15 +289,22 @@ impl Shell {
     }
 }
 
-fn target(key: &str, takes: fn(&Cargo) -> bool, aim: impl Fn(&Shell, &Cargo, PointerEvent) -> Place + 'static) -> El {
+/// Takes things to a place in a list.
+fn target(key: &str, takes: fn(&Cargo) -> bool, to: impl Fn(&Shell, &Cargo, PointerEvent) -> Place + 'static) -> El {
+    area(key, move |s, cargo, at| takes(cargo).then(|| Aim::Put(to(s, cargo, at))))
+}
+
+/// A part of the window that does something with what is let go over it. It lies over what is there and lets
+/// ordinary presses through.
+fn area(key: &str, aim: impl Fn(&Shell, &Cargo, PointerEvent) -> Option<Aim> + 'static) -> El {
     let aim = Rc::new(aim);
     let to = Rc::clone(&aim);
     el().key(key)
         .absolute(0.0, 0.0)
         .w_full()
-        .accepts_payload(move |_: &Shell, load: &DragPayload| load.downcast_ref().is_some_and(takes))
+        .accepts_payload(|_: &Shell, load: &DragPayload| load.downcast_ref::<Cargo>().is_some())
         .on_payload_hover(move |s: &mut Shell, hover: &PayloadHover, tx: &mut Tx| {
-            let aim = hover.downcast_ref().zip(hover.point()).map(|(cargo, at)| aim(s, cargo, at));
+            let aim = hover.downcast_ref().zip(hover.point()).and_then(|(cargo, at)| aim(s, cargo, at));
             if s.carry.aim == aim {
                 return tx.live_only();
             }
@@ -287,12 +312,56 @@ fn target(key: &str, takes: fn(&Cargo) -> bool, aim: impl Fn(&Shell, &Cargo, Poi
             s.carry.take_aim(aim, here, tx);
         })
         .on_payload_drop_as(move |s: &mut Shell, cargo: &Cargo, at: PointerEvent, tx: &mut Tx| {
-            let place = to(s, cargo, at);
-            let stays = place.workspace != s.here().id() || s.carry.visits.is_none();
-            let put = if stays { Command::Put } else { Command::PutAndGo };
-            s.run(put(cargo.clone(), place), tx);
-            tx.animated();
+            if let Some(command) = to(s, cargo, at).and_then(|aim| command(s, cargo, aim)) {
+                s.run(command, tx);
+                tx.animated();
+            }
         })
+}
+
+/// The one action that does it.
+fn command(s: &Shell, cargo: &Cargo, aim: Aim) -> Option<Command> {
+    Some(match (aim, cargo) {
+        (Aim::Put(place), _) if s.carry.visits.is_some() && place.workspace == s.here().id() => {
+            Command::PutAndGo(cargo.clone(), place)
+        }
+        (Aim::Put(place), _) => Command::Put(cargo.clone(), place),
+        (Aim::Beside { left }, Cargo::Tabs(ids)) => Command::SplitAt(*ids.first()?, left),
+        (Aim::Beside { .. }, Cargo::Group(_)) => return None,
+    })
+}
+
+/// Lies over the page in view, which a tab can be opened beside. `middle` is where two of them meet.
+pub fn over_page(s: &Shell, width: f32, middle: Option<f32>, t: &Theme) -> Option<El> {
+    let Some(Cargo::Tabs(ids)) = &s.carry.cargo else { return None };
+    let &[id] = &ids[..] else { return None };
+    let workspace = s.browser.workspace();
+    let active = workspace.active();
+    let (left, right) = workspace.split().map_or((active, active), |split| (split.left, split.right));
+    // The hidden sidebar lies over the page while something is carried from it.
+    let from = if s.sleek() { s.browser.prefs.sidebar_width + 2.0 * INSET } else { 0.0 };
+    let over = area("carry-page", move |_, _, at| {
+        let near = (at.w - from) / 3.0;
+        let side = match middle {
+            _ if at.x < from => None,
+            Some(middle) => Some(at.x < middle),
+            None if at.x < from + near => Some(true),
+            None => (at.x > at.w - near).then_some(false),
+        };
+        side.filter(|side| id != if *side { left } else { right }).map(|left| Aim::Beside { left })
+    });
+    let soft = |left: bool| {
+        let middle = middle.unwrap_or(width / 2.0);
+        let (x, w) = if left { (0.0, middle) } else { (middle, width - middle) };
+        let pane = el().w_full().h_full().radius(RADIUS + 2.0).fill(t.accent.alpha(0.16)).border(1.5, t.accent);
+        let pane = el().key(if left { "beside-left" } else { "beside-right" }).padding(8.0).child(pane).inert();
+        pane.absolute(x, 0.0).w(w).h_full().transition(Transition::opacity())
+    };
+    let shown = match s.carry.aim {
+        Some(Aim::Beside { left }) => Some(soft(left)),
+        _ => None,
+    };
+    Some(el().key("carry-over-page").absolute(0.0, 0.0).w_full().h_full().children(shown).child(over.h_full()))
 }
 
 /// The place `y` down the list.
@@ -310,7 +379,7 @@ fn place(s: &Shell, cargo: &Cargo, y: f32) -> Place {
 /// The line where it would go, drawn in the list.
 pub fn line(s: &Shell, rows: &[Row], tops: &[f32], t: &Theme) -> Option<El> {
     let workspace = s.here();
-    let aim = s.carry.aim.filter(|aim| aim.workspace == workspace.id())?;
+    let aim = s.carry.place().filter(|aim| aim.workspace == workspace.id())?;
     if workspace.groups().iter().any(|group| s.carry.enters(group)) {
         return None;
     }
@@ -325,7 +394,7 @@ pub fn line(s: &Shell, rows: &[Row], tops: &[f32], t: &Theme) -> Option<El> {
 
 /// The same between two pinned tabs, upright where they stand side by side.
 pub fn tile_line(s: &Shell, across: usize, width: f32, t: &Theme) -> Option<El> {
-    let aim = s.carry.aim.filter(|aim| aim.section == Section::Pinned)?;
+    let aim = s.carry.place().filter(|aim| aim.section == Section::Pinned)?;
     let pinned: Vec<TabId> = s.here().tabs().iter().filter(|tab| tab.pinned()).map(Tab::id).collect();
     let slot = aim.before.and_then(|id| pinned.iter().position(|other| *other == id)).unwrap_or(pinned.len());
     let line = el().key("carry-line").radius(1.0).fill(t.accent).inert();
@@ -405,11 +474,19 @@ fn preview(s: &Shell, t: &Theme) -> El {
 }
 
 /// What letting go would do, in a word or two.
-fn verb(s: &Shell, aim: Place) -> String {
-    let to = s.browser.workspaces().iter().find(|w| w.id() == aim.workspace && w.id() != s.browser.workspace().id());
-    let verb = if aim.section == Section::Pinned { "Pin" } else { "Move" };
-    match to {
-        Some(to) if aim.section == Section::Pinned => format!("{verb} in {}", to.name()),
+fn verb(s: &Shell, aim: Aim) -> String {
+    let here = s.browser.workspace();
+    let place = match aim {
+        Aim::Put(place) => place,
+        Aim::Beside { .. } => {
+            let there = |id: &TabId| here.split().is_some_and(|split| split.contains(*id));
+            let swaps = matches!(&s.carry.cargo, Some(Cargo::Tabs(ids)) if ids.iter().any(there));
+            return if swaps { "Change sides" } else { "Open beside" }.to_owned();
+        }
+    };
+    let verb = if place.section == Section::Pinned { "Pin" } else { "Move" };
+    match s.browser.workspaces().iter().find(|w| w.id() == place.workspace && w.id() != here.id()) {
+        Some(to) if place.section == Section::Pinned => format!("{verb} in {}", to.name()),
         Some(to) => format!("{verb} to {}", to.name()),
         None => verb.to_owned(),
     }

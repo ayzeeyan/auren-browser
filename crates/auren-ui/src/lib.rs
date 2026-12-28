@@ -649,7 +649,7 @@ impl Shell {
                 | Command::CloseDuplicates
                 | Command::CloseGroup(_)
         );
-        let goes = matches!(command, Command::PutAndGo(..));
+        let goes = matches!(command, Command::PutAndGo(..) | Command::SplitAt(..));
         let moves = self.moving(&command).map(|what| (self.browser.arrangement(), what));
         let worth = |b: &Browser| b.all_tabs().filter(|tab| !tab.private() && !tab.location().is_new_tab()).count();
         let before = if many { worth(&self.browser) } else { 0 };
@@ -932,6 +932,7 @@ impl Shell {
                 }
             }
             Command::SplitWith(id) => drop(b.split_with(id)),
+            Command::SplitAt(id, left) => drop(b.split_at(id, left)),
             Command::SetKeep(id, keep) => drop(b.set_keep(id, keep)),
             Command::SetAwake(site, awake) => {
                 b.library.set_awake(&site, awake);
@@ -1564,7 +1565,7 @@ impl Shell {
                 .workspaces()
                 .iter()
                 .find(|w| w.id() == workspace && w.id() != self.browser.workspace().id());
-            to.map_or((what.clone(), false), |to| (format!("{what} to {}", to.name()), true))
+            to.map_or((format!("Moved {what}"), false), |to| (format!("Moved {what} to {}", to.name()), true))
         };
         Some(match command {
             Command::Put(Cargo::Tabs(ids), place) | Command::PutAndGo(Cargo::Tabs(ids), place) => {
@@ -1578,8 +1579,12 @@ impl Shell {
             }
             Command::MoveToWorkspace(_, workspace) => to(worksets::tabs(1), *workspace),
             Command::MoveChosen(workspace) => to(worksets::tabs(self.chosen.len()), *workspace),
-            Command::GroupChosen => (worksets::tabs(self.chosen.len()), false),
-            Command::SetPinned(..) | Command::PinActive | Command::SetGroup(..) => (worksets::tabs(1), false),
+            Command::GroupChosen => (format!("Moved {}", worksets::tabs(self.chosen.len())), false),
+            Command::SetPinned(..) | Command::PinActive | Command::SetGroup(..) => ("Moved 1 tab".to_owned(), false),
+            Command::SplitAt(id, _) => {
+                let split = self.browser.workspace().split();
+                (format!("Opened {} beside", self.browser.tab(*id)?.title()), split.is_some_and(|s| !s.contains(*id)))
+            }
             _ => return None,
         })
     }
