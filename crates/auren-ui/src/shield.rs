@@ -70,6 +70,30 @@ fn grouped(n: u64) -> String {
     out
 }
 
+/// Which lists are at work, and how old the oldest is.
+fn lists_in_use(look: &Look) -> String {
+    let used = |list: &&List| look.settings.list(list.id).is_some_and(|state| state.enabled && state.updated > 0);
+    let names: Vec<_> = CATALOGUE.iter().filter(used).map(|list| list.name).collect();
+    let Some((last, rest)) = names.split_last() else {
+        return "Goes by the few rules that come with Auren.".to_owned();
+    };
+    let names = if rest.is_empty() { (*last).to_owned() } else { format!("{} and {last}", rest.join(", ")) };
+    let states = CATALOGUE.iter().filter(used).filter_map(|list| look.settings.list(list.id));
+    let oldest = states.map(|state| state.updated).min().and_then(|at| DateTime::from_timestamp(at as i64, 0));
+    let since = oldest.map(|at| format!(", from {}", at.with_timezone(&Local).format("%-d %B")));
+    format!("Goes by {names}{}.", since.unwrap_or_default())
+}
+
+/// Why a list could not be fetched or brought up to date.
+fn late_list(look: &Look) -> Option<String> {
+    CATALOGUE.iter().find_map(|list| {
+        let state = look.settings.list(list.id).filter(|state| state.enabled)?;
+        let error = state.error.as_ref()?;
+        let what = if state.updated > 0 { "is not up to date" } else { "is not here yet" };
+        Some(format!("{} {what}. {error}", list.name))
+    })
+}
+
 /// Whether any list that was fetched is in use, rather than only the few rules Auren brings.
 fn has_lists(look: &Look) -> bool {
     look.settings.lists.values().any(|state| state.enabled && state.updated > 0)
@@ -86,6 +110,7 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
     let works = here.works();
     let _ = insets;
     let state = match (works, here.look.settings.level) {
+        (true, level) if here.look.settings.aggressive => format!("{} and aggressive protection", level.name()),
         (true, level) => format!("{} protection", level.name()),
         (false, Level::Off) => "Off everywhere".to_owned(),
         (false, _) if here.excepted => "Off on this site".to_owned(),
@@ -184,12 +209,12 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
         card = card.child(list);
     }
     let parts = here.look.settings.parts();
-    let hiding = match (works, parts.hiding) {
-        (true, true) => "Leftover frames and named parts of the page are hidden.",
-        (true, false) => "Nothing on the page itself is hidden.",
-        (false, _) => "Pages of this site load as they are.",
-    };
-    card = card.child(text(hiding).font(SMALL).color(t.muted).wrap().mt(10.0));
+    let lists = if works { lists_in_use(&here.look) } else { "Pages of this site load as they are.".to_owned() };
+    card = card.child(text(lists).font(SMALL).color(t.muted).wrap().mt(10.0)).children(
+        late_list(&here.look)
+            .filter(|_| works)
+            .map(|late| text(late).key("shield-late").role("status").font(SMALL).color(t.danger).wrap().mt(4.0)),
+    );
     if s.stale_shield == Some(s.browser.active()) {
         card = card.child(
             row()

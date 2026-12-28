@@ -5,7 +5,7 @@ mod common;
 use auren_core::{
     Appearance, Browser, InternalPage, Layout, Load, Location, Memory, SessionFile, SidebarMode, TabId, ThemePreference,
 };
-use auren_shield::{Reason, Shield};
+use auren_shield::{ListState, Reason, Shield};
 use auren_ui::{
     Command, Download, DownloadState, EngineEvent, Grant, Permission, Pick, Profile, Profiles, Shell, Stopped, Store,
     Tally,
@@ -1787,6 +1787,24 @@ fn shield_shows_what_it_blocked_and_can_be_turned_off_for_a_site() {
     assert!(shield.look().settings.sites.is_empty());
     plain(&mut rt, Key::Escape);
     assert!(rt.find("shield-panel").is_none());
+}
+
+#[test]
+fn the_panel_says_why_a_list_is_late() {
+    let (mut rt, ..) = one_page();
+    let late = |error: Option<&str>| {
+        let mut settings = auren_shield::Settings::default();
+        let error = error.map(str::to_owned);
+        let state = ListState { enabled: true, updated: 1_782_000_000, error, ..ListState::default() };
+        settings.lists.insert("easylist".into(), state);
+        Shield::in_memory(settings)
+    };
+    for (shield, says) in [(late(None), false), (late(Some("The server could not be reached.")), true)] {
+        rt.update(move |s: &mut Shell, _| s.set_shield(shield));
+        drive(&mut rt, Command::ShowShield);
+        assert_eq!(rt.find("shield-late").is_some(), says);
+        drive(&mut rt, Command::Dismiss);
+    }
 }
 
 #[test]
