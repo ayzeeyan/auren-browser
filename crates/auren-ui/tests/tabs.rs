@@ -307,3 +307,84 @@ fn the_page_taking_the_keyboard_back_changes_nothing_under_the_pointer() {
         assert_eq!(ids(&rt), left);
     }
 }
+
+/// Three pages of one site, one of them open twice, and one elsewhere that is in use.
+fn untidy() -> Browser {
+    let mut b = Browser::default();
+    b.navigate(b.active(), web("https://a.example/1")).unwrap();
+    for url in ["https://a.example/2", "https://a.example/1", "https://a.example/3", "https://b.example/"] {
+        b.open_tab(web(url));
+    }
+    b
+}
+
+#[test]
+fn tidying_shows_what_it_would_do_and_is_taken_back_whole() {
+    let mut rt = open_with(Shell::new(untidy(), None, None), SIZE);
+    let t = ids(&rt);
+    drive(&mut rt, Command::PreviewTidy);
+    assert!(rt.find(&format!("tidy-close-{}", t[2].get())).is_some() && rt.find("tidy-group-0").is_some());
+    assert_eq!(ids(&rt), t, "nothing has happened yet");
+    plain(&mut rt, Key::Enter);
+    assert!(rt.find("tidy").is_some() && ids(&rt) == t, "Enter alone tidies nothing, it unticks the first line");
+    click(&mut rt, "tidy-up");
+    assert_eq!(ids(&rt), [t[0], t[1], t[3], t[2], t[4]], "grouped, and nothing closed");
+    click(&mut rt, "note-undo");
+    assert_eq!(ids(&rt), t);
+
+    drive(&mut rt, Command::PreviewTidy);
+    click(&mut rt, "tidy-group-0");
+    click(&mut rt, "tidy-up");
+    assert_eq!(ids(&rt), [t[0], t[1], t[3], t[4]]);
+    assert!(rt.state.browser().workspace().groups().is_empty(), "it was unticked");
+    click(&mut rt, "note-undo");
+    assert_eq!(ids(&rt).len(), 5);
+
+    let before = ids(&rt);
+    drive(&mut rt, Command::PreviewTidy);
+    click(&mut rt, "tidy-up");
+    let [group] = rt.state.browser().workspace().groups() else { panic!("one group") };
+    assert_eq!((group.name(), rt.state.browser().workspace().members(group.id()).count()), ("a.example", 3));
+    click(&mut rt, "note-undo");
+    let urls = |b: &Browser| b.workspace().tabs().iter().map(|tab| tab.location().url().to_owned()).collect::<Vec<_>>();
+    assert_eq!(urls(rt.state.browser()), urls(&untidy()), "every page is back in its place");
+    assert!(rt.state.browser().workspace().groups().is_empty());
+    assert_eq!(rt.state.browser().active(), *before.last().unwrap());
+    drive(&mut rt, Command::PreviewTidy);
+    click(&mut rt, "tidy-up");
+    drive(&mut rt, Command::PreviewTidy);
+    assert!(rt.find("tidy-up").is_none(), "there is nothing left to do");
+}
+
+#[test]
+fn only_pages_nobody_needs_are_put_to_sleep() {
+    let mut b = Browser::default();
+    let first = b.active();
+    b.navigate(first, web("https://a.example/")).unwrap();
+    let (mut rt, log) = with_engine(b);
+    let open = |rt: &mut Runtime<Shell>, url: &str| {
+        drive(rt, Command::NewTab);
+        drive(rt, Command::Open(web(url)));
+        rt.state.browser().active()
+    };
+    let typed = open(&mut rt, "https://b.example/");
+    let loud = open(&mut rt, "https://c.example/");
+    tell(&mut rt, &log, loud, EngineEvent::Sound { playing: true, muted: false });
+    let late = open(&mut rt, "https://d.example/");
+    // Not long enough for pages to be paused by themselves.
+    drive(&mut rt, Command::SetMemory(auren_core::Memory::Performance));
+    pass(&mut rt, 700);
+    let shown = open(&mut rt, "https://e.example/");
+    drive(&mut rt, Command::PreviewTidy);
+    let line = |id: TabId| format!("tidy-sleep-{}", id.get());
+    assert!(rt.find(&line(loud)).is_none() && rt.find(&line(shown)).is_none());
+    assert!(rt.find(&line(late)).is_some(), "one that was seen just now is offered");
+    log.borrow_mut().orders.clear();
+    click(&mut rt, "tidy-up");
+    assert_eq!(count(&log, "pause"), 2, "but not ticked");
+    tell(&mut rt, &log, first, EngineEvent::Paused { paused: true, edited: false, scroll: [0, 90] });
+    tell(&mut rt, &log, typed, EngineEvent::Paused { paused: true, edited: true, scroll: [0, 0] });
+    assert_eq!(log.borrow().orders.last().unwrap(), &format!("close {}", first.get()));
+    assert_eq!(count(&log, "close"), 1, "what was typed into the other stays");
+    assert_eq!(rt.state.browser().tab(first).unwrap().view.scroll, [0, 90]);
+}

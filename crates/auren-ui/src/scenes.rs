@@ -132,6 +132,24 @@ pub const SCENES: &[Scene] = &[
         shielded(s);
         s.overlay = Some(crate::Overlay::Shield([20.0, 84.0]));
     }),
+    ("tidy", |s| {
+        sample(s);
+        let b = &mut s.browser;
+        for (url, title) in [
+            ("https://garden.example/roses", "When to cut roses back"),
+            ("https://garden.example/soil", "What the soil needs in March"),
+            ("https://garden.example/beds", "Raised beds"),
+            ("https://garden.example/roses", "When to cut roses back"),
+        ] {
+            let id = b.open_tab(Location::Web(url.to_owned()));
+            b.set_title(id, title).ok();
+        }
+        for (i, tab) in b.workspace().tabs().iter().filter(|tab| tab.location().is_web()).enumerate() {
+            let page = s.pages.entry(tab.id()).or_insert_with(crate::Page::new);
+            page.hidden_since = Some(-200.0 * i as f64);
+        }
+        s.overlay = Some(Overlay::Tidy(Box::new(crate::tidy::Preview::of(s, 60.0))));
+    }),
     ("site", |s| {
         shielded(s);
         playing(s);
