@@ -135,8 +135,8 @@ fits, checks that it is a selector and nothing else, shows the page without it, 
 - **Custom**: advertisements, trackers and hiding, each by itself.
 
 Apart from these there is **Aggressive**, off unless turned on: every frame and beacon that goes to another site is
-blocked, whether or not a list names it. It breaks embedded videos and maps, payments and signing in, and says so. Until
-0.3 it was a level called Strict; whoever chose that has Standard and Aggressive now.
+blocked, whether or not a list names it. It breaks embedded videos and maps, payments and signing in, and says so. In
+0.2 it was a level called Strict; whoever chose that has Standard and Aggressive now.
 
 A site can be left alone for good, or until Auren closes. In a private tab it is always the latter. **Fix this site**, in
 the panel and in the palette, does the second and loads the page anew. If something was typed into the page, Auren asks

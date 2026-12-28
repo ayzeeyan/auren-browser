@@ -1,6 +1,6 @@
 # Security and privacy
 
-A defensive review of Auren's own code, 27 December 2026. It is not an outside audit. Auren draws web
+A defensive review of Auren's own code, 27 December 2026, gone through again for 1.0 a day later. It is not an outside audit. Auren draws web
 pages with the WebView2 runtime that comes with Windows, and relies on it for the sandbox, site
 isolation, TLS, certificate checks, cookies and SmartScreen. Auren changes none of those.
 
@@ -69,6 +69,25 @@ PASS means tested or seen; how is given. UNVERIFIED means the code says so and n
 | A certificate nobody vouches for: not opened, and no way past | PASS | Live, with a server of our own |
 | Mouse gestures listen in Auren's own window only | PASS | Code: no hook |
 
+## The features of 1.0
+
+| | Result | How |
+|---|---|---|
+| Of what is dragged in from outside, only a web address is taken, and only over Auren's own controls. No file is opened or run that way | PASS | Code and tests; links dragged live |
+| What is dropped on a page goes to that page alone, as in any browser | PASS | Live, with a part of a page, a link and a file from another program |
+| A link from a private page opens as a private tab, and private tabs cannot be kept as bookmarks or in worksets by carrying them | PASS | Interface tests |
+| Shield asks the engine from inside the process about frames of other sites and service workers, with no port open | PASS | Code: no debugging switch is passed; coverage in SHIELD.md |
+| "Fix this site" and the panel for a site write nothing down in a private tab | PASS | Interface tests |
+| Nothing of a private tab is in the profile, looked for again with the packaged 1.0 | PASS | Live: 0 files held its marker, 4 held an ordinary tab's |
+| A profile of 0.2 opens in 1.0 with nothing lost, after a hard stop too, and again in 0.2 afterwards | PASS | Live, with the two packaged programs on a copy |
+| Another program can hand Auren web addresses and pages on this PC's drives, and no network share: opening one would send the account's name to its server | PASS | Unit tests. `file:////server/page` got through until 1.0 |
+| The package needs only DLLs of Windows, holds no folder names of the PC it was built on, and lists a checksum for every file | PASS | Read from the executable and the zip; packaging stops otherwise. Never started on a PC without the Visual C++ runtime |
+
+A second reader, an AI model with no part in writing the code, went through it for 1.0 without changing anything. It found seven
+faults, all mended: four could lose something of the person's (undo brought back the wrong tabs or dropped a page with typed text, a private tab made
+its ordinary twin count as a copy, settings from a file replaced the note), and three were small ones in the engine's part and in links from other
+programs. It found no way in from a web page and no private tab leaking. That is not an audit either.
+
 ## Private tabs
 
 Ctrl Shift N opens one. Its page uses the runtime's InPrivate profile. On a runtime too old to have one,
@@ -103,7 +122,8 @@ the page fails; it never falls back to an ordinary page. Tabs opened from a priv
 ## Known gaps
 
 - Profiles keep things apart, not secret: whoever uses the Windows account can open them all.
-- Shield cannot block web sockets, and shared and service workers were not tried. See SHIELD.md.
+- Shield cannot block web sockets or shared workers. See SHIELD.md.
+- Closing a single tab, unloading one by hand and quitting do not ask about typed text. Closing several does.
 - Auren is not signed. Windows cannot tell people who made it.
 - The profile is as private as the Windows account. Bookmarks and history are plain files in it.
 - Removing one visit also removes the runtime's record of others within two minutes of it. Auren never
