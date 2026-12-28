@@ -9,13 +9,13 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
 
 | Phase | State |
 | --- | --- |
-| 22 Closing, muting and choosing tabs | Done, up to `HEAD` of this line. Seen in the real window and filmed. |
-| 23 Drag and drop throughout | Next. |
-| 24 Shield 1.0 | Waiting. |
+| 22 Closing, muting and choosing tabs | Done. Seen in the real window and filmed. |
+| 23 Drag and drop throughout | Done, up to `bc973a9`. Seen in the real window; by finger only in tests. |
+| 24 Shield 1.0 | Next. Begins with a coverage test on local servers. |
 | 25 Core and state | Waiting. Took over from 22: ask before closing several tabs when a page holds typed text. |
 | 26 Brand, 27 Repository, 28 Release | Waiting. |
 
-    .\scripts\verify.ps1            formatting, lints, 217 tests
+    .\scripts\verify.ps1            formatting, lints, 268 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
     .\scripts\package.ps1           artifacts\package\Auren-0.2-Fluid-portable.zip
@@ -55,8 +55,12 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
   not remember answers given to `file:` pages. One site's data can be cleared from the palette.
 - `drive.ps1` has `press:NAME` for the engine's own prompts, which posted clicks do not reach.
 - Tab groups: neighbouring tabs with a name and colour that fold, move whole and are saved. The active tab of a folded
-  group stays in sight. `Workspace::tab_place` and `group_place` say where a dragged line lands. Seen in the app,
-  dragging included.
+  group stays in sight. Seen in the app.
+- Carrying things (`carry.rs` in core and ui): see ARCHITECTURE.md. Links from pages and other programs go through
+  `drops.rs`, which finds Rune's drop target by `OleDropTargetInterface`, a window property OLE does not document. Without it
+  pages and Auren take no drops, and nothing else changes. `drags.rs` runs drags that carry a link on a thread of its own, or
+  Auren would not draw meanwhile. The page such a link comes from hears `dragend` with `none`, even if it took the link itself.
+- `drive.ps1`: `hold`, `carry` and `letgo` drag with the real button, and `giveup` presses the real Esc.
 - The palette also finds closed tabs, bookmarks and history, and loose spellings (`dwnl`). `finder::rank` orders them.
 - A workspace can have its own material. F6 changes pane, Ctrl Alt Up and Down change workspace.
 - When memory runs short, hidden tabs unload sooner, the longest unused first (`core::rest`). Tabs in a call, sharing the
@@ -104,7 +108,7 @@ last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-RE
 
 ## Tested only without a window
 Unloading rules (audio, typed text, pinned), renaming bookmarks, clearing ranges of history. Importing
-and exporting bookmarks, folders, paste and go, closing duplicates. There are 217 tests.
+and exporting bookmarks, folders, paste and go, closing duplicates, carrying tabs with a finger.
 
 ## Not checked
 - Touchpad scrolling and pinch, pen and touch, IME input, screen readers inside pages.

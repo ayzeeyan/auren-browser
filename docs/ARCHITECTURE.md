@@ -50,6 +50,21 @@ something holds it open, something forbids it. It keeps one timer and is tested 
 Pages hear about the pointer first, so `Placed::watched` names the strip at the edge and the panel:
 there the interface hears about it too. Presses in the strip still belong to the page.
 
+## Carrying tabs, groups and links
+
+What is on its way is one of `Cargo`, by stable ids. While it moves, `carry.rs` in `auren-ui` only keeps an `Aim`: where
+it would go if it were let go now. Lines, the card and the shelf are drawn from that, so giving up needs nothing put
+back; groups that opened and a workspace that was looked into close again. Letting go runs one `Command`, and
+`Browser::put` moves everything or nothing. The keyboard and the menus run the same command. Before it, `arrangement`
+notes where everything stood, which is what one Undo restores.
+
+Links from pages and other programs reach the same places as an address that `Location::from_outside` has read: one
+`http` or `https` address alone. Files, other schemes and text around an address are not taken. A link from a private page
+opens as a private tab, and is not offered to bookmarks or worksets.
+
+Windows allows one drop target for each window. `drops.rs` takes that place and passes each drag to the page
+or to Rune, whichever lies under it.
+
 ## A peek
 
 A peek is a tab that belongs to no workspace: `Browser::peek` holds it beside the tab it came from. The
