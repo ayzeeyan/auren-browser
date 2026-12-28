@@ -1264,6 +1264,7 @@ impl Shell {
                 self.stale_shield = Some(active);
             }
             Command::SetShieldParts(parts) => self.shield.set_custom(parts),
+            Command::SetShieldAggressive(on) => self.shield.set_aggressive(on),
             Command::SetShieldList(id, on) => self.shield.set_list(id, on),
             Command::GetShieldLists => {
                 for id in ["easylist", "easyprivacy"] {

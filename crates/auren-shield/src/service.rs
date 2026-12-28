@@ -209,6 +209,10 @@ impl Shield {
         self.change(|s| s.custom = parts);
     }
 
+    pub fn set_aggressive(&self, on: bool) {
+        self.change(|s| s.aggressive = on);
+    }
+
     pub fn set_refresh(&self, on: bool) {
         self.change(|s| s.refresh = on);
     }
@@ -475,6 +479,7 @@ impl Shield {
         *place = Arc::new(Filter {
             engines,
             parts: Some(state.settings.parts()),
+            aggressive: state.settings.aggressive && state.settings.level != Level::Off,
             sites: Arc::new(state.settings.sites.clone()),
             paused: Arc::new(state.paused.clone()),
         });
@@ -533,8 +538,8 @@ fn spawn(work: impl FnOnce() + Send + 'static) {
 fn read_settings(dir: &Path) -> (Settings, bool) {
     let path = dir.join(FILE);
     let Ok(text) = std::fs::read(&path) else { return Default::default() };
-    match serde_json::from_slice::<Settings>(&text) {
-        Ok(settings) => (settings.repaired(), false),
+    match Settings::read(&text) {
+        Ok(settings) => (settings, false),
         Err(_) => {
             std::fs::rename(&path, dir.join("shield.damaged.json")).ok();
             (Settings::default(), true)

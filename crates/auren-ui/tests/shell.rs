@@ -1838,10 +1838,11 @@ fn shields_page_sets_levels_and_rules() {
     let mut rt = open_with(shell, (1280.0, 2400.0));
     drive(&mut rt, Command::ShowPage(InternalPage::Shield));
     assert!(rt.find("notice").is_none());
-    click(&mut rt, "Strict");
-    assert_eq!(shield.look().settings.level, auren_shield::Level::Strict);
-    assert!(rt.find("notice").is_some(), "Strict says what it breaks");
-    click(&mut rt, "Standard");
+    click(&mut rt, "Aggressive");
+    assert!(shield.look().settings.aggressive);
+    assert!(rt.find("notice").is_some(), "it says what it breaks");
+    click(&mut rt, "Aggressive");
+    assert!(!shield.look().settings.aggressive);
     click(&mut rt, "rule");
     type_text(&mut rt, "||ads.example^");
     plain(&mut rt, Key::Enter);

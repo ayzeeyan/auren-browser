@@ -86,11 +86,11 @@ fn levels_and_parts() {
     let (ad, tracker) = ("https://doubleclick.net/x.js", "https://hotjar.com/x.js");
     let frame = |s: &Shield| s.filter().check("https://video.test/embed", PAGE, Kind::Frame);
     assert_eq!(frame(&shield), None);
-    shield.set_level(Level::Strict);
-    assert_eq!(frame(&shield), Some(Reason::Strict));
+    shield.set_aggressive(true);
+    assert_eq!(frame(&shield), Some(Reason::Aggressive));
     assert!(shield.filter().check("https://news.example/frame", PAGE, Kind::Frame).is_none(), "its own frames stay");
     shield.add_rule("@@||video.test^").unwrap();
-    assert_eq!(frame(&shield), None, "an exception holds in Strict too");
+    assert_eq!(frame(&shield), None, "an exception holds here too");
     shield.set_level(Level::Off);
     assert!(shield.filter().idle() && !blocks(&shield, ad, Kind::Script));
     shield.set_level(Level::Custom);
@@ -315,6 +315,21 @@ fn a_list_is_fetched_checked_kept_and_survives_bad_versions() {
     wait(&again, |_| !dir.join("shield.new").exists());
     let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name()).collect();
     assert!(!kept.iter().any(|name| name.to_string_lossy().ends_with(".new")), "{kept:?}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Before 1.0 there was a level called Strict. Whoever chose it keeps what it did.
+#[test]
+fn an_earlier_level_becomes_the_choice_it_stood_for() {
+    let dir = scratch("strict");
+    let opened = |text: &str| {
+        std::fs::write(dir.join("shield.json"), text).unwrap();
+        let settings = Shield::open(Some(dir.clone()), None).look().settings;
+        (settings.level, settings.aggressive)
+    };
+    assert_eq!(opened(r#"{"version":1,"level":"Strict"}"#), (Level::Standard, true));
+    assert_eq!(opened(r#"{"version":1,"level":"Custom","custom":{"frames":true}}"#), (Level::Custom, true));
+    assert_eq!(opened(r#"{"version":1,"level":"Standard","custom":{"frames":true}}"#), (Level::Standard, false));
     std::fs::remove_dir_all(dir).ok();
 }
 

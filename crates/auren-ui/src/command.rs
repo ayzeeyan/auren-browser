@@ -203,6 +203,7 @@ pub enum Command {
     SetShieldSite(String, bool),
     SetShieldLevel(Level),
     SetShieldParts(Parts),
+    SetShieldAggressive(bool),
     /// Uses a list, by its id, fetching it if it is not here.
     SetShieldList(&'static str, bool),
     /// Uses the two lists that matter most.

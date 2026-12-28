@@ -105,8 +105,11 @@ fits, checks that it is a selector and nothing else, shows the page without it, 
 
 - **Off**: the engine is not even asked to report requests.
 - **Standard**: what the lists name.
-- **Strict**: also every frame and beacon that goes to another site. This breaks embedded videos, payments and signing in.
-- **Custom**: each part by itself.
+- **Custom**: advertisements, trackers and hiding, each by itself.
+
+Apart from these there is **Aggressive**, off unless turned on: every frame and beacon that goes to another site is
+blocked, whether or not a list names it. It breaks embedded videos and maps, payments and signing in, and says so. Until
+0.3 it was a level called Strict; whoever chose that has Standard and Aggressive now.
 
 A site can be left alone for good, or until Auren closes. In a private tab it is always the latter.
 

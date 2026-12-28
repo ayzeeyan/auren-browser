@@ -346,19 +346,11 @@ pub fn page(s: &Shell, t: &Theme) -> El {
             match settings.level {
                 Level::Off => "Nothing is blocked or hidden.",
                 Level::Standard => "Blocks what the lists name, and hides the gaps it leaves.",
-                Level::Strict => "Also blocks every frame and ping that goes to another site.",
                 Level::Custom => "Does what you choose below.",
             },
             segmented("Shield level", &Level::ALL, settings.level, Level::name, Command::SetShieldLevel, t),
             t,
         ));
-        if settings.level == Level::Strict {
-            column = column.child(notice(
-                "Strict breaks pages. Embedded videos and maps, payment forms and signing in with another account need frames of \
-                 other sites. Turn Shield off for a site that needs them, or go back to Standard.",
-                t,
-            ));
-        }
         if settings.level == Level::Custom {
             let own = settings.custom;
             for (title, about, on, parts) in [
@@ -380,15 +372,26 @@ pub fn page(s: &Shell, t: &Theme) -> El {
                     own.hiding,
                     Parts { hiding: !own.hiding, ..own },
                 ),
-                (
-                    "Frames of other sites",
-                    "Breaks embedded videos, payments and signing in.",
-                    own.frames,
-                    Parts { frames: !own.frames, ..own },
-                ),
             ] {
                 column = column.child(setting(title, about, toggle(title, on, Command::SetShieldParts(parts), t), t));
             }
+        }
+
+        if settings.level != Level::Off {
+            let on = settings.aggressive;
+            column = column.child(setting(
+                "Aggressive: no frames of other sites",
+                "Blocks every frame and ping that goes to another site, not only those the lists name. Breaks many pages.",
+                toggle("Aggressive", on, Command::SetShieldAggressive(!on), t),
+                t,
+            ));
+            column = column.children(on.then(|| {
+                notice(
+                    "Embedded videos and maps, payment forms and signing in with another account need frames of other sites. \
+                     Where something is missing, open Shield beside the address and choose “Fix this site”.",
+                    t,
+                )
+            }));
         }
 
         column = column.child(section("Lists", t)).child(

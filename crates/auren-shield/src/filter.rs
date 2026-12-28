@@ -49,8 +49,8 @@ pub enum Reason {
     Tracker,
     /// One of the person's own rules.
     Own,
-    /// Strict blocks every frame and ping of this kind.
-    Strict,
+    /// No rule: every frame and ping to another site is blocked, because the person wants it so.
+    Aggressive,
 }
 
 /// The rules, each in the matcher of its own kind, so that changing one compiles only that one.
@@ -66,6 +66,7 @@ pub(crate) struct Engines {
 pub struct Filter {
     pub(crate) engines: Engines,
     pub(crate) parts: Option<Parts>,
+    pub(crate) aggressive: bool,
     /// Sites where nothing is done, always and until Auren closes.
     pub(crate) sites: Arc<BTreeSet<String>>,
     pub(crate) paused: Arc<BTreeSet<String>>,
@@ -84,7 +85,7 @@ impl Filter {
 
     /// Whether there is anything to ask at all.
     pub fn idle(&self) -> bool {
-        self.parts() == Parts::NONE
+        self.parts() == Parts::NONE && !self.aggressive
     }
 
     /// Whether Shield does nothing on the site of this page.
@@ -101,7 +102,7 @@ impl Filter {
     /// a site alone by the page the person sees.
     pub fn check_within(&self, url: &str, asker: &str, page: &str, kind: Kind) -> Option<Reason> {
         let parts = self.parts();
-        if parts == Parts::NONE || self.excepts(page) {
+        if self.idle() || self.excepts(page) {
             return None;
         }
         let request = Request::new(url, asker, kind.word(), "get").ok()?;
@@ -122,8 +123,8 @@ impl Filter {
             return None;
         }
         found.retain(|(result, _)| result.filter.is_some());
-        let strict = parts.frames && matches!(kind, Kind::Frame | Kind::Ping) && request.is_third_party;
-        found.first().map(|(_, reason)| *reason).or(strict.then_some(Reason::Strict))
+        let foreign = self.aggressive && matches!(kind, Kind::Frame | Kind::Ping) && request.is_third_party;
+        found.first().map(|(_, reason)| *reason).or(foreign.then_some(Reason::Aggressive))
     }
 
     /// What asks to be hidden on a page whatever it holds, and what must not be. `None` if hiding is off.

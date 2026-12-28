@@ -3,25 +3,23 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Level {
     Off,
     #[default]
     Standard,
-    /// Standard, and no frames or pings from other sites. Breaks embedded videos, payments and sign-in.
-    Strict,
     Custom,
 }
 
 impl Level {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Standard, Self::Strict, Self::Custom];
+    pub const ALL: [Self; 3] = [Self::Off, Self::Standard, Self::Custom];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Off => "Off",
             Self::Standard => "Standard",
-            Self::Strict => "Strict",
             Self::Custom => "Custom",
         }
     }
@@ -35,13 +33,11 @@ pub struct Parts {
     pub trackers: bool,
     /// Hides what rules name in the page itself.
     pub hiding: bool,
-    /// Blocks every frame and ping that goes to another site.
-    pub frames: bool,
 }
 
 impl Parts {
-    pub const NONE: Self = Self { ads: false, trackers: false, hiding: false, frames: false };
-    pub const STANDARD: Self = Self { ads: true, trackers: true, hiding: true, frames: false };
+    pub const NONE: Self = Self { ads: false, trackers: false, hiding: false };
+    pub const STANDARD: Self = Self { ads: true, trackers: true, hiding: true };
 }
 
 impl Default for Parts {
@@ -81,6 +77,9 @@ pub struct Settings {
     pub level: Level,
     /// What Custom does.
     pub custom: Parts,
+    /// Blocks every frame and ping that goes to another site, whatever the lists say. Breaks embedded videos,
+    /// payments and signing in.
+    pub aggressive: bool,
     pub lists: BTreeMap<String, ListState>,
     /// Fetches new versions of the lists in use every few days.
     pub refresh: bool,
@@ -98,6 +97,7 @@ impl Default for Settings {
             version: Self::VERSION,
             level: Level::default(),
             custom: Parts::default(),
+            aggressive: false,
             lists: BTreeMap::new(),
             refresh: true,
             rules: Vec::new(),
@@ -116,7 +116,6 @@ impl Settings {
         match self.level {
             Level::Off => Parts::NONE,
             Level::Standard => Parts::STANDARD,
-            Level::Strict => Parts { frames: true, ..Parts::STANDARD },
             Level::Custom => self.custom,
         }
     }
@@ -125,7 +124,21 @@ impl Settings {
         self.lists.get(id)
     }
 
-    pub(crate) fn repaired(mut self) -> Self {
+    /// Reads settings as they were kept, also by versions before 1.0, where being aggressive was a level.
+    pub(crate) fn read(text: &[u8]) -> serde_json::Result<Self> {
+        let mut kept: Value = serde_json::from_slice(text)?;
+        let strict = kept["level"] == "Strict";
+        let custom = kept["level"] == "Custom" && kept["custom"]["frames"] == true;
+        if let Some(kept) = kept.as_object_mut().filter(|_| strict || custom) {
+            kept.insert("aggressive".into(), true.into());
+            if strict {
+                kept.insert("level".into(), "Standard".into());
+            }
+        }
+        serde_json::from_value(kept).map(Self::repaired)
+    }
+
+    fn repaired(mut self) -> Self {
         self.version = Self::VERSION;
         self.rules.retain(|rule| crate::check_rule(rule).is_ok());
         self.rules.truncate(Self::MOST_RULES);
