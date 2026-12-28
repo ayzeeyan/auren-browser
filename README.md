@@ -67,7 +67,7 @@ needs no installation: unzip it anywhere and start `auren.exe`.
 
 | | |
 |---|---|
-| `Ctrl L` address and search | `Ctrl K` every command |
+| `Ctrl L` address and search | `Ctrl K` commands, tabs, workspaces |
 | `Ctrl T` new, `Ctrl W` close, `Ctrl Shift T` bring back | `Ctrl Tab` last used tab, `Ctrl Shift A` quick switch |
 | `Ctrl Shift E` Sleek, `Ctrl Shift X` Immersive | `Ctrl B` show or fold the sidebar |
 | `Ctrl Shift S` split view, `F6` the other side | `Ctrl Alt Up` and `Down` change workspace |

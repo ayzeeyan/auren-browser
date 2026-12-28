@@ -1,7 +1,8 @@
 # Development state
 
 **1.0.0, finished here and not published.** Everyday browsing works on real sites. Not audited, not signed, no
-updates of its own. What was done and what was proved: [history/AUREN-1.0-REPORT.md](history/AUREN-1.0-REPORT.md).
+updates of its own. What was done and what was proved: [history/AUREN-1.0-REPORT.md](history/AUREN-1.0-REPORT.md). The last preparation before publishing:
+[RELEASE-PREPARATION-REPORT.md](RELEASE-PREPARATION-REPORT.md).
 
 ## Now
 Phases 22 to 28 of the brief for 1.0 are done. The brief stays out of Git, with `reference.png`. They began at `d49fb31`, the
@@ -15,9 +16,9 @@ last commit of 0.2. The reports in `history` tell of what came before.
 | 25 Core and state | Done, up to `b5a9e3d`. A profile made by the 0.2 package opened with nothing lost, also after a hard stop. |
 | 26 Brand, look and two additions | Done, up to `68d89c1`. New mark, colours, sidebar and new tab; settings by search, tidying tabs, one panel for a site. Seen in the real window. |
 | 27 Repository | Done, up to `aaccbf8`. Audit of files and history, notices, packaging with checksums, README and the other pages, CI (never run on GitHub). Checked and packaged from an export of the tracked files. |
-| 28 Release | Done. Seven faults found by a read-only review were mended first. The package was built from `669c536` and tried by itself; commits after it change documents that are not in it. |
+| 28 Release | Done. Seven faults found by a read-only review were mended first. The package was rebuilt from `aa203bf` and tried by itself. |
 
-    .\scripts\verify.ps1            formatting, lints, 301 tests
+    .\scripts\verify.ps1            formatting, lints, 306 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
     .\scripts\package.ps1           artifacts\package\Auren-1.0.0-windows-x64-portable.zip
@@ -127,6 +128,9 @@ last commit of 0.2. The reports in `history` tell of what came before.
   as failed (`GIVES_UP` in `webview2.rs`).
 - `a11y_audit` runs over every page, menu, panel and question in a test. A new button needs 24 points and a name that holds its visible text.
 - Timings need the window in sight: Windows slows a covered one, and `compare.ps1 -Visit` needs an unlocked desktop.
+
+- Opening a split leaves both panes empty for about 0.7 s, measured on film, also with both pages loaded. Not looked into yet.
+- `scripts/release-video` films the trailer and puts it together. Run `drive.ps1` in Windows PowerShell; PowerShell 7 does not compile it.
 
 ## Works, seen in the real app
 - Navigation, redirects, search, back, forward, forms, scrolling, zoom, find in page, new-window links.
