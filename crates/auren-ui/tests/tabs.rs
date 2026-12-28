@@ -183,3 +183,33 @@ fn folded_tabs_close_in_a_row_without_a_word_of_sound() {
     rest(&mut rt);
     assert!(rt.find("tab-wing").is_none(), "and nothing stays behind");
 }
+
+#[test]
+fn the_wing_stays_under_the_pointer_while_icons_slide() {
+    let (mut rt, t) = folded();
+    point_at(&mut rt, &format!("tab-{}", t[0].get()));
+    let at = point_at(&mut rt, &wing(t[0], "close"));
+    rt.pointer_down(at.0, at.1);
+    rt.pointer_up(at.0, at.1);
+    for _ in 0..30 {
+        rt.frame(FRAME);
+        assert_eq!(rt.find(&wing(t[1], "close")), Some(at), "or the next press would be the page's");
+    }
+}
+
+#[test]
+fn one_press_too_many_beside_the_last_folded_tab_does_nothing() {
+    let (mut rt, t) = folded();
+    point_at(&mut rt, &format!("tab-{}", t[4].get()));
+    let at = point_at(&mut rt, &wing(t[4], "close"));
+    for _ in 0..4 {
+        press_at(&mut rt, at);
+    }
+    assert_eq!(ids(&rt), t[..4], "the last two are closed");
+    let ([x, y, w, h], _) = rt.presented("tab-wing").expect("the wing lies between the pointer and the page");
+    assert!((x..x + w).contains(&at.0) && (y..y + h).contains(&at.1));
+    rt.pointer_move(900.0, 400.0);
+    moment(&mut rt, 0.4);
+    rest(&mut rt);
+    assert!(rt.find("tab-wing").is_none());
+}

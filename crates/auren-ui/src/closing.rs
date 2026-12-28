@@ -68,7 +68,11 @@ pub fn close(s: &mut Shell, id: TabId, tx: &mut Tx) {
     let lines: Vec<Line> = rows.iter().map(Line::of).collect();
     let tops = sidebar::tops(s, &rows);
     s.run(Command::CloseTab(id), tx);
-    let Some(place) = place.filter(|_| s.browser.tab(id).is_none() && lines.len() > 1) else { return };
+    let Some(place) = place.filter(|_| s.browser.tab(id).is_none()) else { return };
+    if lines.len() == 1 {
+        // A new tab has taken its place, which nobody means to close.
+        return s.wing.pass(None, tops[place]);
+    }
 
     if s.closing.workspace.replace(here) != Some(here) {
         s.closing.holds.clear();
@@ -86,14 +90,13 @@ pub fn close(s: &mut Shell, id: TabId, tx: &mut Tx) {
             s.closing.holds.push(Hold { above, height: tops[place + 1] - now[at] });
         }
     }
-    // The wing of a folded sidebar goes on to the tab that takes this one's place.
-    s.wing.tab = s.wing.tab.and(heir);
+    s.wing.pass(heir, tops[place]);
     s.closing.heir = heir;
 }
 
 /// Lets go of the room kept once the pointer is elsewhere.
 pub fn step(s: &mut Shell, tx: &mut Tx) -> bool {
-    if s.closing.over_list || s.wing.tab.is_some() || (s.closing.holds.is_empty() && s.closing.heir.is_none()) {
+    if s.closing.over_list || s.wing.is_out() || (s.closing.holds.is_empty() && s.closing.heir.is_none()) {
         return false;
     }
     s.closing = Closing::default();

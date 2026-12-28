@@ -199,6 +199,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         let track = col().key("selection-track").absolute(0.0, 0.0).w_full().px(inset);
         tabs = tabs.child(track.child(above).child(slab));
     }
+    tabs = tabs.children(s.wing.seat(&rows, &tops).filter(|_| !open));
     for (i, row) in rows.iter().enumerate() {
         let below = tops[i + 1] - tops[i] - ROW_H - ROW_GAP;
         let line = match row {
@@ -454,7 +455,7 @@ pub fn sound_button(tab: &Tab, s: &Shell, t: &Theme) -> Option<El> {
 }
 
 /// Side of what is pressed on a tab. Every row keeps the last such square for closing.
-const TARGET: f32 = 28.0;
+pub const TARGET: f32 = 28.0;
 
 fn own_target(button: El) -> El {
     button.size(TARGET, TARGET).radius(7.0)

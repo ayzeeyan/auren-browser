@@ -6,18 +6,22 @@
 
 use std::time::Duration;
 
-use auren_core::{SidebarMode, Tab, TabId, site};
+use auren_core::{Row, SidebarMode, Tab, TabId, site};
 use rune::{Align, El, Side, Tx, col, el, row, text};
 
 use crate::Shell;
-use crate::sidebar::{close_button, sound_button};
-use crate::theme::{SMALL, TAB_ON, Theme};
+use crate::glyph::{Glyph, glyph};
+use crate::sidebar::{TARGET, close_button, sound_button};
+use crate::theme::{ROW_H, SMALL, TAB_ON, Theme};
 use crate::widgets::overlay;
 
 /// The icon the wing belongs to, and where the pointer is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wing {
     pub tab: Option<TabId>,
+    /// Where in the list the last tab closed was, if none took its place. The wing stays there with
+    /// nothing to press, so that one press too many does not land on the page.
+    spent: Option<f32>,
     over_icon: bool,
     over_wing: bool,
     named: bool,
@@ -27,6 +31,7 @@ pub struct Wing {
 const BRIDGE: Duration = Duration::from_millis(180);
 /// How long it rests before the name comes. After that, names follow it from icon to icon.
 const REST: Duration = Duration::from_millis(350);
+const SEAT: &str = "wing-seat";
 
 /// Gives an icon of the folded sidebar its wing.
 pub fn spread(icon: El, id: TabId) -> El {
@@ -34,7 +39,7 @@ pub fn spread(icon: El, id: TabId) -> El {
     icon.hover_delays(Duration::ZERO, BRIDGE)
         .on_hover_change(move |s: &mut Shell, over, _: &mut Tx| {
             if over {
-                s.wing = Wing { tab: Some(id), over_icon: true, over_wing: false, named: s.wing.named };
+                s.wing = Wing { tab: Some(id), over_icon: true, named: s.wing.named, ..Wing::default() };
             } else if s.wing.tab == Some(id) {
                 s.wing.over_icon = false;
                 s.wing.settle();
@@ -44,6 +49,25 @@ pub fn spread(icon: El, id: TabId) -> El {
 }
 
 impl Wing {
+    pub fn is_out(&self) -> bool {
+        self.tab.is_some() || self.spent.is_some()
+    }
+
+    /// Goes on to the tab that came to where the closed one was, `top` down the list.
+    pub fn pass(&mut self, heir: Option<TabId>, top: f32) {
+        // Beside an icon that is gone, the next one calls its own wing.
+        let kept = Self { tab: heir, spent: heir.is_none().then_some(top), over_icon: false, ..*self };
+        *self = if self.over_wing { kept } else { Self::default() };
+    }
+
+    /// Where in the list it hangs. Icons slide when one is closed, and a wing that slid along would leave
+    /// the pointer over the page meanwhile.
+    pub fn seat(&self, rows: &[Row], tops: &[f32]) -> Option<El> {
+        let of = |id| rows.iter().position(|row| matches!(row, Row::Tab(tab) if tab.id() == id));
+        let top = self.tab.and_then(of).map(|at| tops[at]).or(self.spent)?;
+        Some(el().key(SEAT).absolute(0.0, top).w_full().h(ROW_H).inert())
+    }
+
     fn settle(&mut self) {
         if !self.over_icon && !self.over_wing {
             *self = Self::default();
@@ -54,28 +78,35 @@ impl Wing {
 /// The wing, and the name beyond it.
 pub fn view(s: &Shell, t: &Theme) -> Vec<El> {
     let compact = s.browser.prefs.sidebar() == SidebarMode::Compact && s.overlay.is_none() && s.tab_drag.is_none();
+    if s.wing.spent.is_some() && compact {
+        let still = el().size(TARGET, TARGET).center().child(glyph(Glyph::Close, t.muted)).opacity(0.35);
+        return vec![attached(still, "Closed".to_owned(), SEAT.to_owned(), t)];
+    }
     let Some(tab) = s.wing.tab.filter(|_| compact).and_then(|id| s.browser.tab(id)) else { return Vec::new() };
-    let icon = format!("tab-{}", tab.id().get());
+    let icon = if tab.pinned() { format!("tab-{}", tab.id().get()) } else { SEAT.to_owned() };
     let actions: Vec<El> = close_button(tab, s, t).into_iter().chain(sound_button(tab, s, t)).collect();
     let bare = actions.is_empty();
     let mut parts = Vec::new();
     if !bare {
         // The buttons are this tab's own, so that a press begun on one never ends on another's.
         let own = row().key(format!("of-{}", tab.id().get())).gap(2.0).center_y().children(actions);
-        let card = overlay(t).radius(10.0).padding(3.0).child(own);
-        // It touches the icon, so that nothing lies between the two.
-        let place = el().key("tab-wing").role("group").label(format!("Tab: {}", tab.title())).pl(2.0);
-        let place = place.hover_delays(Duration::ZERO, BRIDGE).on_hover_change(|s: &mut Shell, over, _: &mut Tx| {
-            s.wing.over_wing = over;
-            s.wing.settle();
-        });
-        parts.push(place.child(card).anchored(icon.clone(), Side::Right, Align::Center, 0.0));
+        parts.push(attached(own, format!("Tab: {}", tab.title()), icon.clone(), t));
     }
     if s.wing.named {
         let beside = if bare { icon } else { "tab-wing".to_owned() };
         parts.push(name(tab, s, t).anchored(beside, Side::Right, Align::Center, 6.0));
     }
     parts
+}
+
+/// The wing itself. It touches the icon, so that nothing lies between the two.
+fn attached(inside: El, label: String, to: String, t: &Theme) -> El {
+    let place = el().key("tab-wing").role("group").label(label).pl(2.0);
+    let place = place.hover_delays(Duration::ZERO, BRIDGE).on_hover_change(|s: &mut Shell, over, _: &mut Tx| {
+        s.wing.over_wing = over;
+        s.wing.settle();
+    });
+    place.child(overlay(t).radius(10.0).padding(3.0).child(inside)).anchored(to, Side::Right, Align::Center, 0.0)
 }
 
 /// Whose tab it is, for whoever does not know it by its icon.
