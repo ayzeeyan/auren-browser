@@ -205,6 +205,19 @@ fn held_at_the_edge_the_list_scrolls_and_the_line_with_it() {
 }
 
 #[test]
+fn a_list_that_fits_does_not_scroll_under_what_is_carried() {
+    let (mut rt, t) = with_tabs(5);
+    let height = |rt: &Runtime<Shell>| rt.find(&tab(t[1])).unwrap().1;
+    let before = height(&rt);
+    carry(&mut rt, &tab(t[0]), &tab(t[4]), 16.0);
+    moment(&mut rt, 1.0);
+    assert_eq!(height(&rt), before);
+    plain(&mut rt, Key::Escape);
+    rt.pointer_up(60.0, 300.0);
+    rest(&mut rt);
+}
+
+#[test]
 fn the_keyboard_moves_what_the_pointer_can() {
     let (mut rt, t) = with_tabs(4);
     drive(&mut rt, Command::NewGroup(t[1]));

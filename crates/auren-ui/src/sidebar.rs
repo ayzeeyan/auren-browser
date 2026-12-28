@@ -214,7 +214,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
     };
     let chips = carry::workspaces(s, t).filter(|_| open).map(|chips| chips.w_full().mb(6.0));
     let switch = chips.unwrap_or_else(|| workspace_row(s, workspace, open, t));
-    tabs = tabs.children(carry::line(s, &rows, &tops, t)).child(carry::over_list(tops[rows.len()]));
+    tabs = tabs.children(carry::line(s, &rows, &tops, t)).child(carry::over_list(tops[rows.len()] - ROW_GAP));
 
     col()
         .key("sidebar")
