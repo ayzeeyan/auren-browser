@@ -1234,7 +1234,7 @@ fn about(s: &Shell, t: &Theme) -> El {
                 row().w_full().gap(16.0).center_y().child(mark(52.0, t)).child(
                     col()
                         .child(heading("Auren", t))
-                        .child(text("An independent browser, in early development.").font(BODY).color(t.muted)),
+                        .child(text("A web browser for Windows. Not signed, not audited.").font(BODY).color(t.muted)),
                 ),
             )
             .child(el().h(20.0))

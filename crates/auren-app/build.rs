@@ -67,7 +67,7 @@ fn version() -> Vec<u8> {
         ("OriginalFilename", "auren.exe"),
         ("FileVersion", &text),
         ("ProductVersion", &text),
-        ("Comments", "A browser in development. Not signed."),
+        ("Comments", "A web browser. Not signed."),
     ]
     .iter()
     .map(|(key, value)| {

@@ -64,7 +64,7 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "auren-app"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "auren-core",
  "auren-platform",
@@ -78,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "auren-core"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "auren-platform"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "auren-core",
  "auren-shield",
@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "auren-shield"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "adblock",
  "addr",
@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "auren-ui"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "auren-core",
  "auren-shield",
