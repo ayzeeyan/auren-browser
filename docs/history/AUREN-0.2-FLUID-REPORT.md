@@ -46,7 +46,7 @@ in `brand/`. All nine sizes in the finished `auren.exe` are byte for byte those 
 
 Brave's `adblock` crate (MPL-2.0, unchanged) does the matching; the rest is Auren's. Requests are answered through WebView2's own
 interfaces, with the engine's protocol, inside the process, for frames of other sites and beacons. No proxy, no certificate, no
-decryption. Supported syntax, limits and licences are in [SHIELD.md](SHIELD.md).
+decryption. Supported syntax, limits and licences are in [SHIELD.md](../SHIELD.md).
 
 Seen with a test page that asks four sites on this PC, judged by what its server was asked for:
 
@@ -71,7 +71,7 @@ repository or the package.
 | 1 / 15 tabs loaded | 282 / 727 MB | 296 / 730 MB |
 | 15 tabs, 14 unloaded | 433 MB | 445 MB |
 
-How, and more: [PERFORMANCE.md](PERFORMANCE.md). Battery life was not measured.
+How, and more: [PERFORMANCE.md](../PERFORMANCE.md). Battery life was not measured.
 
 ## Checked
 

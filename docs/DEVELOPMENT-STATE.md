@@ -5,7 +5,7 @@ updates of its own.
 
 ## Now
 Auren 1.0 is under way: phases 22 to 28 of its brief, which stays out of Git with `reference.png`. It began at `d49fb31`, the
-last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-REPORT.md tell of what came before.
+last commit of 0.2. The reports in `history` tell of what came before.
 
 | Phase | State |
 | --- | --- |
