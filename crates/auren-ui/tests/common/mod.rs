@@ -106,6 +106,8 @@ pub fn url(rt: &Runtime<Shell>) -> String {
 
 #[derive(Default)]
 pub struct Log {
+    /// How often the keyboard was taken back from the page.
+    pub unfocused: usize,
     /// The page last given the keyboard back.
     pub caret: Option<TabId>,
     pub orders: Vec<String>,
@@ -152,7 +154,9 @@ impl Engine for Fake {
     fn refocus(&mut self, tab: TabId) {
         self.0.borrow_mut().caret = Some(tab);
     }
-    fn unfocus(&mut self) {}
+    fn unfocus(&mut self) {
+        self.0.borrow_mut().unfocused += 1;
+    }
     fn set_muted(&mut self, tab: TabId, muted: bool) {
         self.note(format!("mute {} {muted}", tab.get()));
     }

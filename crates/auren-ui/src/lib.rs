@@ -559,10 +559,7 @@ impl Shell {
             _ => false,
         };
         if asks {
-            self.overlay = Some(Overlay::Confirm(command));
-            tx.motion(motion::SNAP);
-            tx.focus("confirm/cancel", false);
-            return;
+            return self.ask(command, tx);
         }
         // What is set in Shield's panel shows in the panel.
         let stays = matches!(command, Command::SetShieldHere(_) | Command::GetShieldLists | Command::SetShieldLevel(_))
@@ -571,6 +568,14 @@ impl Shell {
             self.overlay = None;
         }
         self.apply(command, tx);
+    }
+
+    /// Asks before running a command. The keyboard may still be in the page, where Enter would follow a link.
+    fn ask(&mut self, command: Command, tx: &mut Tx) {
+        self.overlay = Some(Overlay::Confirm(command));
+        self.with_engine(|engine| engine.unfocus());
+        tx.motion(motion::SNAP);
+        tx.focus("confirm/cancel", false);
     }
 
     /// Runs the command the open confirmation asks about.
@@ -2474,9 +2479,7 @@ impl Shell {
                 if !edited {
                     self.apply(Command::ReloadTab(id), tx);
                 } else if b.active() == id {
-                    self.overlay = Some(Overlay::Confirm(Command::ReloadTab(id)));
-                    tx.motion(motion::SNAP);
-                    tx.focus("confirm/cancel", false);
+                    self.ask(Command::ReloadTab(id), tx);
                 }
                 return;
             }

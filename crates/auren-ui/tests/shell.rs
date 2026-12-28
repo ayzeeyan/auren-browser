@@ -1825,7 +1825,9 @@ fn a_site_is_fixed_in_one_click_and_nothing_typed_is_lost() {
     assert!(orders(&log).is_empty());
     click(&mut rt, "note-undo");
     assert!(!paused());
+    let before = log.borrow().unfocused;
     tell(&mut rt, &log, id, EngineEvent::Edited(true));
+    assert!(log.borrow().unfocused > before, "or Enter would go to the page under the question");
     assert_eq!(orders(&log), [format!("ask-edited {n}")], "something was typed, so it asks first");
     click(&mut rt, "confirm/cancel");
     assert!(orders(&log).is_empty());
