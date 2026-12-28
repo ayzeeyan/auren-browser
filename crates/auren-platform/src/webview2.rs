@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use auren_core::{Location, TabId, Tracking, clean_link};
 use auren_shield::Shield;
 use auren_ui::{
-    Command, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed, PowerNow, Process,
+    CarriedLink, Command, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Placed,
+    PowerNow, Process,
 };
 use rune::{NativeView, Waker};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -131,6 +132,8 @@ struct Shared {
     controllers: Vec<(Origin, Result<ICoreWebView2CompositionController>)>,
     waker: Option<Waker>,
     window: Option<HWND>,
+    /// The link that is dragged over Auren's own controls.
+    link: Option<CarriedLink>,
 }
 
 /// Which page something came from. A tab can have several one after the other, and late news of one that is
@@ -995,6 +998,10 @@ impl Engine for WebView2 {
         }
     }
 
+    fn carried(&self) -> Option<CarriedLink> {
+        self.shared.borrow().link.clone()
+    }
+
     fn poll(&mut self) -> Vec<(TabId, EngineEvent)> {
         let mut shared = self.shared.borrow_mut();
         let Shared { downloads, events, .. } = &mut *shared;
@@ -1010,7 +1017,9 @@ impl Engine for WebView2 {
         }
         let window = shared.window;
         drop(shared);
-        if window != self.drops && window.is_some_and(drops::attach) {
+        let told = self.shared.clone();
+        let tell = move || Rc::new(move |link| note(&told, |s| s.link = link)) as drops::Tell;
+        if window != self.drops && window.is_some_and(|window| drops::attach(window, tell())) {
             self.drops = window;
         }
         self.advance();

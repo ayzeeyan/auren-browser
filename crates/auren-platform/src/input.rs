@@ -75,6 +75,9 @@ struct Mouse {
     rim: Option<Target>,
     gestures: bool,
     drag: Option<Drag>,
+    /// The page a button went down on that is not up again. A page that starts to drag something keeps the end of it to
+    /// itself, so until the pointer comes back without a button this is where it comes from.
+    pressed: Option<TabId>,
     /// When a page was last pressed with Shift down and Ctrl up.
     shifted: Option<Instant>,
 }
@@ -387,6 +390,9 @@ fn pointer_target(window: HWND) -> Option<Target> {
 fn button_or_move(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
     let held = MOUSE.with_borrow(|mouse| mouse.held.clone());
     let is_up = matches!(message, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP);
+    if w.0 & BUTTONS == 0 {
+        MOUSE.with_borrow_mut(|mouse| mouse.pressed = None);
+    }
     // A drag that began on Auren's own controls stays theirs wherever it goes.
     let elsewhere = held.is_none() && (is_up || (message == WM_MOUSEMOVE && w.0 & BUTTONS != 0));
     let target = held.clone().or_else(|| if elsewhere { None } else { target_at(point) });
@@ -427,7 +433,10 @@ fn button_or_move(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
         const SHIFT: usize = 0x04;
         const CONTROL: usize = 0x08;
         let shifted = message == WM_LBUTTONDOWN && w.0 & (SHIFT | CONTROL) == SHIFT;
-        MOUSE.with_borrow_mut(|mouse| mouse.shifted = shifted.then(Instant::now));
+        MOUSE.with_borrow_mut(|mouse| {
+            mouse.shifted = shifted.then(Instant::now);
+            mouse.pressed = Some(target.tab);
+        });
         (target.pressed)();
         focus_page(&target);
     }
@@ -441,6 +450,11 @@ fn button_or_move(window: HWND, message: u32, w: WPARAM, point: POINT) -> bool {
         }
     }
     true
+}
+
+/// The page that something being dragged comes from, if it is one of Auren's.
+pub fn pressed() -> Option<TabId> {
+    MOUSE.with_borrow(|mouse| mouse.pressed)
 }
 
 /// Whether a link that asks for a window now was pressed with Shift.
