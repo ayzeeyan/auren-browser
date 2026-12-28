@@ -470,7 +470,14 @@ fn preview(s: &Shell, t: &Theme) -> El {
         .child(text(name).font(if count > 1 { STRONG } else { LABEL }).color(t.text).shrink().min_w(0.0).truncate())
         .children(badge)
         .children(what);
-    row().pl(x + 14.0).pt(y + 12.0).child(overlay(t).key("carry-card").radius(10.0).child(card))
+    let card = overlay(t).key("carry-card").radius(10.0).child(card);
+    if matches!(s.carry.aim, Some(Aim::Beside { left: false })) {
+        // On the right there may be no room left in the window, so it hangs on the pointer's other side.
+        const WIDEST: f32 = 280.0;
+        let before = row().absolute(x - 14.0 - WIDEST, y + 12.0).w(WIDEST).justify_end().child(card);
+        return el().size(x + 1.0, y + 1.0).child(before);
+    }
+    row().pl(x + 14.0).pt(y + 12.0).child(card)
 }
 
 /// What letting go would do, in a word or two.

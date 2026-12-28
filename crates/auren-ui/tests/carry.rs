@@ -336,8 +336,10 @@ fn at_a_side_of_the_page_a_tab_opens_beside_it() {
     carry(&mut rt, &tab(t[1]), &tab(t[3]), 0.0);
     over_page(&mut rt, 0.1);
     assert!(rt.find("beside-left").is_some() && rt.find("beside-right").is_none());
-    over_page(&mut rt, 0.9);
+    let (x, _) = over_page(&mut rt, 0.98);
     assert!(rt.find("beside-right").is_some());
+    let card = rt.app_drag_preview_rect().unwrap();
+    assert!(card[0] + card[2] <= x + 2.0, "what it says stays in the window");
     over_page(&mut rt, 0.5);
     assert!(rt.find("beside-right").is_none(), "not in the middle");
     over_page(&mut rt, 0.1);
