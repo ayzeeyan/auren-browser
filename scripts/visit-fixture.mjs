@@ -9,6 +9,7 @@
 //   /many/N      a page of N pictures, whose title says how many milliseconds they took
 //   /sound       a page that hums softly once it is clicked
 //   /frag        a page with a fragment link         /log   what was asked for
+//   /story/A-TITLE   a made-up article under a drawn landscape, for pictures of Auren over a page with detail
 import { createServer } from 'node:http';
 
 const port = Number(process.argv[2] ?? 8791);
@@ -17,6 +18,23 @@ const hue = (name) => [...name].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) 
 const page = (name) => `<!doctype html><title>Page ${name}</title><link rel="icon" href="/icon/${name}.svg">
 <style>body{margin:0;height:100vh;display:grid;place-content:center;font:600 44px system-ui;color:#fff;background:hsl(${hue(name)} 45% 32%)}
 a{color:inherit;font-size:20px}</style><h1>${name}</h1><a href="/page/next">Next</a><p id="here" style="margin-top:120vh">Down here</p>`;
+
+const words = (slug) => (slug[0]?.toUpperCase() ?? '') + slug.slice(1).replaceAll('-', ' ');
+// Ridges one before the other, darker the nearer they are. The same name always draws the same land.
+function land(name) {
+    const h = hue(name), at = (n, x) => Math.sin(x / (190 - n * 18) + h * n) * (52 - n * 4) + Math.sin(x / (61 - n * 5) + h + n) * (15 + n) + Math.sin(x / 13 + n * h) * (1 + n * 0.9);
+    const ridge = (n) => {
+        const points = Array.from({ length: 161 }, (_, i) => `${i * 10} ${(330 + n * 72 + at(n, i * 10)).toFixed(1)}`);
+        return `<path d="M0 900L${points.join('L')}L1600 900Z" fill="hsl(${h + n * 7} ${26 + n * 5}% ${66 - n * 11}%)"/>`;
+    };
+    return `<svg viewBox="0 0 1600 760" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="hsl(${h + 180} 42% 58%)"/>
+<stop offset=".62" stop-color="hsl(32 88% 80%)"/></linearGradient></defs><rect width="1600" height="900" fill="url(#s)"/><circle cx="1130" cy="262" r="62" fill="#fff3d9"/>${[0, 1, 2, 3, 4, 5].map(ridge).join('')}</svg>`;
+}
+const story = (name) => `<!doctype html><html lang="en"><title>${words(name)}</title><link rel="icon" href="/icon/${name}.svg">
+<style>body{margin:0;font:19px/1.65 Georgia,serif;color:#23262b;background:#faf8f4}svg{display:block;width:100%;height:64vh}main{max-width:680px;margin:0 auto;padding:36px 24px 80px}
+h1{font-size:46px;line-height:1.1;margin:0 0 8px}small{color:#6b7078}</style>${land(name)}<main><h1>${words(name)}</h1><small>A made-up story from Auren's own test server</small>
+<p>The path leaves the road behind the last barn and climbs along the wall. By eight the mist has gone from the lower fields, and the far ridges stand one behind the other, each a little paler than the one before.</p>
+<p>There is a bench where the wall ends. Somebody has cut the names of the hills into the back of it, from left to right, and the third is spelled wrong. Nobody has minded enough to mend it.</p></main>`;
 
 createServer((request, response) => {
     const { pathname } = new URL(request.url, 'http://localhost');
@@ -29,6 +47,7 @@ createServer((request, response) => {
     asked.push(pathname);
     switch (kind) {
         case 'page': return send(page(value));
+        case 'story': return send(story(value));
         case 'many': return send(`<!doctype html><title>...</title><body><script>const t = performance.now();
 for (let i = 0; i < ${Number(value)}; i++) { const p = new Image(16, 16); p.src = '/icon/' + i + '.svg'; document.body.append(p); }
 onload = () => { document.title = 'took ' + Math.round(performance.now() - t); };</script>`);
