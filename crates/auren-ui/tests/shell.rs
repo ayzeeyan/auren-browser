@@ -1,112 +1,18 @@
 //! Drives the real view headlessly: layout, input and state together.
 
+mod common;
+
 use auren_core::{
-    Appearance, Browser, InternalPage, Layout, Load, Location, Memory, SessionFile, SidebarMode, TabId,
-    ThemePreference, Tracking,
+    Appearance, Browser, InternalPage, Layout, Load, Location, Memory, SessionFile, SidebarMode, TabId, ThemePreference,
 };
 use auren_shield::Shield;
 use auren_ui::{
-    Command, Download, DownloadState, Engine, EngineEvent, Grant, Opening, Permission, Pick, Placed, Process, Profile,
-    Profiles, Shell, Store, Tally, app,
+    Command, Download, DownloadState, EngineEvent, Grant, Permission, Pick, Profile, Profiles, Shell, Store, Tally,
 };
-use rune::{Env, Key, KeyEvent, Mods, NativeView, Runtime, Waker};
+use common::*;
+use rune::{Key, KeyEvent, Mods, Runtime};
 use std::cell::RefCell;
-use std::path::Path;
 use std::rc::Rc;
-
-const FRAME: f64 = 1.0 / 60.0;
-const SIZE: (f32, f32) = (1280.0, 800.0);
-
-fn web(url: &str) -> Location {
-    Location::from_url(url).unwrap()
-}
-
-fn open_with(shell: Shell, size: (f32, f32)) -> Runtime<Shell> {
-    let mut rt =
-        app(move || shell, Opening::Centered(None), true).headless_runtime(size, Env { system_dark: true, scale: 1.0 });
-    rt.frame(0.0);
-    rest(&mut rt);
-    rt
-}
-
-fn open(size: (f32, f32)) -> Runtime<Shell> {
-    open_with(Shell::default(), size)
-}
-
-/// A shell with web tabs `0.example`, `1.example`, …, the last one active, and no engine.
-fn with_tabs(n: usize) -> (Runtime<Shell>, Vec<TabId>) {
-    let mut b = Browser::default();
-    b.navigate(b.active(), web("https://0.example")).unwrap();
-    for i in 1..n {
-        b.open_tab(web(&format!("https://{i}.example")));
-    }
-    let ids = b.workspace().tabs().iter().map(|t| t.id()).collect();
-    (open_with(Shell::new(b, None, None), SIZE), ids)
-}
-
-/// Runs until nothing moves; returns how long that took.
-#[track_caller]
-fn rest(rt: &mut Runtime<Shell>) -> f64 {
-    let mut t = 0.0;
-    while rt.animating() {
-        rt.frame(FRAME);
-        t += FRAME;
-        assert!(t < 5.0, "still animating after 5 s");
-    }
-    t
-}
-
-#[track_caller]
-fn click(rt: &mut Runtime<Shell>, key: &str) {
-    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(FRAME);
-    rest(rt);
-}
-
-fn press(rt: &mut Runtime<Shell>, key: Key, mods: Mods) {
-    rt.key(KeyEvent { key, mods });
-    rt.frame(FRAME);
-    rest(rt);
-}
-
-fn ctrl(rt: &mut Runtime<Shell>, c: char) {
-    press(rt, Key::Command(c), Mods { cmd: true, ..Mods::default() });
-}
-
-fn ctrl_shift(rt: &mut Runtime<Shell>, c: char) {
-    press(rt, Key::Command(c), Mods { cmd: true, shift: true, ..Mods::default() });
-}
-
-/// A press with keys held.
-fn click_with(rt: &mut Runtime<Shell>, key: &str, mods: Mods) {
-    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
-    rt.physical_key_input_with_modifier(rune::PhysicalInput::Modifiers(mods), None, None, None);
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.physical_key_input_with_modifier(rune::PhysicalInput::Modifiers(Mods::default()), None, None, None);
-    rt.frame(FRAME);
-    rest(rt);
-}
-
-fn plain(rt: &mut Runtime<Shell>, key: Key) {
-    press(rt, key, Mods::default());
-}
-
-fn type_text(rt: &mut Runtime<Shell>, text: &str) {
-    for c in text.chars() {
-        plain(rt, Key::Text(c.to_string()));
-    }
-}
-
-fn width(rt: &Runtime<Shell>, key: &str) -> f32 {
-    rt.presented(key).unwrap_or_else(|| panic!("{key} is laid out")).0[2]
-}
-
-fn url(rt: &Runtime<Shell>) -> String {
-    rt.state.browser().active_tab().location().url().to_owned()
-}
 
 /// Glass showing right of and below the page.
 const MARGIN: f32 = 8.0;
@@ -389,132 +295,6 @@ fn the_frame_fills_every_window_size() {
     }
 }
 
-// With an engine.
-
-#[derive(Default)]
-struct Log {
-    orders: Vec<String>,
-    /// The computer's memory, free and in all.
-    memory: Option<(u64, u64)>,
-    events: Vec<(TabId, EngineEvent)>,
-}
-
-struct Fake(Rc<RefCell<Log>>);
-
-impl Fake {
-    fn note(&self, order: String) {
-        self.0.borrow_mut().orders.push(order);
-    }
-}
-
-impl Engine for Fake {
-    fn description(&self) -> String {
-        "Fake".into()
-    }
-    fn attach(&mut self, _: Waker) {}
-    fn navigate(&mut self, tab: TabId, _: &NativeView, url: &str, private: bool) {
-        self.note(format!("navigate {} {url}{}", tab.get(), if private { " private" } else { "" }));
-    }
-    fn close(&mut self, tab: TabId) {
-        self.note(format!("close {}", tab.get()));
-    }
-    fn back(&mut self, tab: TabId) {
-        self.note(format!("back {}", tab.get()));
-    }
-    fn forward(&mut self, tab: TabId) {
-        self.note(format!("forward {}", tab.get()));
-    }
-    fn reload(&mut self, tab: TabId) {
-        self.note(format!("reload {}", tab.get()));
-    }
-    fn stop(&mut self, _: TabId) {}
-    fn set_zoom(&mut self, tab: TabId, factor: f64) {
-        self.note(format!("zoom {} {factor}", tab.get()));
-    }
-    fn focus(&mut self, _: TabId) {}
-    fn unfocus(&mut self) {}
-    fn set_muted(&mut self, tab: TabId, muted: bool) {
-        self.note(format!("mute {} {muted}", tab.get()));
-    }
-    fn memory(&self) -> Option<(u64, u64)> {
-        self.0.borrow().memory
-    }
-    fn pause_download(&mut self, id: u64) {
-        self.note(format!("pause-download {id}"));
-    }
-    fn resume_download(&mut self, id: u64) {
-        self.note(format!("resume-download {id}"));
-    }
-    fn set_download_folder(&mut self, folder: Option<&Path>) {
-        self.note(format!("folder {folder:?}"));
-    }
-    fn list_grants(&mut self) {
-        self.note("list-grants".into());
-    }
-    fn set_grant(&mut self, origin: &str, permission: Permission, allowed: Option<bool>) {
-        self.note(format!("grant {origin} {} {allowed:?}", permission.name()));
-    }
-    fn forget_visits(&mut self, from: u64, to: u64) {
-        self.note(format!("forget-visits {}", to - from));
-    }
-    fn forget_trails(&mut self) {
-        self.note("forget-trails".into());
-    }
-    fn pick(&mut self, tab: TabId) {
-        self.note(format!("pick {}", tab.get()));
-    }
-    fn cancel_pick(&mut self, tab: TabId) {
-        self.note(format!("cancel-pick {}", tab.get()));
-    }
-    fn try_hiding(&mut self, tab: TabId, selector: Option<&str>) {
-        self.note(format!("hide {} {}", tab.get(), selector.unwrap_or("nothing")));
-    }
-    fn scroll_to(&mut self, tab: TabId, [x, y]: [i32; 2]) {
-        self.note(format!("scroll {} {x} {y}", tab.get()));
-    }
-    fn print(&mut self, _: TabId) {}
-    fn find(&mut self, _: TabId, text: &str) {
-        self.note(format!("find {text}"));
-    }
-    fn find_next(&mut self, _: TabId, forward: bool) {
-        self.note(format!("find-next {forward}"));
-    }
-    fn pause(&mut self, tab: TabId) {
-        self.note(format!("pause {}", tab.get()));
-    }
-    fn set_dark(&mut self, _: Option<bool>) {}
-    fn set_tracking(&mut self, _: Tracking) {}
-    fn processes(&self) -> Vec<Process> {
-        Vec::new()
-    }
-    fn cancel_download(&mut self, id: u64) {
-        self.note(format!("cancel {id}"));
-    }
-    fn reveal(&mut self, path: &std::path::Path) {
-        self.note(format!("reveal {}", path.display()));
-    }
-    fn clear_cache(&mut self) {
-        self.note("clear-cache".into());
-    }
-    fn clear_site(&mut self, tab: TabId) {
-        self.note(format!("clear-site {tab:?}"));
-    }
-    fn clear_site_data(&mut self) {
-        self.note("clear".into());
-    }
-    fn place(&self, _: &[Placed], _: Option<auren_ui::Glass>) {}
-    fn set_visible(&mut self, _: &[TabId]) {}
-    fn poll(&mut self) -> Vec<(TabId, EngineEvent)> {
-        std::mem::take(&mut self.0.borrow_mut().events)
-    }
-}
-
-fn with_engine(browser: Browser) -> (Runtime<Shell>, Rc<RefCell<Log>>) {
-    let log = Rc::new(RefCell::new(Log::default()));
-    let shell = Shell::new(browser, None, Some(Box::new(Fake(log.clone()))));
-    (open_with(shell, SIZE), log)
-}
-
 #[test]
 fn pages_load_when_shown_and_close_with_their_tab() {
     let mut b = Browser::default();
@@ -564,24 +344,6 @@ fn a_restored_web_tab_loads_at_startup_and_failures_can_be_retried() {
     assert_eq!(log.borrow().orders, [load.clone(), load]);
 }
 
-/// One web tab with a page, and a blank tab after it. The web tab is active.
-fn one_page() -> (Runtime<Shell>, Rc<RefCell<Log>>, TabId) {
-    let mut b = Browser::default();
-    let id = b.active();
-    b.navigate(id, web("https://a.example")).unwrap();
-    b.open_tab(Location::default());
-    b.select_tab(id).unwrap();
-    let (rt, log) = with_engine(b);
-    log.borrow_mut().orders.clear();
-    (rt, log, id)
-}
-
-fn tell(rt: &mut Runtime<Shell>, log: &Rc<RefCell<Log>>, id: TabId, event: EngineEvent) {
-    log.borrow_mut().events.push((id, event));
-    rt.frame(FRAME);
-    rest(rt);
-}
-
 #[test]
 fn find_sends_what_is_typed_and_escape_clears_it() {
     let (mut rt, log, id) = one_page();
@@ -607,17 +369,6 @@ fn leaving_the_tab_closes_find() {
     // There is nothing to search on a blank tab.
     ctrl(&mut rt, 'f');
     assert!(rt.find("find-input").is_none());
-}
-
-fn count(log: &Rc<RefCell<Log>>, order: &str) -> usize {
-    log.borrow().orders.iter().filter(|o| o.starts_with(order)).count()
-}
-
-/// Lets this many seconds pass.
-fn pass(rt: &mut Runtime<Shell>, seconds: u32) {
-    for _ in 0..seconds / 10 {
-        rt.frame(10.0);
-    }
 }
 
 fn hide_page(rt: &mut Runtime<Shell>, memory: Memory) {
@@ -1208,30 +959,6 @@ fn bookmarks_go_out_to_a_file_and_come_back() {
     assert_eq!((marks.len(), marks[0].title.as_str()), (1, "A & B"));
 }
 
-/// Two web tabs in Sleek mode, with the pointer on the page.
-fn sleek() -> (Runtime<Shell>, Rc<RefCell<Log>>, Vec<TabId>) {
-    let mut b = Browser::default();
-    b.navigate(b.active(), web("https://a.example")).unwrap();
-    b.open_tab(web("https://b.example"));
-    b.prefs.set_sidebar(SidebarMode::Sleek);
-    let ids = b.workspace().tabs().iter().map(|t| t.id()).collect();
-    let (mut rt, log) = with_engine(b);
-    rt.pointer_move(600.0, 400.0);
-    rt.frame(FRAME);
-    (rt, log, ids)
-}
-
-/// Lets a moment pass at sixty frames a second.
-fn moment(rt: &mut Runtime<Shell>, seconds: f64) {
-    for _ in 0..(seconds / FRAME).ceil() as usize {
-        rt.frame(FRAME);
-    }
-}
-
-fn left(rt: &Runtime<Shell>, key: &str) -> Option<f32> {
-    rt.presented(key).map(|(rect, _)| rect[0])
-}
-
 fn whole_page(rt: &Runtime<Shell>) {
     let stage = rt.presented("stage").unwrap().0;
     assert_eq!([stage[0], stage[2]], [0.0, SIZE.0], "the page keeps the window's width");
@@ -1806,12 +1533,6 @@ fn every_surface_passes_the_accessibility_audit() {
     assert!(wrong.is_empty(), "{} found:\n{}", wrong.len(), wrong.join("\n"));
 }
 
-fn drive(rt: &mut Runtime<Shell>, command: Command) {
-    rt.update(move |s: &mut Shell, tx| s.run(command, tx));
-    rt.frame(FRAME);
-    rest(rt);
-}
-
 /// Every state a tab can be in keeps its close button, beside the sound button and never under it.
 #[test]
 fn a_tab_that_plays_can_still_be_closed() {
@@ -1926,12 +1647,6 @@ fn a_pinned_tab_is_not_lost_by_closing_it() {
     assert_eq!(log.borrow().orders, [format!("close {}", id.get())], "and gives up its page");
     click(&mut rt, &format!("tab-{}", id.get()));
     assert_eq!(rt.state.browser().active(), id);
-}
-
-fn focus(rt: &mut Runtime<Shell>, key: &str) {
-    let key = key.to_owned();
-    rt.update(move |_: &mut Shell, tx| tx.focus(key, true));
-    rt.frame(FRAME);
 }
 
 #[test]
