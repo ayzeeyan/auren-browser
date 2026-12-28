@@ -144,8 +144,17 @@ pub fn field(edit: &TextEdit, key: &'static str, label: &str, style: TextStyle, 
 
 /// A raised piece of glass: lit from above, with light on its edge and a soft shadow where it touches.
 pub fn glass(el: El, t: &Theme) -> El {
+    lit(el, t).shadow(1.0, 2.0, t.shadow.alpha(0.16)).shadow(3.0, 10.0, t.shadow.alpha(0.14))
+}
+
+/// The same within something that cuts off what reaches out of it, where a wide shadow would end in a straight line.
+pub fn slab(el: El, t: &Theme) -> El {
+    lit(el, t).shadow(1.0, 2.5, t.shadow.alpha(0.22))
+}
+
+fn lit(el: El, t: &Theme) -> El {
     let el = if t.glows { el.linear_gradient(PI, [(0.0, t.lit.0), (1.0, t.lit.1)]) } else { el.fill(t.raised) };
-    rim(el, 1.0, t).shadow(1.0, 2.0, t.shadow.alpha(0.16)).shadow(3.0, 10.0, t.shadow.alpha(0.14))
+    rim(el, 1.0, t)
 }
 
 /// The edge of glass, brightest where light from the upper left meets it and caught again at the far

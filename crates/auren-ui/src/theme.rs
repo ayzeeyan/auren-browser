@@ -50,7 +50,7 @@ impl Theme {
         // Hue, strength, and how much of what is behind the window the frame hides.
         let (hue, chroma, cover) = match material {
             Material::Obsidian => (265.0, 0.004, 0.86),
-            Material::Graphite => (258.0, 0.010, 0.68),
+            Material::Graphite => (268.0, 0.006, 0.70),
             Material::Midnight => (266.0, 0.026, 0.74),
             Material::Espresso => (55.0, 0.014, 0.76),
             Material::Mist => (240.0, 0.010, 0.52),
@@ -60,6 +60,7 @@ impl Theme {
                 let base = match material {
                     Material::Obsidian => 0.135,
                     Material::Mist => 0.235,
+                    Material::Graphite => 0.195,
                     _ => 0.185,
                 };
                 let tone = |lift: f32| oklch(base + lift, chroma, hue);
@@ -81,8 +82,8 @@ impl Theme {
                     text: oklch(0.962, 0.004, hue),
                     muted: oklch(0.790, 0.010, hue),
                     disabled: oklch(0.560, 0.010, hue),
-                    accent: oklch(0.850, 0.070, 82.0),
-                    selection: oklcha(0.850, 0.070, 82.0, 0.28),
+                    accent: oklch(0.815, 0.108, 68.0),
+                    selection: oklcha(0.815, 0.100, 68.0, 0.28),
                     danger: oklch(0.740, 0.125, 25.0),
                     shadow: oklcha(0.0, 0.0, 0.0, 0.38),
                     scrim: oklcha(0.05, 0.004, hue, 0.34),
@@ -111,8 +112,8 @@ impl Theme {
                     text: oklch(0.230, chroma, hue),
                     muted: oklch(0.440, chroma, hue),
                     disabled: oklch(0.620, chroma, hue),
-                    accent: oklch(0.560, 0.095, 72.0),
-                    selection: oklcha(0.700, 0.090, 78.0, 0.32),
+                    accent: oklch(0.545, 0.115, 52.0),
+                    selection: oklcha(0.740, 0.105, 66.0, 0.34),
                     danger: oklch(0.530, 0.170, 27.0),
                     shadow: oklcha(0.20, chroma, hue, 0.16),
                     scrim: oklcha(0.30, chroma, hue, 0.16),
@@ -155,7 +156,7 @@ impl Theme {
 
     /// A workspace's colour: one lightness and strength across six hues, so none shouts.
     pub fn workspace(&self, accent: u8) -> Color {
-        const HUES: [f32; Workspace::ACCENTS as usize] = [78.0, 35.0, 145.0, 195.0, 245.0, 5.0];
+        const HUES: [f32; Workspace::ACCENTS as usize] = [68.0, 35.0, 145.0, 195.0, 245.0, 5.0];
         let hue = HUES[usize::from(accent) % HUES.len()];
         if self.dark { oklch(0.78, 0.095, hue) } else { oklch(0.60, 0.115, hue) }
     }
@@ -210,3 +211,49 @@ pub const MARGIN: f32 = 8.0;
 pub const STAGE_RADIUS: f32 = 12.0;
 /// Widest a page Auren draws gets.
 pub const COLUMN_W: f32 = 680.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ratio(ink: Color, ground: Color) -> f32 {
+        let (a, b) = (ink.luminance() + 0.05, ground.luminance() + 0.05);
+        a.max(b) / a.min(b)
+    }
+
+    /// What Windows makes of a colour over a grey: it mixes them as they are encoded.
+    fn over(top: Color, grey: f32) -> Color {
+        let encode = |v: f32| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        let decode = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let mix = |v: f32| decode(encode(v) * top.a + grey * (1.0 - top.a));
+        Color { r: mix(top.r), g: mix(top.g), b: mix(top.b), a: 1.0 }
+    }
+
+    #[test]
+    fn everything_can_be_read_on_every_surface() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            for material in Material::ALL {
+                let t = Theme::new(appearance, material, false);
+                let solid = Theme::new(appearance, material, true);
+                // The blur hands on a black page and a white one as these greys at the least and the most.
+                let [black, white] = if t.dark { [0.03, 0.446] } else { [0.54, 1.0] };
+                let grounds = [
+                    ("stage", t.stage),
+                    ("overlay", t.overlay),
+                    ("frame", solid.frame),
+                    ("panel", t.panel.alpha(1.0)),
+                    ("glass over black", over(t.frosted, black)),
+                    ("glass over white", over(t.frosted, white)),
+                ];
+                for (name, ground) in grounds {
+                    for (what, ink, least) in
+                        [("text", t.text, 7.0), ("muted", t.muted, 4.5), ("accent", t.accent, 3.0)]
+                    {
+                        let got = ratio(ink, ground);
+                        assert!(got >= least, "{what} on {name}, {appearance:?} {material:?}: {got:.2}");
+                    }
+                }
+            }
+        }
+    }
+}

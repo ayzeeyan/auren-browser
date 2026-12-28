@@ -17,7 +17,7 @@ use crate::theme::{
     GROUP, GUTTER, INSET, LABEL, PANEL_RADIUS, PANEL_TOP, RADIUS, RAIL_W, REACH, ROW_GAP, ROW_H, SMALL, STRIP_H,
     STRONG, TAB, TAB_ON, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
 };
-use crate::widgets::{field, glass, hairline, icon_button, panel, row_button, runs, sheen};
+use crate::widgets::{field, glass, hairline, icon_button, panel, row_button, runs, sheen, slab};
 use crate::{Named, SELECT, Shell, carry, closing, sight, toolbar, wing};
 
 pub fn width(prefs: &Preferences) -> f32 {
@@ -163,7 +163,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .w_full()
         .gap(ROW_GAP)
         // The list cuts off what reaches out of it. This leaves the selected row its shadow at the end.
-        .pb(10.0)
+        .pb(4.0)
         .shrink()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
@@ -199,7 +199,7 @@ pub fn view(s: &Shell, t: &Theme) -> El {
     if let Some(row) = rows.iter().position(|row| matches!(row, Row::Tab(tab) if tab.id() == workspace.active())) {
         // Rune springs sizes, not places: a spacer above pushes the slab down.
         let above = el().key("selection-above").w_full().animated_height(tops[row], SELECT).shrink_by(0.0);
-        let slab = glass(el().key("selection").w_full().h(ROW_H).shrink_by(0.0).radius(RADIUS), t);
+        let slab = slab(el().key("selection").w_full().h(ROW_H).shrink_by(0.0).radius(RADIUS), t);
         // In a group it keeps clear of the group's own edge, on both sides.
         let inset = if open && b.active_tab().group().is_some() { INDENT } else { 0.0 };
         let track = col().key("selection-track").absolute(0.0, 0.0).w_full().px(inset);
