@@ -1,6 +1,7 @@
 //! Everything the user can do. The keys that do it are in `keymap`.
 
 use crate::engine::Permission;
+use crate::tidy::{Item, Plan};
 use auren_core::{
     Beside, Cargo, Dwell, GroupId, Home, InternalPage, Layout, Linger, Location, Material, Memory, Motion, Place,
     Power, Quality, SearchProvider, Sense, SidebarMode, Startup, TabId, ThemePreference, Tracking, WorkspaceId,
@@ -32,6 +33,12 @@ pub enum Command {
     SetPinned(TabId, bool),
     ReopenTab,
     CloseDuplicates,
+    /// Shows what could be tidied up among the tabs.
+    PreviewTidy,
+    /// Ticks a line of that, or unticks it.
+    Tick(Item),
+    /// Closes, groups and puts to sleep what was ticked.
+    TidyUp(Plan),
     MoveToWorkspace(TabId, WorkspaceId),
     /// Puts tabs or a group somewhere else, all of it or nothing.
     Put(Cargo, Place),

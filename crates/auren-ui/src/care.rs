@@ -56,6 +56,7 @@ impl Shell {
         match command {
             Command::CloseChosen => return self.chosen.iter().copied().collect(),
             Command::CloseDuplicates => return self.browser.duplicates(),
+            Command::TidyUp(plan) => return plan.close.clone(),
             Command::CloseOthers(id) => after.close_others(*id).ok(),
             Command::CloseAfter(id) => after.close_after(*id).ok(),
             Command::CloseGroup(id) => after.close_group(*id).ok().map(drop),

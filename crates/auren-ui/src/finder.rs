@@ -278,6 +278,7 @@ fn palette_offers(query: &str, undo: Option<&str>, browser: &Browser) -> Vec<Off
     all.push(offer(Glyph::Page, "Focus mode", "", Command::ToggleFocusMode));
     if browser.workset_tabs().next().is_some() {
         all.push(offer(Glyph::Stack, "Save tabs as a workset", "", Command::NewWorkset));
+        all.push(offer(Glyph::Stack, "Tidy tabs", "Shows what it would do", Command::PreviewTidy));
     }
     for (index, set) in browser.library.worksets().iter().enumerate() {
         all.push(offer(Glyph::Stack, &format!("Open {}", set.name()), "Workset", Command::OpenWorkset(index, false)));

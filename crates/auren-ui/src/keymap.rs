@@ -81,6 +81,7 @@ pub const ACTIONS: &[Action] = &[
     action(W, "split", "Split view", &["Ctrl+Shift+S"], Command::SplitNew),
     action(W, "split.other", "Other pane", &["F6"], Command::OtherPane),
     action(W, "workset", "Save tabs as a workset", &["Ctrl+Shift+W"], Command::NewWorkset),
+    action(W, "tidy", "Tidy tabs", &[], Command::PreviewTidy),
     action(W, "workspace.previous", "Previous workspace", &["Ctrl+Alt+Up"], Command::SelectWorkspaceRelative(-1)),
     action(W, "workspace.next", "Next workspace", &["Ctrl+Alt+Down"], Command::SelectWorkspaceRelative(1)),
     action(W, "workspace.1", "Go to workspace 1", &["Alt+1"], Command::SelectWorkspaceIndex(0)),

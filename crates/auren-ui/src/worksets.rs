@@ -42,6 +42,8 @@ pub enum Undo {
     Fixed(String),
     /// What was moved, in words, where everything was before, and the tab to go back to.
     Moved(String, Arrangement, Option<TabId>),
+    /// What was tidied, in words, how many tabs that closed, and where the others were.
+    Tidied(String, usize, Arrangement),
 }
 
 impl Undo {
@@ -49,7 +51,7 @@ impl Undo {
         match self {
             Self::Hidden(_) => "Hidden on this site from now on".to_owned(),
             Self::Fixed(site) => format!("Shield is paused on {site}"),
-            Self::Moved(what, ..) => what.clone(),
+            Self::Moved(what, ..) | Self::Tidied(what, ..) => what.clone(),
             Self::Closed(count) => format!("Closed {}", tabs(*count)),
             Self::Arrived(_) => "Opened a link".to_owned(),
             Self::Sorted(..) => "Moved a bookmark".to_owned(),

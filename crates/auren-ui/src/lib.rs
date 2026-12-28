@@ -22,6 +22,7 @@ mod sight;
 mod site_panel;
 mod stage;
 mod theme;
+mod tidy;
 mod toolbar;
 mod widgets;
 mod wing;
@@ -170,10 +171,17 @@ struct Page {
     /// Not yet put back to how its tab was left.
     fresh: bool,
     /// To be closed once it has said where it was scrolled to.
-    leaving: bool,
+    leaving: Option<Going>,
     /// What Shield stopped it from loading, and how many of its parts were hidden when last asked.
     tally: Tally,
     hidden: Option<u32>,
+}
+
+/// Whether a page is closed even if something was typed into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Going {
+    Anyway,
+    IfUntouched,
 }
 
 /// How far a page off screen has been put to rest.
@@ -201,7 +209,7 @@ impl Page {
             became_file: false,
             capturing: false,
             fresh: true,
-            leaving: false,
+            leaving: None,
             tally: Tally::default(),
             hidden: None,
         }
@@ -572,6 +580,7 @@ impl Shell {
                     | Command::SetAwake(..)
                     | Command::SetGrant(..)
             ),
+            Some(Overlay::Tidy(_)) => matches!(command, Command::Tick(_)),
             _ => false,
         };
         if !stays {
@@ -915,18 +924,15 @@ impl Shell {
                 }
             }
             Command::Unload(id) => {
-                let hidden = !self.shown().contains(&id);
-                match self.pages.get_mut(&id).filter(|_| hidden) {
-                    // It says where it was scrolled to as it pauses, and goes then.
-                    Some(page) if page.rest == Rest::Running => {
-                        (page.rest, page.leaving) = (Rest::Asked, true);
-                        self.with_engine(|engine| engine.pause(id));
-                    }
-                    Some(page) if page.rest == Rest::Asked => page.leaving = true,
-                    Some(_) => self.unload(id),
-                    None => {}
+                self.let_go(id, Going::Anyway);
+            }
+            Command::PreviewTidy => self.preview_tidy(tx),
+            Command::Tick(item) => {
+                if let Some(Overlay::Tidy(preview)) = &mut self.overlay {
+                    preview.tick(item);
                 }
             }
+            Command::TidyUp(plan) => self.tidy_up(plan, tx),
             Command::PasteAndGo => tx.read_clipboard(|s: &mut Shell, content, tx| {
                 let line = content.text().trim().lines().next().unwrap_or_default();
                 if let Some((location, _)) = s.browser.prefs.find(line).filter(|_| line.len() <= MOST_PASTED) {
@@ -1142,6 +1148,11 @@ impl Shell {
                         }
                     }
                     Some(Undo::Closed(count)) => b.undo_close(count),
+                    Some(Undo::Tidied(_, closed, was)) => {
+                        b.rearrange(was);
+                        b.undo_close(closed);
+                        tx.motion(motion::SNAP);
+                    }
                     Some(Undo::Arrived(id)) => drop(b.close_tab(id)),
                     Some(Undo::Sorted(url, was)) => drop(b.library.move_bookmark(&url, &was)),
                     Some(Undo::Bookmarked(urls)) => {
@@ -2105,7 +2116,7 @@ impl Shell {
             if shown.contains(&id) {
                 page.hidden_since = None;
                 page.rest = Rest::Running;
-                page.leaving = false;
+                page.leaving = None;
                 continue;
             }
             let since = *page.hidden_since.get_or_insert(now);
@@ -2175,6 +2186,22 @@ impl Shell {
 
     fn kept(&self, page: &Page, tab: &Tab) -> Option<Kept> {
         why_kept(page, tab, &self.browser, &self.grants, self.downloading())
+    }
+
+    /// Unloads a page that is off screen, once it has said where it was scrolled to.
+    fn let_go(&mut self, id: TabId, going: Going) {
+        let hidden = !self.shown().contains(&id);
+        match self.pages.get_mut(&id).filter(|_| hidden) {
+            // It says so as it pauses, and goes then.
+            Some(page) if page.rest == Rest::Running => {
+                (page.rest, page.leaving) = (Rest::Asked, Some(going));
+                self.with_engine(|engine| engine.pause(id));
+            }
+            Some(page) if page.rest == Rest::Asked => page.leaving = Some(going),
+            Some(page) if page.rest == (Rest::Paused { edited: true }) && going == Going::IfUntouched => {}
+            Some(_) => self.unload(id),
+            None => {}
+        }
     }
 
     /// Closes a tab's page. The tab stays, and loads the page again when it is next selected.
@@ -2600,11 +2627,11 @@ impl Shell {
             }
             EngineEvent::Paused { paused, edited, scroll } => {
                 self.keep_view(id, |view| view.scroll = scroll);
-                if self.pages.get(&id).is_some_and(|page| page.leaving) {
-                    if !self.shown().contains(&id) {
-                        self.unload(id);
-                    }
-                    return;
+                match self.pages.get_mut(&id).and_then(|page| page.leaving.take()) {
+                    Some(Going::IfUntouched) if edited => {}
+                    Some(_) if self.shown().contains(&id) => return,
+                    Some(_) => return self.unload(id),
+                    None => {}
                 }
                 if let Some(page) = self.pages.get_mut(&id).filter(|page| page.rest == Rest::Asked) {
                     page.rest = if paused { Rest::Paused { edited } } else { Rest::Running };

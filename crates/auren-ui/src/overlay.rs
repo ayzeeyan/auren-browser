@@ -8,8 +8,9 @@ use crate::finder::{Finder, FinderMode};
 use crate::glyph::{Glyph, glyph};
 use crate::keymap::shown;
 use crate::theme::{BODY, GUTTER, HEADING, INPUT, LABEL, RADIUS, SMALL, TOOLBAR_H, Theme};
+use crate::tidy::Preview;
 use crate::widgets::{button, field, hairline, keys, overlay, row_button, runs};
-use crate::{Shell, favourites, shield, sidebar, site_panel, toolbar};
+use crate::{Shell, favourites, shield, sidebar, site_panel, tidy, toolbar};
 use auren_core::{clean_link, site};
 
 pub enum Overlay {
@@ -19,6 +20,8 @@ pub enum Overlay {
     Confirm(Command),
     /// What Shield did on the page, opening here.
     Shield([f32; 2]),
+    /// What could be tidied up among the tabs.
+    Tidy(Box<Preview>),
     /// All that holds for the site of the page being shown, opening here.
     Site([f32; 2]),
 }
@@ -304,6 +307,7 @@ fn workspace_items(b: &Browser) -> Vec<MenuItem> {
     if b.workset_tabs().next().is_some() {
         items.push(MenuItem::new("Save tabs as a workset", Command::NewWorkset).keys(b, "workset"));
     }
+    items.push(MenuItem::new("Tidy tabs", Command::PreviewTidy).keys(b, "tidy"));
     items.push(MenuItem::new("Rename", Command::RenameWorkspace(id)).divided());
     let (next, shown) = next_material(current.material());
     items.push(MenuItem::new(format!("Material: {shown}"), Command::SetWorkspaceMaterial(id, next)));
@@ -366,6 +370,9 @@ pub fn view(s: &Shell, sidebar_w: f32, height: f32, insets: ChromeInsets, t: &Th
         Overlay::Menu(menu) => layer().key("menu-layer").child(menu_card(menu, height, &s.browser, t)),
         Overlay::Shield(at) => layer().key("shield-layer").children(shield::panel(s, *at, height, insets, t)),
         Overlay::Site(at) => layer().key("site-layer").child(site_panel::panel(s, *at, height, t)),
+        Overlay::Tidy(preview) => {
+            layer().key("tidy-layer").fill(t.scrim).center().child(tidy::card(preview, s, height, t))
+        }
         Overlay::Confirm(command) => {
             layer().key("confirm-layer").fill(t.scrim).center().child(confirm_card(command, s, t))
         }
@@ -594,6 +601,7 @@ fn confirm_card(command: &Command, s: &Shell, t: &Theme) -> El {
         | Command::CloseOthers(_)
         | Command::CloseAfter(_)
         | Command::CloseDuplicates
+        | Command::TidyUp(_)
         | Command::CloseGroup(_) => match s.care.going {
             1 => {
                 let body = "It may hold something you typed, which would be lost.".to_owned();
