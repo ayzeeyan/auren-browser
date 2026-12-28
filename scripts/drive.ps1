@@ -16,6 +16,9 @@
 #   roll:NOTCHES (turns the real wheel where the real pointer is, down if negative; Auren's own lists only hear this one)
 #   soon:MS (the next step gets one more picture, so long after it)
 #   hit:X,Y (prints what Windows is told lies there)
+#   place:W,H (makes the window's inside exactly that large, in the corner of the screen)
+#   glide:X,Y,MS (moves the real pointer there as a hand would; it takes along what is held)   press (its real left button)
+#   rest:MS
 #   front (makes Auren the window in use, which a hidden sidebar asks for)
 # K is a capital letter, a digit or the number of a virtual key, such as ctrl:9 for the digit
 # and ctrl:187 for plus.
@@ -143,6 +146,31 @@ public static class Drive {
         Pt from; GetCursorPos(out from);
         for (int i = 1; i <= 16; i++) {
             SetCursorPos(from.X + (point.X - from.X) * i / 16, from.Y + (point.Y - from.Y) * i / 16); Thread.Sleep(16);
+        }
+    }
+    /// Moves the real pointer slowly at both ends, sixty times a second or more.
+    public static void Glide(IntPtr main, int x, int y, int ms) {
+        var point = new Pt { X = x, Y = y }; ClientToScreen(main, ref point);
+        Pt from; GetCursorPos(out from);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (double t = 0; t < 1; Thread.Sleep(8)) {
+            t = Math.Min(1, clock.ElapsedMilliseconds / (double)Math.Max(1, ms));
+            double e = t * t * t * (t * (6 * t - 15) + 10);
+            SetCursorPos((int)Math.Round(from.X + (point.X - from.X) * e), (int)Math.Round(from.Y + (point.Y - from.Y) * e));
+        }
+    }
+    /// Presses the real button where the pointer is, if the window is what lies there.
+    public static bool Tap(IntPtr main) {
+        Pt at; GetCursorPos(out at);
+        if (GetAncestor(WindowFromPoint(at), 2) != main) { return false; }
+        mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(60); mouse_event(4, 0, 0, 0, IntPtr.Zero);
+        return true;
+    }
+    public static void Place(IntPtr main, int w, int h) {
+        for (int i = 0; i < 2; i++) {
+            Rect r, c; var o = new Pt(); GetWindowRect(main, out r); GetClientRect(main, out c); ClientToScreen(main, ref o);
+            SetWindowPos(main, IntPtr.Zero, r.Left - o.X, r.Top - o.Y, r.Right - r.Left - c.Right + w, r.Bottom - r.Top - c.Bottom + h, 0x14);
+            Thread.Sleep(200);
         }
     }
     public static bool GiveUp(IntPtr main) {
@@ -311,7 +339,6 @@ try {
             'ctrl' { [Drive]::Key($window, (Code $rest), $true, $false) }
             'shift' { [Drive]::Key($window, (Code $rest), $true, $true) }
             'key' { [Drive]::Key($window, [int]$rest, $false, $false) }
-            'press' { Press $rest.Replace('_', ' ') }
             'crash' {
                 Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
                     Where-Object { $_.CommandLine -like "*auren-drive-$PID*" -and $_.CommandLine -notlike '*--type=*' } |
@@ -329,7 +356,7 @@ try {
                 $area = New-Object Drive+Rect; [void][Drive]::GetClientRect($window, [ref]$area)
                 $corner = New-Object Drive+Pt; [void][Drive]::ClientToScreen($window, [ref]$corner)
                 $w = $area.Right - $area.Right % 2; $h = $area.Bottom - $area.Bottom % 2
-                $info = [Diagnostics.ProcessStartInfo]::new('ffmpeg', "-y -loglevel error -f gdigrab -framerate 30 -offset_x $($corner.X) -offset_y $($corner.Y) -video_size ${w}x$h -i desktop -c:v libx264 -preset veryfast -crf 24 -pix_fmt yuv420p `"$out\$Name.mp4`"")
+                $info = [Diagnostics.ProcessStartInfo]::new('ffmpeg', "-y -loglevel error -f gdigrab -framerate 30 -offset_x $($corner.X) -offset_y $($corner.Y) -video_size ${w}x$h -i desktop -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p `"$out\$Name.mp4`"")
                 $info.RedirectStandardInput = $true; $info.UseShellExecute = $false
                 $film = [Diagnostics.Process]::Start($info)
                 Start-Sleep 1
@@ -341,6 +368,10 @@ try {
             'maximize' { [void][Drive]::ShowWindow($window, 3) }
             'minimize' { [void][Drive]::ShowWindow($window, 6) }
             'restore' { [void][Drive]::ShowWindow($window, 9) }
+            'place' { [Drive]::Place($window, [int]$n[0], [int]$n[1]) }
+            'glide' { [Drive]::Glide($window, [int]$n[0], [int]$n[1], [int]$n[2]) }
+            'press' { if (-not $rest) { if (-not [Drive]::Tap($window)) { Write-Warning 'Another window lies there.' } } else { Press $rest.Replace('_', ' ') } }
+            'rest' { Start-Sleep -Milliseconds ([int]$rest) }
             'front' { if (-not [Drive]::Front($window)) { Write-Warning 'Auren is not the window in use.' } }
             'point' {
                 [Drive]::Point($window, [int]$n[0], [int]$n[1])
