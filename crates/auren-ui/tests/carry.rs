@@ -2,8 +2,11 @@
 
 mod common;
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use auren_core::{Cargo, Place, Section, SidebarMode, TabId};
-use auren_ui::{Command, Shell};
+use auren_ui::{CarriedLink, Command, Shell};
 use common::*;
 use rune::{Key, Mods, Runtime};
 
@@ -443,6 +446,80 @@ fn private_tabs_are_never_kept() {
         let_go(&mut rt, place, 0.0);
     }
     assert!(rt.state.browser().library.bookmarks().is_empty() && rt.state.browser().library.worksets().is_empty());
+}
+
+/// Drags an address in from outside, or from one of the pages, and lets it go in the middle of something.
+fn drop_link(rt: &mut Runtime<Shell>, log: &Rc<RefCell<Log>>, url: &str, from: Option<TabId>, to: &str, by: f32) {
+    log.borrow_mut().link = Some(CarriedLink { url: url.into(), from });
+    rt.drag_text(Some((60.0, 300.0)));
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    let at = rt.find(to).map(|(x, y)| (x, y + by)).unwrap_or_else(|| panic!("no {to}"));
+    rt.drag_text(Some(at));
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    // The engine is done with it before Rune hands over what it carried.
+    log.borrow_mut().link = None;
+    rt.frame(FRAME);
+    rt.drop_text("whatever the text says", Some(at));
+    rt.frame(FRAME);
+    rest(rt);
+    moment(rt, 0.2);
+    assert!(rt.find("carry-shelf").is_none(), "it is over");
+}
+
+#[test]
+fn a_link_is_opened_where_it_is_let_go_or_kept() {
+    let (mut rt, log, id) = one_page();
+    let link = "https://linked.example/page";
+    let pages = |rt: &Runtime<Shell>| {
+        let tabs = rt.state.browser().workspace().tabs().iter();
+        tabs.map(|tab| format!("{}{}", tab.location().url(), if tab.private() { " private" } else { "" }))
+            .collect::<Vec<_>>()
+    };
+    let before = pages(&rt);
+    drop_link(&mut rt, &log, link, None, &tab(id), -9.0);
+    assert_eq!(pages(&rt)[0], link);
+    assert_eq!(rt.state.browser().active(), id, "the page in use stays");
+    drive(&mut rt, Command::Undo);
+    assert_eq!(pages(&rt), before);
+
+    drop_link(&mut rt, &log, link, Some(id), "carry-bookmark", 0.0);
+    assert!(rt.state.browser().library.is_bookmarked(link));
+    drop_link(&mut rt, &log, link, Some(id), "carry-workset", 0.0);
+    assert_eq!(rt.state.browser().library.worksets()[0].tabs()[0].url, link);
+    assert_eq!(pages(&rt), before);
+
+    // Only what the engine has read as a web address counts.
+    for other in ["file:///C:/Windows/notepad.exe", "javascript:alert(1)", "auren://settings"] {
+        drop_link(&mut rt, &log, other, None, &tab(id), -9.0);
+        assert_eq!(pages(&rt), before, "{other}");
+    }
+    rt.drag_text(Some((60.0, 300.0)));
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert!(rt.find("carry-shelf").is_none(), "plain text is not taken");
+    let (x, y) = rt.find(&tab(id)).unwrap();
+    rt.drop_text("https://typed.example", Some((x, y)));
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert_eq!(pages(&rt), before);
+}
+
+#[test]
+fn a_link_from_a_private_page_stays_private() {
+    let (mut rt, log, id) = one_page();
+    drive(&mut rt, Command::NewPrivateTab);
+    let private = rt.state.browser().active();
+    let link = "https://secret.example/page";
+    for place in ["carry-bookmark", "carry-workset"] {
+        drop_link(&mut rt, &log, link, Some(private), place, 0.0);
+    }
+    let library = &rt.state.browser().library;
+    assert!(library.bookmarks().is_empty() && library.worksets().is_empty());
+    drop_link(&mut rt, &log, link, Some(private), &tab(id), -9.0);
+    let first = &rt.state.browser().workspace().tabs()[0];
+    assert_eq!((first.location().url(), first.private()), (link, true));
 }
 
 #[test]

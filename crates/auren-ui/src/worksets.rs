@@ -30,6 +30,8 @@ pub enum Undo {
     Removed(usize, Workset),
     /// How many tabs were closed at once.
     Closed(usize),
+    /// A tab that was opened for a link.
+    Arrived(TabId),
     /// Addresses that were not bookmarked before.
     Bookmarked(Vec<String>),
     /// A rule that hides something, as Shield keeps it.
@@ -44,6 +46,7 @@ impl Undo {
             Self::Hidden(_) => "Hidden on this site from now on".to_owned(),
             Self::Moved(what, ..) => what.clone(),
             Self::Closed(count) => format!("Closed {}", tabs(*count)),
+            Self::Arrived(_) => "Opened a link".to_owned(),
             Self::Bookmarked(urls) if urls.len() == 1 => "Bookmarked 1 page".to_owned(),
             Self::Bookmarked(urls) => format!("Bookmarked {} pages", urls.len()),
             Self::Opened(name, opened) => match (opened.added.len(), opened.already) {

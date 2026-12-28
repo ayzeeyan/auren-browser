@@ -112,6 +112,8 @@ pub struct Log {
     /// The computer's memory, free and in all.
     pub memory: Option<(u64, u64)>,
     pub events: Vec<(TabId, EngineEvent)>,
+    /// What is dragged over Auren's own controls.
+    pub link: Option<auren_ui::CarriedLink>,
 }
 
 pub struct Fake(pub Rc<RefCell<Log>>);
@@ -201,6 +203,9 @@ impl Engine for Fake {
         self.note(format!("pause {}", tab.get()));
     }
     fn set_dark(&mut self, _: Option<bool>) {}
+    fn carried(&self) -> Option<auren_ui::CarriedLink> {
+        self.0.borrow().link.clone()
+    }
     fn set_tracking(&mut self, _: Tracking) {}
     fn processes(&self) -> Vec<Process> {
         Vec::new()

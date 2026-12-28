@@ -37,6 +37,11 @@ pub enum Command {
     Put(Cargo, Place),
     /// The same, and turns to the workspace it went to.
     PutAndGo(Cargo, Place),
+    /// Opens an address at a place in a list, in private or not. The tab in use stays.
+    OpenAt(String, Place, bool),
+    /// Bookmarks an address, or keeps it as a workset.
+    BookmarkLink(String),
+    KeepLink(String),
     /// Shows a tab on the left side of the page in view, or on its right.
     SplitAt(TabId, bool),
     /// Brings back one of the closed tabs.

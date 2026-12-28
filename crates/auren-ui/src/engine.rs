@@ -11,6 +11,14 @@ use rune::{NativeView, Waker};
 
 use crate::command::Command;
 
+/// A web address that is being dragged over Auren's own controls.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CarriedLink {
+    pub url: String,
+    /// The page it comes from, or nothing if that is another program.
+    pub from: Option<TabId>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum EngineEvent {
     /// The page's address changed, by navigation or from within.
@@ -367,6 +375,11 @@ pub trait Engine {
     /// Gives the page the keyboard if Auren has it, and leaves a page that has it alone.
     fn refocus(&mut self, tab: TabId) {
         self.focus(tab);
+    }
+
+    /// The link that is being dragged over Auren's own controls now.
+    fn carried(&self) -> Option<CarriedLink> {
+        None
     }
 
     /// Whether Esc in a page is Auren's for now, as [`Command::HideSidebar`].

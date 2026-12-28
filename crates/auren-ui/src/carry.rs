@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use auren_core::{
-    Browser, Cargo, Group, GroupId, Place, Row, Section, SidebarMode, Tab, TabId, Workspace, WorkspaceId,
+    Browser, Cargo, Group, GroupId, Location, Place, Row, Section, SidebarMode, Tab, TabId, Workspace, WorkspaceId,
 };
 use rune::{
     Align, DragPayload, El, Key, KeyEvent, Mods, PayloadDragOutcome, PayloadHover, PointerEvent, Side, Transition, Tx,
@@ -18,7 +18,7 @@ use crate::glyph::{Glyph, glyph};
 use crate::sidebar::{self, FOOT, INDENT, site_icon};
 use crate::theme::{INSET, LABEL, RADIUS, ROW_GAP, ROW_H, SMALL, STRONG, TILE_GAP, TILE_H, Theme};
 use crate::widgets::overlay;
-use crate::{SELECT, Shell};
+use crate::{CarriedLink, SELECT, Shell};
 
 /// Strength of what is being carried, where it still stands.
 pub const GONE: f32 = 0.4;
@@ -27,6 +27,10 @@ pub const GONE: f32 = 0.4;
 #[derive(Default)]
 pub struct Carry {
     cargo: Option<Cargo>,
+    /// A link that is dragged over Auren's own controls, by a page or another program.
+    link: Option<CarriedLink>,
+    /// It has been let go or taken away. What takes it hears of that a moment later than the engine.
+    fades: Option<f64>,
     /// Where on the row it was taken hold of.
     grip: [f32; 2],
     aim: Option<Aim>,
@@ -62,7 +66,7 @@ const OPENS: f64 = 0.55;
 
 impl Carry {
     pub fn under_way(&self) -> bool {
-        self.cargo.is_some()
+        self.cargo.is_some() || self.link.is_some()
     }
 
     /// Whether a tab is among what is carried.
@@ -117,6 +121,34 @@ impl Carry {
 }
 
 const TIMER: WakeKey = WakeKey::new(4);
+
+/// Nothing of Auren's: a place takes a link as it would take a tab that is in no list yet.
+const OUTSIDE: Cargo = Cargo::Tabs(Vec::new());
+
+/// Follows a link that is dragged in. Returns whether that changed anything.
+pub fn follow_link(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
+    const FADES: WakeKey = WakeKey::new(5);
+    let link = s.engine.as_ref().and_then(|engine| engine.carried());
+    let link = link.filter(|link| s.carry.cargo.is_none() && Location::from_outside(&link.url).is_some());
+    if link.is_none() {
+        if s.carry.link.is_none() {
+            return false;
+        }
+        let until = *s.carry.fades.get_or_insert(now + 0.1);
+        if now < until {
+            tx.wake_at_key(FADES, until);
+            return false;
+        }
+        s.carry = Carry::default();
+    } else if link == s.carry.link {
+        s.carry.fades = None;
+        return false;
+    } else {
+        s.carry = Carry { link, ..Carry::default() };
+    }
+    tx.animated();
+    true
+}
 
 /// Opens what something has been held over for long enough.
 pub fn step(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
@@ -254,7 +286,9 @@ pub fn workspaces(s: &Shell, t: &Theme) -> Option<El> {
 
 /// What keeps a copy. The tabs stay where they are.
 pub fn shelf(s: &Shell, t: &Theme) -> Option<El> {
-    let cargo = s.carry.cargo.as_ref()?;
+    if !s.carry.under_way() {
+        return None;
+    }
     let place = |key: &str, name: &str, icon: Glyph, aim: Aim, can: bool| {
         let lit = s.carry.aim == Some(aim);
         let ink = if lit { t.accent } else { t.muted };
@@ -268,8 +302,17 @@ pub fn shelf(s: &Shell, t: &Theme) -> Option<El> {
             .child(area(&format!("{key}-area"), move |_, _, _| can.then_some(aim)).h_full())
     };
     // Neither private tabs nor Auren's own pages are ever kept.
-    let new = !s.browser.as_bookmarks(cargo).is_empty();
-    let web = s.browser.workset_tabs().any(|tab| s.carry.has(tab));
+    let (new, web) = match (&s.carry.cargo, &s.carry.link) {
+        (Some(cargo), _) => {
+            let web = s.browser.workset_tabs().any(|tab| s.carry.has(tab));
+            (!s.browser.as_bookmarks(cargo).is_empty(), web)
+        }
+        (None, Some(link)) => {
+            let web = !private(s, link);
+            (web && !s.browser.library.is_bookmarked(&link.url), web)
+        }
+        (None, None) => (false, false),
+    };
     let (name, icon) = if web && !new { ("Bookmarked", Glyph::Bookmarked) } else { ("Bookmark", Glyph::Bookmark) };
     let bookmark = place("carry-bookmark", name, icon, Aim::Bookmark, new);
     let workset = place("carry-workset", "Workset", Glyph::Stack, Aim::Workset, web);
@@ -292,7 +335,7 @@ pub fn beside_rail(s: &Shell, t: &Theme) -> Vec<El> {
 /// The place to pin the first tab, where there is no pinned one to put it beside.
 pub fn pin(s: &Shell, open: bool, t: &Theme) -> Option<El> {
     let tabs = matches!(s.carry.cargo, Some(Cargo::Tabs(_)));
-    if !tabs {
+    if !tabs && s.carry.link.is_none() {
         return None;
     }
     let end = |s: &Shell, _: &Cargo, _| Place { workspace: s.here().id(), section: Section::Pinned, before: None };
@@ -315,6 +358,11 @@ impl Shell {
     pub(crate) fn here(&self) -> &Workspace {
         here(&self.browser, &self.carry)
     }
+
+    fn take_aim(&mut self, aim: Option<Aim>, tx: &mut Tx) {
+        let here = here(&self.browser, &self.carry);
+        self.carry.take_aim(aim, here, tx);
+    }
 }
 
 /// Takes things to a place in a list.
@@ -326,18 +374,14 @@ fn target(key: &str, takes: fn(&Cargo) -> bool, to: impl Fn(&Shell, &Cargo, Poin
 /// ordinary presses through.
 fn area(key: &str, aim: impl Fn(&Shell, &Cargo, PointerEvent) -> Option<Aim> + 'static) -> El {
     let aim = Rc::new(aim);
-    let to = Rc::clone(&aim);
+    let (to, passing, link) = (Rc::clone(&aim), Rc::clone(&aim), Rc::clone(&aim));
     el().key(key)
         .absolute(0.0, 0.0)
         .w_full()
         .accepts_payload(|_: &Shell, load: &DragPayload| load.downcast_ref::<Cargo>().is_some())
         .on_payload_hover(move |s: &mut Shell, hover: &PayloadHover, tx: &mut Tx| {
             let aim = hover.downcast_ref().zip(hover.point()).and_then(|(cargo, at)| aim(s, cargo, at));
-            if s.carry.aim == aim {
-                return tx.live_only();
-            }
-            let here = here(&s.browser, &s.carry);
-            s.carry.take_aim(aim, here, tx);
+            if s.carry.aim == aim { tx.live_only() } else { s.take_aim(aim, tx) }
         })
         .on_payload_drop_as(move |s: &mut Shell, cargo: &Cargo, at: PointerEvent, tx: &mut Tx| {
             if let Some(command) = to(s, cargo, at).and_then(|aim| command(s, cargo, aim)) {
@@ -345,6 +389,41 @@ fn area(key: &str, aim: impl Fn(&Shell, &Cargo, PointerEvent) -> Option<Aim> + '
                 tx.animated();
             }
         })
+        .on_drop_move(move |s: &mut Shell, at: PointerEvent, tx: &mut Tx| {
+            let aim = s.carry.link.as_ref().and_then(|_| passing(s, &OUTSIDE, at));
+            if s.carry.aim == aim { tx.live_only() } else { s.take_aim(aim, tx) }
+        })
+        .on_drop_hover(|s: &mut Shell, over, tx: &mut Tx| {
+            if !over {
+                s.take_aim(None, tx);
+            }
+        })
+        .on_drop_text(move |s: &mut Shell, _: &str, tx: &mut Tx| {
+            // What counts is the address the engine has read and approved, not what the text says.
+            let aim = tx.drop_point().and_then(|at| link(s, &OUTSIDE, at));
+            if let Some(command) = aim.and_then(|aim| link_command(s, aim)) {
+                s.run(command, tx);
+                tx.animated();
+            }
+            s.carry = Carry::default();
+        })
+}
+
+/// Whether a link comes from a private page, which is then opened in private and never kept.
+fn private(s: &Shell, link: &CarriedLink) -> bool {
+    link.from.is_some_and(|id| s.browser.tab(id).is_none_or(Tab::private))
+}
+
+/// The one action that does it with a link.
+fn link_command(s: &Shell, aim: Aim) -> Option<Command> {
+    let link = s.carry.link.as_ref()?;
+    let (url, private) = (link.url.clone(), private(s, link));
+    match aim {
+        Aim::Put(place) => Some(Command::OpenAt(url, place, private)),
+        Aim::Bookmark if !private => Some(Command::BookmarkLink(url)),
+        Aim::Workset if !private => Some(Command::KeepLink(url)),
+        _ => None,
+    }
 }
 
 /// The one action that does it.

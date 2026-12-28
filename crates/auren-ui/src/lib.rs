@@ -28,7 +28,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use auren_core::{
     Browser, Cargo, GroupId, Idle, InternalPage, Load, Location, Memory, Motion, PageView, Place, Portable, Power,
     Preferences, Quality, Rest as Due, Reveal, SearchEngine, Section, SessionFile, SidebarMode, Signals, Step, Tab,
-    TabId, Taken, ThemePreference, WindowFrame, Workset, WorkspaceId, clean_link, read_html, site, write_html,
+    TabId, Taken, ThemePreference, WindowFrame, Workset, WorkspaceId, clean_link, display_url, read_html, site,
+    write_html,
 };
 use rune::tok::motion;
 use rune::{
@@ -39,8 +40,8 @@ use rune::{
 use auren_shield::Shield;
 pub use command::{Command, ZoomStep};
 pub use engine::{
-    Direction, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Pick, Placed, PowerNow,
-    Process, Tally,
+    CarriedLink, Direction, Download, DownloadState, Engine, EngineEvent, Glass, Grant, Icon, Permission, Pick, Placed,
+    PowerNow, Process, Tally,
 };
 use find::Find;
 use finder::{Finder, FinderMode};
@@ -989,6 +990,26 @@ impl Shell {
                 let set = name.and_then(|name| b.workset(&name, |id| ids.contains(&id)));
                 self.keep_workset(set, tx);
             }
+            Command::OpenAt(url, place, private) => {
+                if let Some(location) = Location::from_outside(&url)
+                    && let Ok(id) = b.open_at(location, place, private)
+                {
+                    let undo = Undo::Arrived(id);
+                    // In the list in sight it speaks for itself.
+                    if place.workspace == b.workspace().id() { self.undo = Some(undo) } else { self.can_undo(undo, tx) }
+                }
+            }
+            Command::BookmarkLink(url) => {
+                if !b.library.is_bookmarked(&url) && b.library.toggle_bookmark(&url, display_url(&url)) {
+                    self.can_undo(Undo::Bookmarked(vec![url]), tx);
+                }
+            }
+            Command::KeepLink(url) => {
+                if let Some(index) = b.library.add_page_workset(&url, display_url(&url)) {
+                    let name = b.library.worksets()[index].name().to_owned();
+                    self.can_undo(Undo::Saved(name), tx);
+                }
+            }
             Command::Bookmark(cargo) => {
                 let new = b.as_bookmarks(&cargo);
                 let urls: Vec<String> = new.iter().map(|bookmark| bookmark.url.clone()).collect();
@@ -1069,6 +1090,7 @@ impl Shell {
                     Some(Undo::Removed(index, set)) => b.library.restore_workset(index, set),
                     Some(Undo::Hidden(rule)) => self.shield.remove_rule(&rule),
                     Some(Undo::Closed(count)) => b.undo_close(count),
+                    Some(Undo::Arrived(id)) => drop(b.close_tab(id)),
                     Some(Undo::Bookmarked(urls)) => {
                         for url in &urls {
                             b.library.remove_bookmark(url);
@@ -2798,6 +2820,7 @@ fn poll(s: &mut Shell, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= s.step_sidebar(now, tx);
     changed |= closing::step(s, now, tx);
+    changed |= carry::follow_link(s, now, tx);
     changed |= carry::step(s, now, tx);
     let escape = s.reveal.shown() || s.peeking().is_some();
     if s.escape != escape {
