@@ -278,7 +278,9 @@ impl Browser {
         for c in session.closed.into_iter().skip(excess) {
             let workspace = browser.workspaces.get(c.workspace).map_or(WorkspaceId(0), |w| w.id);
             let group = c.group.map(|group| browser.known_group(workspace, group));
+            let tab = browser.issue_tab_id();
             browser.closed.push(Closed {
+                tab,
                 workspace,
                 index: c.index,
                 location: c.url,

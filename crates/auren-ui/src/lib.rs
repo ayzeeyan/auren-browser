@@ -702,8 +702,7 @@ impl Shell {
         let sought = if let Command::FindSetting(name) = command { Some(name) } else { None };
         let goes = matches!(command, Command::PutAndGo(..) | Command::SplitAt(..));
         let moves = self.moving(&command).map(|what| (self.browser.arrangement(), what));
-        let worth = |b: &Browser| b.all_tabs().filter(|tab| !tab.private() && !tab.location().is_new_tab()).count();
-        let before = if many { worth(&self.browser) } else { 0 };
+        let before = if many { self.browser.closed_ids() } else { Vec::new() };
         let b = &mut self.browser;
         let active = b.active();
         // What is done to a page is done to the one on top.
@@ -1147,10 +1146,10 @@ impl Shell {
                             self.reload_with_care(active);
                         }
                     }
-                    Some(Undo::Closed(count)) => b.undo_close(count),
+                    Some(Undo::Closed(ids)) => b.undo_close(&ids),
                     Some(Undo::Tidied(_, closed, was)) => {
                         b.rearrange(was);
-                        b.undo_close(closed);
+                        b.undo_close(&closed);
                         tx.motion(motion::SNAP);
                     }
                     Some(Undo::Arrived(id)) => drop(b.close_tab(id)),
@@ -1533,9 +1532,9 @@ impl Shell {
             }
         }
         if many {
-            let gone = before.saturating_sub(worth(&self.browser));
-            if gone > 1 {
-                self.can_undo(Undo::Closed(gone.min(Browser::MAX_CLOSED)), tx);
+            let gone: Vec<TabId> = self.browser.closed_ids().into_iter().filter(|id| !before.contains(id)).collect();
+            if gone.len() > 1 {
+                self.can_undo(Undo::Closed(gone), tx);
             }
         }
         if let Some((was, (what, far))) = moves

@@ -20,6 +20,8 @@ impl std::error::Error for NotFound {}
 /// A closed tab, kept so it can come back.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Closed {
+    /// The id it had. It comes back under another.
+    pub tab: TabId,
     pub workspace: WorkspaceId,
     pub index: usize,
     pub location: Location,
@@ -305,13 +307,18 @@ impl Browser {
         Some(id)
     }
 
-    /// Takes back the closing of several tabs at once: they return to their places and groups, and the one
-    /// that was in use is again. Otherwise the tab in use now stays.
-    pub fn undo_close(&mut self, count: usize) {
+    /// The ids that the tabs in [`Browser::closed_tabs`] had, in the order they were closed.
+    pub fn closed_ids(&self) -> Vec<TabId> {
+        self.closed.iter().map(|closed| closed.tab).collect()
+    }
+
+    /// Takes back the closing of these tabs: they return to their places and groups, and the one that was in use is
+    /// again. Otherwise the tab in use now stays. Those that came back already are left as they are.
+    pub fn undo_close(&mut self, tabs: &[TabId]) {
         let mut chosen = self.active();
-        for _ in 0..count {
-            let was_active = self.closed.last().is_some_and(|closed| closed.active);
-            let Some(id) = self.reopen_tab() else { break };
+        while let Some(index) = self.closed.iter().rposition(|closed| tabs.contains(&closed.tab)) {
+            let was_active = self.closed[index].active;
+            let Some(id) = self.reopen(index) else { break };
             // The first to be closed comes back last. Only it was chosen by someone.
             if was_active {
                 chosen = id;

@@ -87,6 +87,7 @@ impl Workspace {
     pub(crate) fn closing(&self, index: usize) -> Option<Closed> {
         let tab = &self.tabs[index];
         tab.leaves_a_trace().then(|| Closed {
+            tab: tab.id(),
             workspace: self.id,
             index,
             location: tab.location().clone(),

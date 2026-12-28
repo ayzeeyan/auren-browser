@@ -96,7 +96,7 @@ fn a_closed_group_comes_back_whole() {
     let before = titles(&b);
     b.close_group(group).unwrap();
     assert_eq!(titles(&b), before.replace("[G] 1 2 ", ""));
-    b.undo_close(2);
+    b.undo_close(&b.closed_ids());
     assert_eq!(titles(&b), before);
     assert_eq!(b.active_tab().location().url(), "https://2.example", "the tab that was in use is again");
     let [back] = b.workspace().groups() else { panic!("one group") };
@@ -109,9 +109,28 @@ fn closing_others_is_undone_across_groups_and_leaves_the_tab_in_use() {
     b.select_tab(tabs[4]).unwrap();
     let before = titles(&b);
     b.close_others(tabs[4]).unwrap();
-    b.undo_close(4);
+    b.undo_close(&b.closed_ids());
     assert_eq!(titles(&b), before.replace("auren://newtab ", ""), "a blank tab is not missed");
     assert_eq!(b.active(), tabs[4]);
+}
+
+#[test]
+fn taking_back_a_closing_brings_those_tabs_and_no_others() {
+    let (mut b, tabs, group) = grouped();
+    b.close_tab(tabs[0]).unwrap();
+    let before = b.closed_ids();
+    b.close_group(group).unwrap();
+    let gone: Vec<TabId> = b.closed_ids().into_iter().filter(|id| !before.contains(id)).collect();
+    assert_eq!(gone.len(), 2);
+    // One is closed after them, and one of them is brought back by hand.
+    b.close_tab(tabs[3]).unwrap();
+    b.reopen(2).unwrap();
+    b.undo_close(&gone);
+    let shown = titles(&b);
+    assert!(shown.contains("[G] 1 2"), "{shown}");
+    assert!(!shown.contains('0') && !shown.contains('3'), "the others stay closed: {shown}");
+    b.undo_close(&gone);
+    assert_eq!(titles(&b), shown, "once");
 }
 
 #[test]
@@ -155,7 +174,7 @@ fn tabs_of_one_site_are_gathered_and_let_go_again() {
     assert_eq!(list(&b, &tabs), "- [a.example] 0 2 3 1");
     assert!(b.related().is_empty());
     b.rearrange(was);
-    b.undo_close(1);
+    b.undo_close(&[again]);
     assert_eq!(list(&b, &tabs), "- 0 1 2 3 -", "both steps are taken back");
 }
 

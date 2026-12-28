@@ -89,7 +89,7 @@ impl Shell {
 
     pub(crate) fn tidy_up(&mut self, plan: Plan, tx: &mut Tx) {
         let b = &mut self.browser;
-        let closed = plan.close.iter().filter(|id| b.close_tab(**id).is_ok()).count();
+        let closed: Vec<TabId> = plan.close.iter().copied().filter(|id| b.close_tab(*id).is_ok()).collect();
         // Taken back in two steps: first the groups, then the tabs that were closed before there were any.
         let was = b.arrangement();
         for (name, ids) in &plan.group {
@@ -99,7 +99,7 @@ impl Shell {
         for id in plan.sleep {
             self.let_go(id, Going::IfUntouched);
         }
-        let says = match (closed, grouped) {
+        let says = match (closed.len(), grouped) {
             (0, 0) => return,
             (n, 0) => format!("Closed {}", tabs(n)),
             (0, n) => format!("Grouped {}", tabs(n)),

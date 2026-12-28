@@ -28,8 +28,8 @@ pub enum Undo {
     Opened(String, Opened),
     Saved(String),
     Removed(usize, Workset),
-    /// How many tabs were closed at once.
-    Closed(usize),
+    /// Tabs that were closed at once.
+    Closed(Vec<TabId>),
     /// A tab that was opened for a link.
     Arrived(TabId),
     /// Addresses that were not bookmarked before.
@@ -42,8 +42,8 @@ pub enum Undo {
     Fixed(String),
     /// What was moved, in words, where everything was before, and the tab to go back to.
     Moved(String, Arrangement, Option<TabId>),
-    /// What was tidied, in words, how many tabs that closed, and where the others were.
-    Tidied(String, usize, Arrangement),
+    /// What was tidied, in words, the tabs that closed, and where the others were.
+    Tidied(String, Vec<TabId>, Arrangement),
 }
 
 impl Undo {
@@ -52,7 +52,7 @@ impl Undo {
             Self::Hidden(_) => "Hidden on this site from now on".to_owned(),
             Self::Fixed(site) => format!("Shield is paused on {site}"),
             Self::Moved(what, ..) | Self::Tidied(what, ..) => what.clone(),
-            Self::Closed(count) => format!("Closed {}", tabs(*count)),
+            Self::Closed(ids) => format!("Closed {}", tabs(ids.len())),
             Self::Arrived(_) => "Opened a link".to_owned(),
             Self::Sorted(..) => "Moved a bookmark".to_owned(),
             Self::Bookmarked(urls) if urls.len() == 1 => "Bookmarked 1 page".to_owned(),
