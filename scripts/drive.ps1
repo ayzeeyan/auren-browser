@@ -13,6 +13,7 @@
 #   press:NAME (a button in one of the engine's own prompts)
 #   ctrl:K     shift:K (Ctrl and Shift)   key:VIRTUAL_KEY   wait:SECONDS   minimize   maximize   restore
 #   point:X,Y[,MS] (moves the real pointer, puts it back at the end, and takes one more picture after MS)
+#   roll:NOTCHES (turns the real wheel where the real pointer is, down if negative; Auren's own lists only hear this one)
 #   soon:MS (the next step gets one more picture, so long after it)
 #   hit:X,Y (prints what Windows is told lies there)
 #   front (makes Auren the window in use, which a hidden sidebar asks for)
@@ -126,6 +127,15 @@ public static class Drive {
         Pt at; GetCursorPos(out at);
         if (GetAncestor(WindowFromPoint(at), 2) != main) { return false; }
         mouse_event(2, 0, 0, 0, IntPtr.Zero); Held = true; Thread.Sleep(60);
+        return true;
+    }
+    /// Turns the real wheel by whole notches, if the window is what lies under the pointer.
+    public static bool Roll(IntPtr main, int notches) {
+        Pt at; GetCursorPos(out at);
+        if (GetAncestor(WindowFromPoint(at), 2) != main) { return false; }
+        for (int i = 0; i < Math.Abs(notches); i++) {
+            mouse_event(0x800, 0, 0, unchecked((uint)(Math.Sign(notches) * 120)), IntPtr.Zero); Thread.Sleep(30);
+        }
         return true;
     }
     public static void Carry(IntPtr main, int x, int y) {
@@ -293,6 +303,7 @@ try {
             'letgo' { [Drive]::LetGo() }
             'giveup' { if (-not [Drive]::GiveUp($window)) { Write-Warning 'Nothing is held, or Auren is not in front.' } }
             'wheel' { [Drive]::Wheel($window, [int]$n[0], [int]$n[1], [int]$n[2]) }
+            'roll' { if (![Drive]::Roll($window, [int]$rest)) { Write-Warning 'Another window is in front.' } }
             'rdrag' { [Drive]::RightDrag($window, [int]$n[0], [int]$n[1], [int]$n[2], [int]$n[3]) }
             'type' { [Drive]::Type($window, $rest.Replace('_', ' ')) }
             'enter' { [Drive]::Key($window, 13, $false, $false) }
