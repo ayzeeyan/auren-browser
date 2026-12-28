@@ -145,6 +145,13 @@ impl Library {
         &self.worksets
     }
 
+    /// Keeps a page as a workset of its own.
+    pub fn add_page_workset(&mut self, url: &str, title: &str) -> Option<usize> {
+        let tab = WorksetTab { url: url.to_owned(), title: title.to_owned(), group: None };
+        let set = Workset { name: title.to_owned(), tabs: vec![tab], ..Workset::default() };
+        self.add_workset(set.repaired()?)
+    }
+
     /// Keeps a workset, under a name no other has. Returns its place, or nothing if there is no room.
     pub fn add_workset(&mut self, mut set: Workset) -> Option<usize> {
         if self.worksets.len() >= Self::MAX_WORKSETS {

@@ -4,7 +4,7 @@
 //! way, so a position would soon mean another place.
 
 use crate::workset::fits;
-use crate::{Bookmark, Browser, Group, GroupId, NotFound, Row, Split, Tab, TabId, Workspace, WorkspaceId};
+use crate::{Bookmark, Browser, Group, GroupId, Location, NotFound, Row, Split, Tab, TabId, Workspace, WorkspaceId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cargo {
@@ -184,6 +184,19 @@ impl Browser {
         workspace.tabs.splice(index..index, tabs);
         workspace.settle();
         Ok(())
+    }
+
+    /// Opens a page at a place in a list, without leaving the tab in use.
+    pub fn open_at(&mut self, location: Location, place: Place, private: bool) -> Result<TabId, NotFound> {
+        self.workspace_index(place.workspace).ok_or(NotFound)?;
+        let id = self.push_tab(location);
+        self.tab_mut(id)?.private = private;
+        if let Err(gone) = self.put(&Cargo::Tabs(vec![id]), place) {
+            let (w, index) = self.locate(id)?;
+            self.take_tab(w, index);
+            return Err(gone);
+        }
+        Ok(id)
     }
 
     /// Its pages as bookmarks: neither private ones nor those kept already. A group becomes a folder.

@@ -60,6 +60,26 @@ fn dangerous_schemes_are_never_addresses() {
 }
 
 #[test]
+fn only_web_addresses_are_taken_from_outside() {
+    let taken = |text: &str| Location::from_outside(text).map(|location| location.url().to_owned());
+    assert_eq!(taken(" HTTPS://a.example/x\r\n").as_deref(), Some("HTTPS://a.example/x"));
+    assert_eq!(taken("http://a.example").as_deref(), Some("http://a.example"));
+    for text in [
+        "file:///C:/Windows/notepad.exe",
+        "auren://settings",
+        "javascript:alert(1)",
+        "httpx://a.example",
+        "https://",
+        "https://a.example and more",
+        "https://a.example\nhttps://b.example",
+        "a.example",
+        "",
+    ] {
+        assert_eq!(taken(text), None, "{text:?}");
+    }
+}
+
+#[test]
 fn internal_pages_round_trip() {
     for page in InternalPage::ALL {
         assert_eq!(Location::from_url(page.url()), Some(Location::Internal(page)));

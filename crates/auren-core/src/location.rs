@@ -117,6 +117,14 @@ impl Location {
         }
     }
 
+    /// What a page or another program hands over, if it is a web address. Never a file or a page of Auren's: those are
+    /// for the person at the keyboard to open.
+    pub fn from_outside(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let web = text.get(..4).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http"));
+        Self::from_url(text).filter(|_| web && !text.contains(char::is_whitespace))
+    }
+
     pub fn url(&self) -> &str {
         match self {
             Self::Internal(page) => page.url(),

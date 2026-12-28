@@ -246,3 +246,23 @@ fn what_is_kept_as_bookmarks_is_neither_private_nor_kept_already() {
     assert_eq!(kept(&b, Cargo::Group(group)), "G/3 G/4", "in a folder of that name");
     assert_eq!(kept(&b, Cargo::Tabs(vec![private])), "");
 }
+
+#[test]
+fn a_page_opens_at_a_place_in_the_list() {
+    let (mut b, mut t, group) = full();
+    let active = b.active();
+    let new = |b: &mut Browser, place, private| b.open_at(Location::Web("https://new.example".into()), place, private);
+    let at = place(&b, Section::Group(group), Some(t[4]));
+    let id = new(&mut b, at, true).unwrap();
+    t.push(id);
+    assert_eq!(here(&b, &t), "0 1 | 2 [G] 3' 7' 4' 5 6");
+    assert!(b.tab(id).unwrap().private() && b.active() == active);
+    let at = place(&b, Section::Pinned, Some(t[1]));
+    t.push(new(&mut b, at, false).unwrap());
+    assert_eq!(here(&b, &t), "0 8 1 | 2 [G] 3' 7' 4' 5 6");
+    let before = b.clone();
+    let work = b.add_workspace("");
+    b.delete_workspace(work).unwrap();
+    assert!(new(&mut b, Place { workspace: work, section: Section::Loose, before: None }, false).is_err());
+    assert_eq!(b.workspaces(), before.workspaces());
+}
