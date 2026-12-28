@@ -198,8 +198,8 @@ pub enum Command {
     ShowShield,
     /// Turns Shield on or off for the site being shown: for good, or in a private tab until Auren closes.
     SetShieldHere(bool),
-    /// Has Shield leave the site being shown alone until Auren closes.
-    PauseShield(bool),
+    /// Has Shield leave the site being shown alone until Auren closes, or stop doing so, and loads the page anew.
+    FixSite(bool),
     SetShieldSite(String, bool),
     SetShieldLevel(Level),
     SetShieldParts(Parts),

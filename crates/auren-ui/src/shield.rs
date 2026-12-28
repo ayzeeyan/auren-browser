@@ -256,13 +256,10 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
             .child(glyph(icon, t.muted))
             .child(text(label.to_owned()).font(LABEL).color(t.text).truncate())
     };
-    if !here.private && !here.excepted && here.look.settings.level != Level::Off {
-        let (label, icon) = if here.paused {
-            ("Stop the pause", Glyph::Shield)
-        } else {
-            ("Pause here until Auren closes", Glyph::ShieldOff)
-        };
-        card = card.child(line("shield-pause", icon, label, Command::PauseShield(!here.paused)));
+    if here.paused && !here.excepted {
+        card = card.child(line("shield-restore", Glyph::Shield, "Protect this site again", Command::FixSite(false)));
+    } else if works {
+        card = card.child(line("shield-fix", Glyph::Reload, "Something broken? Fix this site", Command::FixSite(true)));
     }
     if works && parts.hiding && !here.private {
         card = card.child(line("shield-pick", Glyph::Picker, "Hide something on this page", Command::PickElement));

@@ -329,6 +329,8 @@ pub struct Shell {
     shield_says: String,
     /// The tab whose page was loaded under other settings than Shield has now.
     stale_shield: Option<TabId>,
+    /// The tab to load anew once it is known whether something typed would be lost.
+    reloading: Option<TabId>,
     /// The tab something is being pointed at in, and what was chosen there.
     picking: Option<TabId>,
     picked: Option<(TabId, Pick)>,
@@ -563,10 +565,8 @@ impl Shell {
             return;
         }
         // What is set in Shield's panel shows in the panel.
-        let stays = matches!(
-            command,
-            Command::SetShieldHere(_) | Command::PauseShield(_) | Command::GetShieldLists | Command::SetShieldLevel(_)
-        ) && matches!(self.overlay, Some(Overlay::Shield(_)));
+        let stays = matches!(command, Command::SetShieldHere(_) | Command::GetShieldLists | Command::SetShieldLevel(_))
+            && matches!(self.overlay, Some(Overlay::Shield(_)));
         if !stays {
             self.overlay = None;
         }
@@ -1096,6 +1096,13 @@ impl Shell {
                     }
                     Some(Undo::Removed(index, set)) => b.library.restore_workset(index, set),
                     Some(Undo::Hidden(rule)) => self.shield.remove_rule(&rule),
+                    Some(Undo::Fixed(site)) => {
+                        self.shield.pause(&site, false);
+                        let here = auren_shield::site_of(b.active_tab().location().url());
+                        if here.as_ref() == Some(&site) {
+                            self.reload_with_care(active);
+                        }
+                    }
                     Some(Undo::Closed(count)) => b.undo_close(count),
                     Some(Undo::Arrived(id)) => drop(b.close_tab(id)),
                     Some(Undo::Sorted(url, was)) => drop(b.library.move_bookmark(&url, &was)),
@@ -1260,7 +1267,13 @@ impl Shell {
             }
             Command::ShowShield => self.show_page(InternalPage::Shield),
             Command::SetShieldHere(on) => self.set_shield_here(on, false),
-            Command::PauseShield(paused) => self.set_shield_here(!paused, true),
+            Command::FixSite(fix) => {
+                self.set_shield_here(!fix, true);
+                if let Some(site) = auren_shield::site_of(self.browser.active_tab().location().url()).filter(|_| fix) {
+                    self.can_undo(Undo::Fixed(site), tx);
+                }
+                self.reload_with_care(active);
+            }
             Command::SetShieldSite(site, excepted) => self.shield.set_site(&site, excepted),
             Command::SetShieldLevel(level) => {
                 self.shield.set_level(level);
@@ -1571,6 +1584,12 @@ impl Shell {
             self.shield.set_site(&site, !on);
         }
         self.stale_shield = Some(tab.id());
+    }
+
+    /// Loads a page anew, but asks first if something typed into it would be lost.
+    fn reload_with_care(&mut self, tab: TabId) {
+        self.reloading = Some(tab);
+        self.with_engine(|engine| engine.ask_edited(tab));
     }
 
     /// Takes in settings, worksets or tabs from a file.
@@ -2445,6 +2464,19 @@ impl Shell {
                         page.hidden = None;
                     }
                     page.tally = tally;
+                }
+                return;
+            }
+            EngineEvent::Edited(edited) => {
+                if self.reloading.take_if(|tab| *tab == id).is_none() {
+                    return;
+                }
+                if !edited {
+                    self.apply(Command::ReloadTab(id), tx);
+                } else if b.active() == id {
+                    self.overlay = Some(Overlay::Confirm(Command::ReloadTab(id)));
+                    tx.motion(motion::SNAP);
+                    tx.focus("confirm/cancel", false);
                 }
                 return;
             }

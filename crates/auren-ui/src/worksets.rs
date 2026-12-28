@@ -38,6 +38,8 @@ pub enum Undo {
     Sorted(String, Beside),
     /// A rule that hides something, as Shield keeps it.
     Hidden(String),
+    /// A site Shield was told to leave alone for now.
+    Fixed(String),
     /// What was moved, in words, where everything was before, and the tab to go back to.
     Moved(String, Arrangement, Option<TabId>),
 }
@@ -46,6 +48,7 @@ impl Undo {
     pub fn says(&self) -> String {
         match self {
             Self::Hidden(_) => "Hidden on this site from now on".to_owned(),
+            Self::Fixed(site) => format!("Shield is paused on {site}"),
             Self::Moved(what, ..) => what.clone(),
             Self::Closed(count) => format!("Closed {}", tabs(*count)),
             Self::Arrived(_) => "Opened a link".to_owned(),

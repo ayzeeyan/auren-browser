@@ -1785,10 +1785,40 @@ fn shield_shows_what_it_blocked_and_can_be_turned_off_for_a_site() {
     assert!(rt.find("shield-stale").is_none(), "the new page was loaded under the new settings");
     click(&mut rt, "Shield on this site");
     assert!(shield.look().settings.sites.is_empty());
-    click(&mut rt, "shield-pause");
-    assert!(shield.filter().excepts("https://a.example/") && shield.look().settings.sites.is_empty());
     plain(&mut rt, Key::Escape);
     assert!(rt.find("shield-panel").is_none());
+}
+
+#[test]
+fn a_site_is_fixed_in_one_click_and_nothing_typed_is_lost() {
+    let (mut rt, log, id, shield) = shielded();
+    let n = id.get();
+    let orders = |log: &Rc<RefCell<Log>>| std::mem::take(&mut log.borrow_mut().orders);
+    let paused = || shield.filter().excepts("https://a.example/") && shield.look().settings.sites.is_empty();
+    drive(&mut rt, Command::ShowShield);
+    orders(&log);
+    click(&mut rt, "shield-fix");
+    assert!(paused(), "for now, and written nowhere");
+    assert_eq!(orders(&log), [format!("ask-edited {n}")]);
+    tell(&mut rt, &log, id, EngineEvent::Edited(false));
+    assert_eq!(orders(&log), [format!("reload {n}")]);
+    // An answer nobody waits for changes nothing.
+    tell(&mut rt, &log, id, EngineEvent::Edited(false));
+    assert!(orders(&log).is_empty());
+    click(&mut rt, "note-undo");
+    assert!(!paused());
+    tell(&mut rt, &log, id, EngineEvent::Edited(true));
+    assert_eq!(orders(&log), [format!("ask-edited {n}")], "something was typed, so it asks first");
+    click(&mut rt, "confirm/cancel");
+    assert!(orders(&log).is_empty());
+    drive(&mut rt, Command::FixSite(true));
+    tell(&mut rt, &log, id, EngineEvent::Edited(true));
+    orders(&log);
+    click(&mut rt, "confirm/proceed");
+    assert_eq!(orders(&log), [format!("reload {n}")]);
+    drive(&mut rt, Command::ShowShield);
+    click(&mut rt, "shield-restore");
+    assert!(!paused());
 }
 
 #[test]

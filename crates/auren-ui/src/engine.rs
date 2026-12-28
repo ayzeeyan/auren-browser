@@ -70,6 +70,8 @@ pub enum EngineEvent {
     Asking,
     /// What Shield has blocked on the page so far.
     Blocked(Tally),
+    /// Whether something was typed or chosen in the page, for `ask_edited`.
+    Edited(bool),
     /// How many parts of the page Shield hides, for `count_hidden`.
     Hidden(u32),
     /// A part of the page was pointed at to be hidden, or nothing was.
@@ -332,6 +334,9 @@ pub trait Engine {
 
     /// Asks a page that is off screen to stop running until it is shown again.
     fn pause(&mut self, tab: TabId);
+
+    /// Asks whether something was typed into a page that would be lost with it.
+    fn ask_edited(&mut self, tab: TabId);
 
     /// Tells pages which appearance to prefer; `None` follows the system.
     fn set_dark(&mut self, dark: Option<bool>);

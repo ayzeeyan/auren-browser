@@ -646,6 +646,11 @@ fn confirm_card(command: &Command, b: &Browser, t: &Theme) -> El {
             "Its tabs, history, bookmarks, settings and sign-ins are deleted from this PC. This cannot be undone.".to_owned(),
             "Remove profile",
         ),
+        Command::ReloadTab(_) => (
+            "Reload this page?".to_owned(),
+            "What you typed into it would be lost. Shield’s change applies the next time the page loads.".to_owned(),
+            "Reload",
+        ),
         Command::Quit => (
             "Close and cancel downloads?".to_owned(),
             "Files are still arriving. Closing Auren cancels them and removes the unfinished parts.".to_owned(),

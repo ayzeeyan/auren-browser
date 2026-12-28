@@ -699,6 +699,18 @@ impl Engine for WebView2 {
         unsafe { core.ExecuteScript(&HSTRING::from(script), &look).ok() };
     }
 
+    fn ask_edited(&mut self, tab: TabId) {
+        let (shared, from) = (self.shared.clone(), self.origin(tab));
+        let Some((_, core)) = self.page(tab) else { return };
+        let told = ExecuteScriptCompletedHandler::create(Box::new(move |_, answer| {
+            // Not knowing counts as edited here too.
+            note(&shared, |s| s.tell(from, EngineEvent::Edited(answer != "false")));
+            Ok(())
+        }));
+        // SAFETY: as above. The script only reads, and answers yes or no.
+        unsafe { core.ExecuteScript(&HSTRING::from(EDITED), &told).ok() };
+    }
+
     fn forget_visits(&mut self, from: u64, to: u64) {
         let kinds =
             COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY | COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY;

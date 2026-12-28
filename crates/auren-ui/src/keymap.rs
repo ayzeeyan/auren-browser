@@ -69,6 +69,7 @@ pub const ACTIONS: &[Action] = &[
     action(N, "downloads", "Downloads", &["Ctrl+J"], Command::ShowPage(InternalPage::Downloads)),
     action(N, "settings", "Settings", &["Ctrl+,"], Command::ShowPage(InternalPage::Settings)),
     action(N, "shield", "Shield for this site", &["Ctrl+Shift+U"], Command::ShowShield),
+    action(N, "shield.fix", "Fix this site: pause Shield and reload", &[], Command::FixSite(true)),
     action(P, "zoom.in", "Zoom in", &["Ctrl+=", "Ctrl+Shift+="], Command::Zoom(ZoomStep::In)),
     action(P, "zoom.out", "Zoom out", &["Ctrl+-", "Ctrl+Shift+-"], Command::Zoom(ZoomStep::Out)),
     action(P, "zoom.reset", "Usual size", &["Ctrl+0"], Command::Zoom(ZoomStep::Reset)),
