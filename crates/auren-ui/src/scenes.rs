@@ -111,6 +111,11 @@ pub const SCENES: &[Scene] = &[
         s.browser.prefs.home = auren_core::Home::Ambient;
         s.browser.prefs.date = true;
     }),
+    ("home", |s| home(s)),
+    ("home-light", |s| {
+        home(s);
+        light(s);
+    }),
     ("sound", |s| {
         sample(s);
         playing(s);
@@ -168,6 +173,30 @@ fn shielded(s: &mut Shell) {
     let hosts = hosts.map(|(host, why, times)| crate::Stopped { host: host.to_owned(), why, times }).to_vec();
     let page = s.pages.entry(id).or_insert_with(crate::Page::new);
     (page.tally, page.hidden) = (crate::Tally { blocked: 14, trackers: 4, hosts }, Some(3));
+}
+
+/// A new tab with everything it can offer.
+fn home(s: &mut Shell) {
+    sample(s);
+    let b = &mut s.browser;
+    for (url, title) in [
+        ("https://news.example/", "Morning paper"),
+        ("https://maps.example/", "Maps"),
+        ("https://library.example/", "Library"),
+    ] {
+        b.library.toggle_bookmark(url, title);
+        b.library.record_visit(url, title, 1_782_000_000);
+    }
+    b.library.record_visit("https://garden.example/roses", "When to cut roses back", 1_782_000_100);
+    b.library.record_visit("https://trains.example/", "Trains to the coast", 1_782_000_200);
+    for (name, url) in [("Recipes", "https://bread.example/"), ("Trip", "https://coast.example/")] {
+        let id = b.open_tab(Location::Web(url.to_owned()));
+        let set = b.workset(name, |tab| tab == id || name == "Trip");
+        set.map(|set| b.library.add_workset(set));
+        b.close_tab(id).ok();
+    }
+    let blank = b.workspace().tabs().iter().find(|t| t.is_blank()).map(|t| t.id());
+    blank.map(|id| b.select_tab(id));
 }
 
 /// One tab plays and one is muted.

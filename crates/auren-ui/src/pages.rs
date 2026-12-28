@@ -110,13 +110,17 @@ fn new_tab(s: &Shell, t: &Theme) -> El {
         let date = s.browser.prefs.date.then(|| text(date()).key("date").font(BODY).color(t.text.alpha(0.82)));
         col().items_center().child(clock).children(date)
     });
-    let mut column = col().w_full().max_w(600.0).items_center();
+    let mut column = col().w_full().max_w(600.0).items_center().shrink_by(0.0);
     column = column.child(time.unwrap_or_else(|| mark(56.0, t)));
-    column = column.child(search_field(s, t).fill(t.overlay).mt(if ambient { 40.0 } else { 26.0 }));
+    column = column.child(search_field(s, t).fill(t.overlay).mt(if ambient { 40.0 } else { 28.0 }));
     if home == Home::Productivity {
         column = column.children(offers(s, t));
     }
-    let page = col().role("document").label("New tab").w_full().center().px(32.0);
+    let page = col().role("document").label("New tab").w_full();
+    // A little above the middle, where things look centred. In a low window it scrolls.
+    let free = |part: f32| el().grow(part).min_h(24.0).shrink_by(0.0);
+    let whole = col().key("home").w_full().h_full().px(32.0).items_center().scroll(ScrollSpec::default());
+    let column = whole.child(free(4.0)).child(column).child(free(5.0));
     match &s.picture {
         // The veil keeps the clock and labels readable over any picture.
         Some(picture) => {
@@ -148,6 +152,9 @@ fn offers(s: &Shell, t: &Theme) -> Vec<El> {
     let favourites = if shortcuts { favourites::tiles(s, t) } else { None };
     let some = favourites.is_some();
     parts.extend(favourites);
+    let resume = if shortcuts { worksets::resume(s, t) } else { None };
+    let some = some || resume.is_some();
+    parts.extend(resume);
 
     let mut seen: Vec<&str> = library.bookmarks().iter().map(|b| b.url.as_str()).collect();
     let mut recent = Vec::new();
@@ -165,7 +172,7 @@ fn offers(s: &Shell, t: &Theme) -> Vec<El> {
         let rows = recent.into_iter().enumerate().map(|(i, (v, location))| {
             link_row(format!("recent-{i}"), site_mark(s, &v.url, Glyph::History, t), &v.title, &v.url, location, t)
         });
-        parts.push(over(col().key("recent").w_full().mt(20.0).padding(6.0).radius(14.0).children(rows)));
+        parts.push(over(col().key("recent").w_full().mt(14.0).padding(6.0).radius(14.0).children(rows)));
     } else if !some && shortcuts {
         parts.push(
             text("Bookmark pages with Ctrl D and they appear here.")
@@ -176,15 +183,6 @@ fn offers(s: &Shell, t: &Theme) -> Vec<El> {
                 .w_full()
                 .mt(20.0),
         );
-    }
-    let sets = library.worksets();
-    if shortcuts && !sets.is_empty() {
-        let chips = sets
-            .iter()
-            .enumerate()
-            .take(4)
-            .map(|(i, set)| chip(format!("home-set-{i}"), set.name(), Command::OpenWorkset(i, false), t));
-        parts.push(row().key("home-sets").w_full().justify_center().gap(8.0).mt(14.0).children(chips));
     }
     if s.browser.prefs.note {
         let note = text_input(&s.note, LABEL)
@@ -210,7 +208,7 @@ fn date() -> String {
 }
 
 /// Recent pages a new tab shows.
-const RECENT: usize = 4;
+const RECENT: usize = 3;
 
 /// The icon of a page's site, or a sign for what the row is.
 pub fn site_mark(s: &Shell, url: &str, or: Glyph, t: &Theme) -> El {

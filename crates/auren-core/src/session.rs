@@ -114,6 +114,8 @@ pub struct LibraryFile {
     zooms: BTreeMap<String, u16>,
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::workset::forgiving")]
     worksets: Vec<Workset>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest: Option<String>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     awake: BTreeSet<String>,
 }
@@ -236,6 +238,7 @@ impl Browser {
             visits: self.library.visits.clone(),
             zooms: self.library.zooms.clone(),
             worksets: self.library.worksets.clone(),
+            latest: self.library.latest.clone(),
             awake: self.library.awake.clone(),
         }
     }
@@ -254,6 +257,7 @@ impl Browser {
                 visits: library.visits,
                 zooms: library.zooms,
                 worksets: library.worksets,
+                latest: library.latest,
                 awake: library.awake,
             }
             .repaired(),

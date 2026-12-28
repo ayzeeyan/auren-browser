@@ -111,6 +111,28 @@ fn undoing_keeps_what_was_done_since_within_reach() {
 }
 
 #[test]
+fn the_last_one_used_is_offered_while_a_page_of_it_is_missing() {
+    let mut b = Browser::default();
+    assert_eq!(b.resumable(), None);
+    for name in ["a", "b", "c"] {
+        let id = b.open_tab(web(&format!("https://{name}.example/")));
+        b.library.add_workset(b.workset(name, |tab| tab == id).unwrap());
+    }
+    assert_eq!(b.resumable(), None, "everything is open");
+    let other = b.add_workspace("Other");
+    b.select_workspace(other).unwrap();
+    assert_eq!(b.resumable(), Some((2, 0)), "the one saved last");
+    b.open_workset(0, false).unwrap();
+    assert_eq!(b.resumable(), Some((2, 0)), "nothing is missing from the one opened last");
+    let third = b.add_workspace("Third");
+    b.select_workspace(third).unwrap();
+    assert_eq!(b.resumable(), Some((0, 0)));
+    b.library.rename_workset(0, "Trip");
+    let b = read(&serde_json::to_string(&b.library_file()).unwrap());
+    assert_eq!(b.resumable(), Some((0, 0)), "under a new name and after a restart");
+}
+
+#[test]
 fn names_are_not_repeated() {
     let (mut b, _) = busy();
     let set = b.workset("Trip", |_| true).unwrap();

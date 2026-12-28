@@ -37,6 +37,8 @@ pub struct Library {
     /// How large each site's pages are drawn, in percent, where that is not 100.
     pub(crate) zooms: BTreeMap<String, u16>,
     pub(crate) worksets: Vec<Workset>,
+    /// The name of the workset that was saved or opened last.
+    pub(crate) latest: Option<String>,
     /// Sites whose pages are never paused or unloaded.
     pub(crate) awake: BTreeSet<String>,
 }

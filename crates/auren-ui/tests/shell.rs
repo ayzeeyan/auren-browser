@@ -1519,6 +1519,46 @@ fn tabs_of_an_opened_workset_load_when_shown() {
 }
 
 #[test]
+fn a_new_tab_offers_to_go_on_with_a_workset() {
+    let mut b = Browser::default();
+    let ids = ["a", "b"].map(|name| b.open_tab(web(&format!("https://{name}.example/"))));
+    b.library.add_workset(b.workset("Trip", |_| true).unwrap());
+    b.close_tab(ids[0]).unwrap();
+    b.open_tab(Location::from_url("auren://newtab").unwrap());
+    let (mut rt, _) = with_engine(b);
+    assert!(rt.find_by_role("button", "Resume Trip, 1 of 2 tabs open").is_ok());
+    click(&mut rt, "resume");
+    let open: Vec<&str> = rt.state.browser().workspace().tabs().iter().map(|tab| tab.location().url()).collect();
+    assert_eq!(open.iter().filter(|url| **url == "https://a.example/").count(), 1);
+    assert_eq!(open.iter().filter(|url| **url == "https://b.example/").count(), 1);
+    ctrl(&mut rt, 't');
+    rest(&mut rt);
+    assert!(rt.find("resume").is_none(), "nothing of it is missing");
+}
+
+#[test]
+fn a_low_window_scrolls_to_the_rest_of_a_new_tab() {
+    let mut b = Browser::default();
+    for name in ["a", "b", "c", "d"] {
+        b.library.record_visit(&format!("https://{name}.example/"), name, 1_782_000_000);
+        b.library.toggle_bookmark(&format!("https://{name}.example/"), name);
+    }
+    b.library.record_visit("https://e.example/", "e", 1_782_000_000);
+    b.prefs.note = true;
+    let mut rt = open_with(Shell::new(b, None, None), (720.0, 480.0));
+    let place = |rt: &Runtime<Shell>, key: &str| rt.presented(key).unwrap().0;
+    assert!(place(&rt, "clock")[1] > 32.0, "the top is in view");
+    let end = |rt: &Runtime<Shell>| place(rt, "note-card")[1] + place(rt, "note-card")[3];
+    let stage = place(&rt, "stage")[1] + place(&rt, "stage")[3];
+    assert!(end(&rt) > stage, "the end is not");
+    let (x, y) = rt.find("clock").unwrap();
+    rt.wheel(x, y, -2000.0);
+    rt.frame(FRAME);
+    rest(&mut rt);
+    assert!(end(&rt) < stage, "but can be scrolled to");
+}
+
+#[test]
 fn a_site_kept_awake_never_pauses_until_let_go() {
     let (mut rt, log, id) = one_page();
     let here = auren_core::site(rt.state.browser().tab(id).unwrap().location().url()).to_owned();

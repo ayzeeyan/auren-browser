@@ -7,7 +7,7 @@ use rune::{El, TextEdit, Tx, col, el, row, spacer, text};
 
 use crate::command::Command;
 use crate::glyph::{Glyph, glyph};
-use crate::pages::{empty, heading, page as scrolled, retitle_row, section, site_mark};
+use crate::pages::{chip, empty, heading, page as scrolled, retitle_row, section, site_mark};
 use crate::theme::{BODY, LABEL, RADIUS, SMALL, STRONG, Theme};
 use crate::widgets::{button, field, overlay, row_button, runs};
 use crate::{Retitled, Shell};
@@ -212,6 +212,57 @@ fn saved(s: &Shell, i: usize, set: &Workset, t: &Theme) -> El {
         .child(button("open-own", "In a workspace", t.text, Command::OpenWorkset(i, true), t).h(28.0))
         .child(does("rename-workset", "Rename", Glyph::Edit, Command::RenameWorkset(i)))
         .child(does("remove-workset", "Remove", Glyph::Close, Command::RemoveWorkset(i)))
+}
+
+/// Offers on a new tab to go on with a workset, and below it to open others.
+pub fn resume(s: &Shell, t: &Theme) -> Option<El> {
+    let sets = s.browser.library.worksets();
+    let first = s.browser.resumable();
+    let others = (0..sets.len()).rev().filter(|i| first.is_none_or(|(first, _)| first != *i));
+    let chips = others.take(3).map(|i| {
+        let label = sets[i].name();
+        chip(format!("home-set-{i}"), label, Command::OpenWorkset(i, false), t)
+    });
+    let chips = (sets.len() > usize::from(first.is_some()))
+        .then(|| row().key("home-sets").w_full().justify_center().gap(8.0).mt(12.0).children(chips));
+    let card = first.map(|(i, open)| card(s, i, open, t));
+    (!sets.is_empty()).then(|| col().w_full().mt(22.0).children(card).children(chips))
+}
+
+fn card(s: &Shell, i: usize, open: usize, t: &Theme) -> El {
+    let set = &s.browser.library.worksets()[i];
+    let count = set.tabs().len();
+    let title = format!("Resume {}", set.name());
+    let about = if open > 0 { format!("{open} of {} open", tabs(count)) } else { tabs(count) };
+    let icons = set.tabs().iter().filter(|tab| s.site_icon(&tab.url).is_some());
+    let icons = icons.take(4).map(|tab| site_mark(s, &tab.url, Glyph::Globe, t));
+    let sign = el().size(32.0, 32.0).shrink_by(0.0).center().radius(10.0).fill(t.accent.alpha(0.13));
+    let card = row()
+        .key("resume")
+        .role("button")
+        .label(format!("{title}, {about}"))
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .h(58.0)
+        .px(13.0)
+        .gap(13.0)
+        .center_y()
+        .radius(16.0)
+        .fill(if s.picture.is_some() { t.stage.alpha(0.82) } else { t.field })
+        .border(1.0, t.hairline)
+        .hover(t.hover)
+        .press(t.press)
+        .on_press(runs(Command::OpenWorkset(i, false)));
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(text(title).font(STRONG).color(t.text).truncate())
+        .child(text(about).font(SMALL).color(t.muted).truncate());
+    card.child(sign.child(glyph(Glyph::Stack, t.accent)))
+        .child(words)
+        .child(row().gap(7.0).center_y().shrink_by(0.0).children(icons))
+        .child(glyph(Glyph::Forward, t.muted))
 }
 
 /// Says that something is wrong with the profile's files.

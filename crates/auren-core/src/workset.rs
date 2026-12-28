@@ -162,12 +162,16 @@ impl Library {
             let name = (2..).map(|n| format!("{} {n}", set.name)).find(|name| !taken(name));
             set.name = name.unwrap_or_default();
         }
+        self.latest = Some(set.name.clone());
         self.worksets.push(set);
         Some(self.worksets.len() - 1)
     }
 
     pub fn rename_workset(&mut self, index: usize, name: &str) {
         if let (Some(set), Some(name)) = (self.worksets.get_mut(index), clean_name(name)) {
+            if self.latest.as_ref() == Some(&set.name) {
+                self.latest = Some(name.clone());
+            }
             set.name = name;
         }
     }
@@ -218,10 +222,23 @@ impl Browser {
         .repaired()
     }
 
+    /// The workset to go on with, and how many of its pages are open here: the one saved or opened last, or
+    /// else the newest, as long as it has a page that is not.
+    pub fn resumable(&self) -> Option<(usize, usize)> {
+        let sets = &self.library.worksets;
+        let latest = sets.iter().position(|set| self.library.latest.as_ref() == Some(&set.name));
+        latest.into_iter().chain((0..sets.len()).rev()).find_map(|index| {
+            let here = |tab: &&WorksetTab| self.workset_tabs().any(|open| open.location().url() == tab.url);
+            let open = sets[index].tabs.iter().filter(here).count();
+            (open < sets[index].tabs.len()).then_some((index, open))
+        })
+    }
+
     /// Opens a workset here, or in a workspace of its own. Tabs already open there are used as they are,
     /// and the others load once they are looked at.
     pub fn open_workset(&mut self, index: usize, own: bool) -> Option<Opened> {
         let set = self.library.worksets.get(index)?.clone();
+        self.library.latest = Some(set.name.clone());
         let before = (self.active(), self.workspace().split);
         let has = |w: &Workspace, url: &str| w.tabs.iter().find(|t| fits(t) && t.location().url() == url).map(Tab::id);
         // Opened on its own before, it is gone to, not opened again.
