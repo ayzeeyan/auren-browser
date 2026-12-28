@@ -308,16 +308,6 @@ fn the_page_taking_the_keyboard_back_changes_nothing_under_the_pointer() {
     }
 }
 
-/// Three pages of one site, one of them open twice, and one elsewhere that is in use.
-fn untidy() -> Browser {
-    let mut b = Browser::default();
-    b.navigate(b.active(), web("https://a.example/1")).unwrap();
-    for url in ["https://a.example/2", "https://a.example/1", "https://a.example/3", "https://b.example/"] {
-        b.open_tab(web(url));
-    }
-    b
-}
-
 #[test]
 fn tidying_shows_what_it_would_do_and_is_taken_back_whole() {
     let mut rt = open_with(Shell::new(untidy(), None, None), SIZE);

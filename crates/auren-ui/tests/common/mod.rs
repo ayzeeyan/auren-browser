@@ -38,6 +38,16 @@ pub fn with_tabs(n: usize) -> (Runtime<Shell>, Vec<TabId>) {
     (open_with(Shell::new(b, None, None), SIZE), ids)
 }
 
+/// Three pages of one site, one of them open twice, and one elsewhere that is in use.
+pub fn untidy() -> Browser {
+    let mut b = Browser::default();
+    b.navigate(b.active(), web("https://a.example/1")).unwrap();
+    for url in ["https://a.example/2", "https://a.example/1", "https://a.example/3", "https://b.example/"] {
+        b.open_tab(web(url));
+    }
+    b
+}
+
 /// Runs until nothing moves; returns how long that took.
 #[track_caller]
 pub fn rest(rt: &mut Runtime<Shell>) -> f64 {

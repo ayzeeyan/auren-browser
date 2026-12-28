@@ -899,7 +899,7 @@ fn nothing_breaks_under_haste() {
         let tab = tabs[pick(tabs.len() as u64) as usize];
         let spaces: Vec<_> = rt.state.browser().workspaces().iter().map(|w| w.id()).collect();
         let space = spaces[pick(spaces.len() as u64) as usize];
-        let command = match pick(34) {
+        let command = match pick(35) {
             0..=2 if tabs.len() < 40 => Command::NewTab,
             3 if tabs.len() < 40 => Command::NewPrivateTab,
             4 if tabs.len() < 40 => Command::Duplicate(tab),
@@ -925,6 +925,7 @@ fn nothing_breaks_under_haste() {
             30 => Command::ShowPage(InternalPage::ALL[pick(InternalPage::ALL.len() as u64) as usize]),
             31 => Command::Back,
             32 => Command::Find,
+            33 => Command::PreviewTidy,
             _ => Command::SelectRelative(1),
         };
         rt.update(|s, tx| s.run(command.clone(), tx));
@@ -945,6 +946,12 @@ fn nothing_breaks_under_haste() {
             _ => {}
         }
         rt.frame(FRAME * (1 + pick(4)) as f64);
+        if command == Command::PreviewTidy && rt.find("tidy-up").is_some() {
+            click(&mut rt, "tidy-up");
+            if step % 2 == 0 {
+                rt.update(|s, tx| s.run(Command::Undo, tx));
+            }
+        }
         assert_eq!(rt.state.browser().check(), Ok(()), "step {step} after {command:?}");
     }
     // A workspace of private tabs alone is saved without any, and comes back with a new one.
@@ -1647,8 +1654,10 @@ fn every_surface_passes_the_accessibility_audit() {
     let mut look = |rt: &mut Runtime<Shell>, place: &str| {
         rt.frame(FRAME);
         rest(rt);
-        // Rows of the palette are reached with the arrows while the field keeps the keyboard.
-        let rows = |issue: &str| issue.contains("FocusRoleMismatch") && issue.contains("offer-");
+        // Rows of the palette and of menus are reached with the arrows while the field or the menu keeps the keyboard.
+        let rows = |issue: &str| {
+            issue.contains("FocusRoleMismatch") && (issue.contains("\"offer-") || issue.contains("\"menu-"))
+        };
         let found = rt.a11y_audit().into_iter().map(|issue| format!("{place}: {issue:?}"));
         wrong.extend(found.filter(|issue| !rows(issue)));
     };
@@ -1660,6 +1669,27 @@ fn every_surface_passes_the_accessibility_audit() {
     tell(&mut rt, &log, ids[1], EngineEvent::Peek("https://c.example/".into()));
     look(&mut rt, "peek");
     plain(&mut rt, Key::Escape);
+
+    let (mut rt, log, id, _) = shielded();
+    let grant = |permission, allowed| Grant { origin: "https://a.example".into(), permission, allowed };
+    let grants = vec![grant(Permission::Camera, true), grant(Permission::Windows, false)];
+    tell(&mut rt, &log, id, EngineEvent::Grants(grants));
+    for (command, card) in
+        [(Command::ShowSite, "site-panel"), (Command::ShowShield, "shield-panel"), (Command::ClearThisSite, "confirm")]
+    {
+        drive(&mut rt, command);
+        assert!(rt.find(card).is_some(), "{card}");
+        look(&mut rt, card);
+        plain(&mut rt, Key::Escape);
+    }
+    click(&mut rt, "workspace");
+    look(&mut rt, "workspace menu");
+    plain(&mut rt, Key::Escape);
+    let (x, y) = rt.find(&format!("tab-{}", id.get())).unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    look(&mut rt, "tab menu");
+    assert!(rt.find("menu-0").is_some());
 
     let (mut rt, _) = with_tabs(3);
     look(&mut rt, "sidebar");
@@ -1674,6 +1704,11 @@ fn every_surface_passes_the_accessibility_audit() {
     for page in InternalPage::ALL {
         rt.update(move |s: &mut Shell, tx| s.run(Command::ShowPage(page), tx));
         look(&mut rt, page.url());
+    }
+    for browser in [untidy(), Browser::default()] {
+        let mut rt = open_with(Shell::new(browser, None, None), SIZE);
+        drive(&mut rt, Command::PreviewTidy);
+        look(&mut rt, "tidy");
     }
     assert!(wrong.is_empty(), "{} found:\n{}", wrong.len(), wrong.join("\n"));
 }

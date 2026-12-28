@@ -545,6 +545,10 @@ fn menu_card(menu: &Menu, height: f32, b: &Browser, t: &Theme) -> El {
         .padding(5.0)
         .max_h(height - 14.0)
         .scroll(ScrollSpec::default())
+        // It keeps the keyboard, and says which line Enter would take.
+        .focusable(true)
+        .no_focus_ring()
+        .active_descendant(menu.selected.map(|i| format!("menu-{i}")).unwrap_or_default())
         .modal_tx(true, dismiss);
     let card = match menu.kind {
         MenuKind::Tab(id) if menu.beside => card.anchored(format!("tab-{}", id.get()), Side::Bottom, Align::Start, 2.0),
@@ -566,7 +570,7 @@ fn menu_card(menu: &Menu, height: f32, b: &Browser, t: &Theme) -> El {
         let mut line = row()
             .key(format!("menu-{i}"))
             .role("menuitem")
-            .label(item.label.clone())
+            .label(format!("{} {}", item.label, item.detail).trim_end().to_owned())
             .w_full()
             .h(MENU_ROW)
             .shrink_by(0.0)
