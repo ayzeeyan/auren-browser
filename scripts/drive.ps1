@@ -3,7 +3,7 @@
 #   .\scripts\drive.ps1 -Name demo -Urls https://example.com -Steps 'size:1500,900 ctrl:F type:example enter esc'
 #
 # Steps, separated by spaces, with _ for a space inside text:
-#   size:W,H   click:X,Y   middle:X,Y   right:X,Y   hover:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
+#   size:W,H   click:X,Y   ctrlclick:X,Y   shiftclick:X,Y   middle:X,Y   right:X,Y   hover:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
 #   drag:X1,Y1,X2,Y2   rdrag:X1,Y1,X2,Y2 (with the right button)
 #   hold:X1,Y1,X2,Y2 (a drag with the real button that is not let go)   carry:X,Y (takes it on)   letgo
 #   giveup (presses the real Esc while something is held)
@@ -101,9 +101,18 @@ public static class Drive {
     static IntPtr At(int x, int y) { return (IntPtr)((y << 16) | (x & 0xFFFF)); }
 
     public static void Click(IntPtr main, int x, int y, uint down, int held) {
-        PostMessage(main, 0x200, IntPtr.Zero, At(x, y)); Thread.Sleep(80);
+        // Pages read the keys held with it from the message, Auren from the keyboard.
+        uint process; uint theirs = GetWindowThreadProcessId(main, out process), mine = GetCurrentThreadId();
+        AttachThreadInput(mine, theirs, true);
+        var keys = new byte[256];
+        if ((held & 8) != 0) { keys[0x11] = keys[0xA2] = 0x80; }
+        if ((held & 4) != 0) { keys[0x10] = keys[0xA0] = 0x80; }
+        SetKeyboardState(keys);
+        PostMessage(main, 0x200, (IntPtr)(held & 12), At(x, y)); Thread.Sleep(80);
         PostMessage(main, down, (IntPtr)held, At(x, y)); Thread.Sleep(60);
-        PostMessage(main, down + 1, (IntPtr)(held & 12), At(x, y)); // the keys held with it
+        PostMessage(main, down + 1, (IntPtr)(held & 12), At(x, y)); Thread.Sleep(60);
+        SetKeyboardState(new byte[256]);
+        AttachThreadInput(mine, theirs, false);
     }
 
     public static void Hover(IntPtr main, int x, int y) {
@@ -271,6 +280,7 @@ try {
             'size' { [void][Drive]::SetWindowPos($window, [IntPtr]0, 0, 0, [int]$n[0], [int]$n[1], 0x16) }
             'click' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x201, 1) }
             'shiftclick' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x201, 5) }
+            'ctrlclick' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x201, 9) }
             'right' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x204, 2) }
             'middle' { [Drive]::Click($window, [int]$n[0], [int]$n[1], 0x207, 16) }
             'hover' { [Drive]::Hover($window, [int]$n[0], [int]$n[1]) }
