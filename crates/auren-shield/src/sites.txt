@@ -1,0 +1,16 @@
+! Title: Auren sites
+! Written for Auren. Advertisements of single sites that stand in parts of their own, which no host gives away.
+!
+! YouTube. Only what is an advertisement by its own name, in feeds, in search, beside and under a video. The player, the
+! hosts that serve videos and the requests that start one are never named here. What is played inside a video comes from
+! the same place and in the same way as the video itself, so no rule can tell the two apart, and none here tries.
+youtube.com##ytd-ad-slot-renderer
+youtube.com##ytd-rich-item-renderer:has(ytd-ad-slot-renderer)
+youtube.com##ytd-search-pyv-renderer
+youtube.com##ytd-companion-slot-renderer
+youtube.com###masthead-ad
+youtube.com###player-ads
+m.youtube.com##ad-slot-renderer
+m.youtube.com##ytm-rich-item-renderer:has(ad-slot-renderer)
+||youtube.com/pagead/
+||youtube.com/api/stats/ads

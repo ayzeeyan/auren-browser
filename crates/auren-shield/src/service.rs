@@ -23,6 +23,8 @@ const SETTLED: Duration = Duration::from_secs(20);
 
 const BASIC_ADS: &str = include_str!("basic-ads.txt");
 const BASIC_TRACKERS: &str = include_str!("basic-trackers.txt");
+/// Rules for single sites. They count as advertising.
+const SITES: &str = include_str!("sites.txt");
 
 /// What a server answered.
 pub enum Fetched {
@@ -443,11 +445,11 @@ impl Shield {
         let used = CATALOGUE
             .iter()
             .filter(|list| list.trackers == trackers && settings.list(list.id).is_some_and(|state| state.enabled));
-        let basic = if trackers { BASIC_TRACKERS } else { BASIC_ADS };
+        let own: &[&str] = if trackers { &[BASIC_TRACKERS] } else { &[BASIC_ADS, SITES] };
         let read = used.filter_map(|list| std::fs::read_to_string(self.path_of(list)?).ok());
-        let sources: Vec<_> = std::iter::once(basic.to_owned()).chain(read).collect();
+        let sources: Vec<_> = own.iter().map(|text| (*text).to_owned()).chain(read).collect();
         // The few rules Auren brings are compiled as fast as a file is read.
-        let kept = kept.filter(|_| sources.len() > 1);
+        let kept = kept.filter(|_| sources.len() > own.len());
         let known = kept.as_deref().and_then(|path| cache::load(path, &sources));
         let new = kept.filter(|_| known.is_none());
         let engine = Arc::new(known.unwrap_or_else(|| rules::compile(sources.iter().cloned(), false).0));
