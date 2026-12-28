@@ -4,9 +4,16 @@
 updates of its own.
 
 ## Now
-Phases 4A to 21B are done. AUREN-0.2-FLUID-REPORT.md tells of 16A to 21B, NEXT-REPORT.md of 10 to 15, DEVELOPMENT-REPORT.md of
-4A to 9B. The brief, AUREN-NEXT.md, and `reference.png` stay out of Git. Last code commit: `0bb84ea`. No task is pending and
-nothing blocks. Next: "Not checked" and "Next" in the 0.2 report.
+Auren 1.0 is under way: phases 22 to 28 of its brief, which stays out of Git with `reference.png`. It began at `d49fb31`, the
+last commit of 0.2. AUREN-0.2-FLUID-REPORT.md, NEXT-REPORT.md and DEVELOPMENT-REPORT.md tell of what came before.
+
+| Phase | State |
+| --- | --- |
+| 22 Closing, muting and choosing tabs | Done, up to `HEAD` of this line. Seen in the real window and filmed. |
+| 23 Drag and drop throughout | Next. |
+| 24 Shield 1.0 | Waiting. |
+| 25 Core and state | Waiting. Took over from 22: ask before closing several tabs when a page holds typed text. |
+| 26 Brand, 27 Repository, 28 Release | Waiting. |
 
     .\scripts\verify.ps1            formatting, lints, 217 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
@@ -14,6 +21,10 @@ nothing blocks. Next: "Not checked" and "Next" in the 0.2 report.
     .\scripts\package.ps1           artifacts\package\Auren-0.2-Fluid-portable.zip
 
 ## Things to know
+- Closing with the pointer goes through `closing::close`: it keeps room where a group ends, and passes the folded sidebar's
+  wing (`wing.rs`) to the tab that comes next. `Contact` lingers 180 ms, because Rune forgets the pointer when the window
+  loses the focus to a page; `input::remind` tells it again. A press on another tab's button gives the caret back.
+- A closed tab remembers its group (`Closed::group`), also in `session.json`. `Browser::undo_close` takes back several.
 - Shield: SHIELD.md. `scripts/shield-fixture.mjs` is a page with advertisements that logs what reaches its server.
 - Visits: `Origin` in `webview2.rs` ties each event to a page and its life. `scripts/visit-fixture.mjs` breaks pages in every way
   known so far. Go through it after touching navigation.
@@ -33,7 +44,8 @@ nothing blocks. Next: "Not checked" and "Next" in the 0.2 report.
   colourful pages, in both themes and in split view. Without glass, and over Auren's own pages, the panel is opaque.
   Menus and cards over pages are opaque too.
 - The list's rows are not evenly spaced: a group ends with some room. `sidebar::tops` knows where each row is.
-- Rune springs sizes set with `animated_height`; absolute places and plain heights jump (measured in a test).
+- Rune springs sizes set with `animated_height`. Plain heights jump. The place of a keyed element glides in a frame that
+  animates, absolute ones too; what must stand still needs a key for its place.
 - A tab keeps 25 addresses each way, its scroll position, zoom and mute through unloading and restarts. Scroll is
   noted when a page pauses, so the page open at exit starts at its top. Going back past an unload loads the address
   again; forms are never re-sent. Clearing history clears these too. Seen in the app: unload, back, forward, restart.
