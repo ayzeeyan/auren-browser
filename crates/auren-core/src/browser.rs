@@ -280,7 +280,10 @@ impl Browser {
             return None;
         }
         let closed = self.closed.remove(index);
-        let w = self.workspace_index(closed.workspace).unwrap_or(self.current_index());
+        // Its group may have been carried to another workspace meanwhile.
+        let with = |group: &Group| self.workspaces.iter().position(|w| w.group(group.id).is_some());
+        let home = closed.group.as_ref().and_then(with).or_else(|| self.workspace_index(closed.workspace));
+        let w = home.unwrap_or(self.current_index());
         let id = self.issue_tab_id();
         let mut tab = Tab::new(id, closed.location);
         tab.pinned = closed.pinned;

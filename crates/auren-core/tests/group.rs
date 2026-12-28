@@ -1,4 +1,4 @@
-use auren_core::{Browser, GroupId, Location, Row, TabId};
+use auren_core::{Browser, Cargo, GroupId, Location, Place, Row, Section, TabId};
 
 fn open(b: &mut Browser, n: usize) -> Vec<TabId> {
     (0..n).map(|i| b.open_tab(Location::Web(format!("https://{i}.example")))).collect()
@@ -193,6 +193,13 @@ fn a_tab_goes_back_to_its_group_wherever_that_is_now() {
     b.move_group(group, 9).unwrap();
     b.reopen_tab().unwrap();
     assert!(titles(&b).ends_with("0 3 4 [G] 1 2"), "{}", titles(&b));
+
+    let (mut b, tabs, group) = grouped();
+    b.close_tab(tabs[1]).unwrap();
+    let work = b.add_workspace("Work");
+    b.put(&Cargo::Group(group), Place { workspace: work, section: Section::Loose, before: None }).unwrap();
+    b.reopen_tab().unwrap();
+    assert_eq!((b.workspace().id(), titles(&b)), (work, "auren://newtab [G] 2 1".to_owned()), "in another workspace");
 
     // Its group is gone, and another lies around its old place.
     let (mut b, tabs, group) = grouped();
