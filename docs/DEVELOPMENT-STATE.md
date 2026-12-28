@@ -14,13 +14,26 @@ last commit of 0.2. The reports in `history` tell of what came before.
 | 24 Shield 1.0 | Done, up to `d78caea`. Coverage and video tests on local servers; YouTube seen briefly, its in-video advertisements are not blocked. |
 | 25 Core and state | Done, up to `b5a9e3d`. A profile made by the 0.2 package opened with nothing lost, also after a hard stop. |
 | 26 Brand, look and two additions | Done, up to `68d89c1`. New mark, colours, sidebar and new tab; settings by search, tidying tabs, one panel for a site. Seen in the real window. |
-| 27 Repository | Next: tracked files and history, README, changelog, templates, notices, CI, packaging. |
+| 27 Repository | Under way. Done: audit of files and history, notices, packaging with checksums, changelog, contributing, security and issue pages, CI (never run on GitHub). Left: README, a check from an export. |
 | 28 Release | Waiting. |
 
     .\scripts\verify.ps1            formatting, lints, 299 tests
     .\scripts\run.ps1 -Scratch      debug build, throwaway profile
     .\scripts\build.ps1             release build; then .\target\release\auren.exe
-    .\scripts\package.ps1           artifacts\package\Auren-0.2-Fluid-portable.zip
+    .\scripts\package.ps1           artifacts\package\Auren-1.0.0-windows-x64-portable.zip
+
+### Next, in this order
+1. README: rewrite with a real picture. `node scripts/visit-fixture.mjs`, then `drive.ps1 -Release` with `/story/A-TITLE` pages.
+   Say there that Auren's own code has no licence yet.
+2. Export the tracked files (`git archive`) to a scratch folder; `verify.ps1` and `package.ps1` must pass there.
+3. Phase 28 with the unpacked zip: open, save, restore, quit; a copy of a 0.2 profile; 0.2 on a copy of a 1.0 profile (not tried
+   yet, the package's README is careful about it); closing and muting in every mode; Shield; private tabs. Then decide 1.0.0 or rc.
+
+### For the owner to decide
+- A licence for Auren's own code, and whether to open private vulnerability reports.
+- Commits `22b11c8` to `d3b28e9`, already on `origin`, hold a compiled Python file with the name of the Windows account in a path.
+  No secret was found in any commit. History was not rewritten.
+- The 0.2 package names the same account 1863 times inside `auren.exe`. It should not be published.
 
 ## Things to know
 - Closing with the pointer goes through `closing::close`: it keeps room where a group ends, and passes the folded sidebar's

@@ -56,6 +56,6 @@ diagnostic data setting.
 
 Auren saves no passwords and never opens a downloaded file.
 
-More in [docs/AUREN-0.2-FLUID-REPORT.md](docs/AUREN-0.2-FLUID-REPORT.md), [docs/SECURITY.md](docs/SECURITY.md),
+More in [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [docs/SECURITY.md](docs/SECURITY.md),
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ENGINE-OPTIONS.md](docs/ENGINE-OPTIONS.md)
 and [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
