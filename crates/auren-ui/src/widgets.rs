@@ -130,6 +130,28 @@ pub fn toggle(label: &'static str, on: bool, command: Command, t: &Theme) -> El 
         .child(el().key("knob").size(18.0, 18.0).radius(9.0).fill(if on { t.stage } else { t.muted }))
 }
 
+/// A line of a panel that does something when pressed.
+pub fn choice(key: &'static str, icon: Glyph, label: &str, ink: Color, command: Command, t: &Theme) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .h(32.0)
+        .shrink_by(0.0)
+        .px(8.0)
+        .gap(10.0)
+        .center_y()
+        .radius(8.0)
+        .hover(t.hover)
+        .press(t.press)
+        .on_press(runs(command))
+        .child(glyph(icon, if ink == t.text { t.muted } else { ink }))
+        .child(text(label.to_owned()).font(LABEL).color(ink).truncate())
+}
+
 /// A single-line field in Auren's colours. The caller binds it with `on_edit`.
 pub fn field(edit: &TextEdit, key: &'static str, label: &str, style: TextStyle, t: &Theme) -> El {
     text_input(edit, style)

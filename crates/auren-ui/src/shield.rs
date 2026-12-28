@@ -10,7 +10,7 @@ use crate::glyph::{Glyph, glyph};
 use crate::overlay::dismiss;
 use crate::pages::{chip, empty, heading, page as frame, section, setting};
 use crate::theme::{BODY, FIGURE, LABEL, SMALL, STRONG, Theme};
-use crate::widgets::{button, field, hairline, overlay, row_button, segmented, toggle};
+use crate::widgets::{button, choice, field, hairline, overlay, row_button, segmented, toggle};
 use crate::{InternalPage, Shell};
 
 /// How Shield stands on the page being shown.
@@ -34,6 +34,22 @@ impl Here {
 
     pub fn works(&self) -> bool {
         self.look.settings.level != Level::Off && !self.excepted && !self.paused
+    }
+
+    /// Whether it can be turned on and off for this site alone.
+    pub fn can_change(&self) -> bool {
+        self.look.settings.level != Level::Off
+    }
+
+    /// In a few words.
+    pub fn state(&self) -> String {
+        match (self.works(), self.look.settings.level) {
+            (true, level) if self.look.settings.aggressive => format!("{} and aggressive protection", level.name()),
+            (true, level) => format!("{} protection", level.name()),
+            (false, Level::Off) => "Off everywhere".to_owned(),
+            (false, _) if self.excepted => "Off on this site".to_owned(),
+            _ => "Paused here until Auren closes".to_owned(),
+        }
     }
 }
 
@@ -109,13 +125,7 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
     let hidden = s.pages.get(&s.browser.active()).and_then(|page| page.hidden).unwrap_or_default();
     let works = here.works();
     let _ = insets;
-    let state = match (works, here.look.settings.level) {
-        (true, level) if here.look.settings.aggressive => format!("{} and aggressive protection", level.name()),
-        (true, level) => format!("{} protection", level.name()),
-        (false, Level::Off) => "Off everywhere".to_owned(),
-        (false, _) if here.excepted => "Off on this site".to_owned(),
-        _ => "Paused here until Auren closes".to_owned(),
-    };
+    let state = here.state();
     let on = Command::SetShieldHere(!works);
     let head = row()
         .w_full()
@@ -139,10 +149,7 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
                 .child(text(here.site.clone()).key("shield-site").font(STRONG).color(t.text).truncate())
                 .child(text(state).font(SMALL).color(t.muted).truncate()),
         )
-        .children(
-            (here.look.settings.level != Level::Off)
-                .then(|| toggle("Shield on this site", works, on, t).shrink_by(0.0)),
-        );
+        .children(here.can_change().then(|| toggle("Shield on this site", works, on, t).shrink_by(0.0)));
     let mut card = overlay(t)
         .key("shield-panel")
         .role("dialog")
@@ -215,27 +222,7 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
             .filter(|_| works)
             .map(|late| text(late).key("shield-late").role("status").font(SMALL).color(t.danger).wrap().mt(4.0)),
     );
-    if s.stale_shield == Some(s.browser.active()) {
-        card = card.child(
-            row()
-                .key("shield-stale")
-                .role("status")
-                .w_full()
-                .shrink_by(0.0)
-                .mt(12.0)
-                .pl(12.0)
-                .pr(6.0)
-                .h(40.0)
-                .gap(8.0)
-                .center_y()
-                .radius(10.0)
-                .border(1.0, t.accent)
-                .child(
-                    text("Reload to load the page this way").font(LABEL).color(t.text).grow(1.0).min_w(0.0).truncate(),
-                )
-                .child(button("shield-reload", "Reload", t.accent, Command::Reload, t).h(28.0)),
-        );
-    }
+    card = card.children(stale(s, t));
     if works && !has_lists(&here.look) {
         card = card.child(
             col()
@@ -261,26 +248,7 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
         );
     }
     card = card.child(el().w_full().shrink_by(0.0).py(12.0).child(hairline(t)));
-    let line = |key: &'static str, icon, label: &str, command| {
-        row()
-            .key(key)
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .press_on_return()
-            .w_full()
-            .h(32.0)
-            .shrink_by(0.0)
-            .px(8.0)
-            .gap(10.0)
-            .center_y()
-            .radius(8.0)
-            .hover(t.hover)
-            .press(t.press)
-            .on_press(crate::widgets::runs(command))
-            .child(glyph(icon, t.muted))
-            .child(text(label.to_owned()).font(LABEL).color(t.text).truncate())
-    };
+    let line = |key, icon, label, command| choice(key, icon, label, t.text, command, t);
     if here.paused && !here.excepted {
         card = card.child(line("shield-restore", Glyph::Shield, "Protect this site again", Command::FixSite(false)));
     } else if works {
@@ -299,6 +267,27 @@ pub fn panel(s: &Shell, at: [f32; 2], height: f32, insets: ChromeInsets, t: &The
         "Shield settings",
         Command::ShowPage(InternalPage::Shield),
     )))
+}
+
+/// Offers to load the page anew once Shield was set otherwise for it.
+pub fn stale(s: &Shell, t: &Theme) -> Option<El> {
+    (s.stale_shield == Some(s.browser.active())).then(|| {
+        row()
+            .key("shield-stale")
+            .role("status")
+            .w_full()
+            .shrink_by(0.0)
+            .mt(12.0)
+            .pl(12.0)
+            .pr(6.0)
+            .h(40.0)
+            .gap(8.0)
+            .center_y()
+            .radius(10.0)
+            .border(1.0, t.accent)
+            .child(text("Reload to load the page this way").font(LABEL).color(t.text).grow(1.0).min_w(0.0).truncate())
+            .child(button("shield-reload", "Reload", t.accent, Command::Reload, t).h(28.0))
+    })
 }
 
 /// Why a request was blocked, in the fewest words.
