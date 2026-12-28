@@ -9,6 +9,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -29,6 +30,8 @@ pub struct Store {
     writer: Option<(Sender<Job>, JoinHandle<()>)>,
     /// What went wrong and has not been told yet.
     trouble: Arc<Mutex<Option<String>>>,
+    /// The library could not be written, and has to be sent again although it is the same.
+    unwritten: Arc<AtomicBool>,
 }
 
 enum Job {
@@ -71,21 +74,23 @@ impl Store {
         }
         let session_path = dir.join(SESSION);
         let library_path = dir.join(LIBRARY);
-        let session = read(&session_path, SessionFile::VERSION, |f: &SessionFile| f.version, &trouble);
-        let library = read(&library_path, LibraryFile::VERSION, |f: &LibraryFile| f.version, &trouble);
+        let session = read(&session_path, SessionFile::VERSION, |f: &SessionFile| f.version, &trouble)?;
+        let library = read(&library_path, LibraryFile::VERSION, |f: &LibraryFile| f.version, &trouble)?;
         let (sender, jobs) = channel::<Job>();
-        let told = trouble.clone();
+        let unwritten = Arc::new(AtomicBool::new(false));
+        let (told, again) = (trouble.clone(), unwritten.clone());
         let files = [session_path, library_path, dir.join(ICONS)];
-        let writer =
-            std::thread::Builder::new().name("auren-store".into()).spawn(move || write_all(&jobs, files, &told))?;
-        let store = Self { library: None, snapshots, writer: Some((sender, writer)), trouble };
+        let writer = std::thread::Builder::new()
+            .name("auren-store".into())
+            .spawn(move || write_all(&jobs, files, &told, &again))?;
+        let store = Self { library: None, snapshots, writer: Some((sender, writer)), trouble, unwritten };
         Ok((store, Browser::restore(session, library)))
     }
 
     fn write(&mut self, browser: &Browser) {
         let Some((sender, _)) = &self.writer else { return };
         sender.send(Job::Session(Box::new(browser.session()))).ok();
-        if self.library.as_ref() != Some(&browser.library) {
+        if self.unwritten.swap(false, Ordering::Relaxed) || self.library.as_ref() != Some(&browser.library) {
             sender.send(Job::Library(Box::new(browser.library_file()))).ok();
             self.library = Some(browser.library.clone());
         }
@@ -250,7 +255,12 @@ impl Drop for Store {
 
 /// Writes what is sent, on a thread of its own. If the disk is slow and several versions of a file wait, only the
 /// newest is written.
-fn write_all(jobs: &Receiver<Job>, [session, library, icons]: [PathBuf; 3], trouble: &Mutex<Option<String>>) {
+fn write_all(
+    jobs: &Receiver<Job>,
+    [session, library, icons]: [PathBuf; 3],
+    trouble: &Mutex<Option<String>>,
+    unwritten: &AtomicBool,
+) {
     let mut session = Written { path: session, last: Vec::new() };
     let mut library = Written { path: library, last: Vec::new() };
     let mut icons = Written { path: icons, last: Vec::new() };
@@ -266,7 +276,7 @@ fn write_all(jobs: &Receiver<Job>, [session, library, icons]: [PathBuf; 3], trou
             }
         }
         if let Some(value) = newest_library {
-            library.put(serde_json::to_vec(&value), trouble);
+            unwritten.store(!library.put(serde_json::to_vec(&value), trouble), Ordering::Relaxed);
         }
         if let Some(value) = newest_session {
             session.put(serde_json::to_vec(&value), trouble);
@@ -284,7 +294,7 @@ fn write_all(jobs: &Receiver<Job>, [session, library, icons]: [PathBuf; 3], trou
 
 impl Written {
     /// Writes unless it is what was written last. What failed is tried again with the next change.
-    fn put(&mut self, bytes: serde_json::Result<Vec<u8>>, trouble: &Mutex<Option<String>>) {
+    fn put(&mut self, bytes: serde_json::Result<Vec<u8>>, trouble: &Mutex<Option<String>>) -> bool {
         let written = bytes.map_err(io::Error::from).and_then(|bytes| {
             if bytes != self.last {
                 replace(&self.path, &bytes)?;
@@ -292,9 +302,10 @@ impl Written {
             }
             Ok(())
         });
-        if let Err(error) = written {
+        if let Err(error) = &written {
             tell(trouble, format!("Auren cannot save to {}. {error}", self.path.display()));
         }
+        written.is_ok()
     }
 }
 
@@ -304,39 +315,44 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(&temporary, path)
+    patiently(|| fs::rename(&temporary, path))
 }
 
-/// Reads a file, or starts afresh. Files that are damaged, or written by a newer Auren, are kept
-/// beside the new one as `.unreadable`.
+/// Tries for up to a second, because a virus scanner or a backup can hold a file for a moment.
+fn patiently<T>(work: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..20 {
+        match work() {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(50)),
+            done => return done,
+        }
+    }
+    work()
+}
+
+/// Reads a file, or starts afresh. Files that are damaged, or written by a newer Auren, are kept beside the new one
+/// as `.unreadable`. One that cannot be read or set aside is an error, or saving would write over it.
 fn read<T: DeserializeOwned + Default>(
     path: &Path,
     version: u32,
     version_of: fn(&T) -> u32,
     trouble: &Mutex<Option<String>>,
-) -> T {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            if error.kind() != io::ErrorKind::NotFound {
-                tell(trouble, format!("Auren cannot read {}. {error}", path.display()));
-            }
-            return T::default();
-        }
+) -> io::Result<T> {
+    let bytes = match patiently(|| fs::read(path)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+        read => read?,
     };
     match serde_json::from_slice::<T>(&bytes) {
-        Ok(value) if version_of(&value) <= version => return value,
+        Ok(value) if version_of(&value) <= version => return Ok(value),
         Ok(value) => eprintln!("auren: {} has newer version {}", path.display(), version_of(&value)),
         Err(error) => eprintln!("auren: {} is damaged: {error}", path.display()),
     }
-    let aside = path.with_extension("unreadable");
-    match fs::rename(path, &aside) {
-        Ok(()) => {
-            tell(trouble, format!("A file of your profile could not be read, and is kept as {}.", aside.display()))
-        }
-        Err(error) => tell(trouble, format!("Auren cannot set {} aside. {error}", path.display())),
-    }
-    T::default()
+    // One set aside earlier stays, up to a point.
+    let names = std::iter::once("unreadable".to_owned()).chain((2..10).map(|n| format!("unreadable-{n}")));
+    let mut free = names.map(|name| path.with_extension(name)).filter(|aside| !aside.exists());
+    let aside = free.next().unwrap_or_else(|| path.with_extension("unreadable"));
+    patiently(|| fs::rename(path, &aside))?;
+    tell(trouble, format!("A file of your profile could not be read, and is kept as {}.", aside.display()));
+    Ok(T::default())
 }
 
 #[cfg(test)]
@@ -420,6 +436,64 @@ mod tests {
             assert_eq!(browser.check(), Ok(()));
             assert_eq!(fs::read_to_string(dir.0.join("session.unreadable")).unwrap(), content);
         }
+    }
+
+    #[test]
+    fn what_was_set_aside_before_stays() {
+        let dir = Dir::new("aside");
+        fs::create_dir_all(&dir.0).unwrap();
+        for content in ["{ one", "{ two"] {
+            fs::write(dir.0.join(SESSION), content).unwrap();
+            drop(Store::open(&dir.0).unwrap());
+        }
+        let kept = |name| fs::read_to_string(dir.0.join(name)).unwrap();
+        assert_eq!((kept("session.unreadable"), kept("session.unreadable-2")), ("{ one".into(), "{ two".into()));
+    }
+
+    #[test]
+    fn a_file_somebody_holds_is_waited_for_and_never_replaced() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = Dir::new("held");
+        let (mut store, mut browser) = Store::open(&dir.0).unwrap();
+        browser.open_tab(Location::from_url("https://example.com").unwrap());
+        store.write(&browser);
+        drop(store);
+        let path = dir.0.join(SESSION);
+        let hold = || File::options().read(true).share_mode(0).open(&path).unwrap();
+        let held = hold();
+        assert!(Store::open(&dir.0).is_err(), "it does not start with nothing and save that");
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        let (mut store, restored) = Store::open(&dir.0).unwrap();
+        release.join().unwrap();
+        assert_eq!(restored.session(), browser.session());
+        let held = hold();
+        browser.open_tab(Location::from_url("https://later.example").unwrap());
+        store.write(&browser);
+        std::thread::sleep(Duration::from_millis(200));
+        drop(held);
+        auren_ui::Store::finish(&mut store);
+        assert_eq!(store.trouble.lock().unwrap().take(), None);
+        assert!(fs::read_to_string(&path).unwrap().contains("https://later.example"));
+    }
+
+    #[test]
+    fn a_library_that_could_not_be_written_is_written_later() {
+        let dir = Dir::new("later");
+        let (mut store, mut browser) = Store::open(&dir.0).unwrap();
+        // A folder in its place cannot be replaced by a file.
+        let path = dir.0.join(LIBRARY);
+        fs::create_dir_all(path.join("in the way")).unwrap();
+        browser.library.toggle_bookmark("https://a.example", "A");
+        store.write(&browser);
+        auren_ui::Store::finish(&mut store);
+        assert!(auren_ui::Store::trouble(&mut store).is_some(), "the person is told");
+        fs::remove_dir_all(&path).unwrap();
+        store.write(&browser);
+        auren_ui::Store::finish(&mut store);
+        assert!(fs::read_to_string(&path).unwrap().contains("https://a.example"));
     }
 
     #[test]
