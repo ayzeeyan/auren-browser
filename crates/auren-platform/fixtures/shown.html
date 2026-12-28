@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Shown</title>
+<style>
+  body { font: 18px/1.5 system-ui; margin: 40px; background: #eef4ff; }
+</style>
+<h1>Shown</h1>
+<p>Its title tells the benchmark when this page was drawn after it came into view.</p>
+<script>
+  // The first animation frame is still being drawn when it is announced. The second comes once it is done.
+  addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => { document.title = "drawn " + Date.now(); }));
+  }, true);
+</script>
+</html>

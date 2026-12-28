@@ -16,7 +16,7 @@ Add-Type 'using System; using System.Runtime.InteropServices; public static clas
 $out = Join-Path $root 'artifacts\bench'
 New-Item -ItemType Directory -Force $out | Out-Null
 if (-not $Pages) {
-    $Pages = @(([Uri](Join-Path $root 'crates\auren-platform\fixtures\one.html')).AbsoluteUri)
+    $Pages = @(([Uri](Join-Path $root "crates\auren-platform\fixtures\$(if ($Sleek) { 'shown' } else { 'one' }).html")).AbsoluteUri)
 }
 foreach ($run in 1..$Runs) {
     $name = if ($Tabs) { "tabs-$Tabs-$run" } elseif ($Sleek) { "sleek-$run" } else { "shell-$(if ($Solid) { 'solid-' })$run" }

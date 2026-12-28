@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use auren_core::{Location, Memory, SidebarMode, TabId};
 use auren_ui::{Command, Shell};
@@ -21,6 +21,8 @@ const WARM_UP: Duration = Duration::from_secs(3);
 const TOGGLES: usize = 20;
 const RESPONSES: usize = 30;
 const TOGGLE_GAP: Duration = Duration::from_millis(1000);
+/// A frame so long after the last is no part of the movement. The new tab page's clock draws one each minute.
+const APART: f64 = 100.0;
 /// Rune releases spare memory after 10 s without a frame, so idle is sampled after that.
 const REST: Duration = Duration::from_secs(15);
 const IDLE: Duration = Duration::from_secs(30);
@@ -128,8 +130,13 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
     let mut gaps_ms = Vec::new();
     let mut shown_ms = Vec::new();
     let mut cpu_ms = Vec::new();
+    let mut apart = 0;
     for &from in &toggled {
-        let run: Vec<&Frame> = frames.iter().filter(|f| f.started >= from && f.started < from + TOGGLE_GAP).collect();
+        let mut run: Vec<&Frame> =
+            frames.iter().filter(|f| f.started >= from && f.started < from + TOGGLE_GAP).collect();
+        let moved = 1 + run.windows(2).take_while(|w| ms(w[1].started - w[0].started) < APART).count();
+        apart += run.len().saturating_sub(moved);
+        run.truncate(moved);
         gaps_ms.extend(run.windows(2).map(|w| ms(w[1].started - w[0].started)));
         let shown: Vec<Instant> = run.iter().filter_map(|f| f.shown).collect();
         shown_ms.extend(shown.windows(2).map(|w| ms(w[1].saturating_duration_since(w[0]))));
@@ -177,6 +184,7 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
     field("launch_frames_drawn", launch_frames.to_string());
     field("sidebar_toggles", TOGGLES.to_string());
     field("animation_frames", cpu_ms.len().to_string());
+    field("frames_apart_from_movements", apart.to_string());
     field("animation_settle_ms", summary(&mut settle_ms));
     field("animation_frame_gap_ms", summary(&mut gaps_ms));
     field("animation_frame_cpu_ms", summary(&mut cpu_ms));
@@ -198,7 +206,10 @@ fn measure(handle: &AppHandle<Shell>, frames: &Frames, process_start: Instant) -
 /// Frames drawn and processor time used while nothing happens, over [`IDLE`]; the engine's processes apart.
 fn rest(handle: &AppHandle<Shell>, frames: &Frames) -> String {
     sleep(REST);
-    let (drawn, all, own) = (lock(frames).len(), sample(handle), procwatch::usage().cpu_time);
+    let all = sample(handle);
+    // Asking draws a frame by itself, which is none of those to count.
+    sleep(Duration::from_millis(500));
+    let (drawn, own) = (lock(frames).len(), procwatch::usage().cpu_time);
     let from = Instant::now();
     sleep(IDLE);
     let seconds = from.elapsed().as_secs_f64();
@@ -259,6 +270,7 @@ fn measure_sleek(handle: &AppHandle<Shell>, frames: &Frames, page: &str) -> Stri
     let escape = KeyEvent { key: Key::Escape, mods: Mods::default() };
     let palette = respond(handle, frames, 2, |i| if i % 2 == 0 { ctrl(Key::Command('k')) } else { escape.clone() });
     let tabs = respond(handle, frames, 1, |i| ctrl(Key::Command(if i % 2 == 0 { '2' } else { '3' })));
+    let mut drawn = page_drawn(handle);
     run(handle, |shell| {
         let b = shell.browser();
         b.workspace().tabs().iter().rev().map(|tab| tab.id()).find(|id| *id != b.active()).map(Command::SplitWith)
@@ -276,9 +288,10 @@ fn measure_sleek(handle: &AppHandle<Shell>, frames: &Frames, page: &str) -> Stri
     };
     let (mut palette, mut tabs) = (palette, tabs);
     format!(
-        "{{\n  \"hidden_idle\": {hidden},\n  \"reveal\": {reveals},\n  \"palette_open_ms\": {},\n  \"tab_switch_ms\": {},\n  \"reveal_in_split\": {split},\n  \"hidden_idle_after\": {after}\n}}\n",
+        "{{\n  \"hidden_idle\": {hidden},\n  \"reveal\": {reveals},\n  \"palette_open_ms\": {},\n  \"tab_switch_ms\": {},\n  \"page_drawn_ms\": {},\n  \"reveal_in_split\": {split},\n  \"hidden_idle_after\": {after}\n}}\n",
         answer(&mut palette),
         answer(&mut tabs),
+        format_args!("{{\"samples\": {}, \"drawn\": {}}}", drawn.len(), summary(&mut drawn)),
     )
 }
 
@@ -296,6 +309,25 @@ fn respond(handle: &AppHandle<Shell>, frames: &Frames, every: usize, key: impl F
                 times[1].extend(first.shown.map(|at| ms(at.saturating_duration_since(from))));
             }
         }
+    }
+    times
+}
+
+/// Goes between the second and the third tab, and reads from the title of `fixtures/shown.html` when the page itself
+/// was drawn. Auren's own frame, which marks the tab as chosen, does not wait for that.
+fn page_drawn(handle: &AppHandle<Shell>) -> Vec<f64> {
+    let clock = || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, ms);
+    let mut times = Vec::new();
+    for i in 0..RESPONSES {
+        let (from, key) = (clock(), if i % 2 == 0 { "2" } else { "3" });
+        let mods = Mods { cmd: true, ..Mods::default() };
+        handle.update(move |_, tx| tx.send_key(KeyEvent { key: Key::Text(key.to_owned()), mods }));
+        sleep(Duration::from_millis(450));
+        let (send, receive) = mpsc::channel();
+        handle.update(move |shell, _| drop(send.send(shell.browser().active_tab().title().to_owned())));
+        let title = receive.recv_timeout(Duration::from_secs(5)).unwrap_or_default();
+        let drawn = title.strip_prefix("drawn ").and_then(|at| at.parse::<f64>().ok());
+        times.extend(drawn.filter(|at| *at >= from - 1.0).map(|at| at - from));
     }
     times
 }
