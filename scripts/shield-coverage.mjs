@@ -7,10 +7,8 @@
 // from what docs/SHIELD.md says.
 import http from 'node:http';
 import { createHash } from 'node:crypto';
-import { spawn, execFile } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
+import { discard, profile, visit as once } from './once.mjs';
 
 const exe = resolve(process.argv[2] ?? 'target/debug/auren.exe');
 const port = 8793;
@@ -127,27 +125,15 @@ server.on('upgrade', (request, socket) => {
     'Sec-WebSocket-Accept: ' + key.digest('base64'), '', ''].join('\r\n'));
 });
 
-const sleep = (time) => new Promise((done) => setTimeout(done, time));
 /// Opens the page once, and answers with what arrived, what the page says and how much Shield counted.
 async function visit(data, shield) {
-  mkdirSync(join(data, 'Shield'), { recursive: true });
-  writeFileSync(join(data, 'Shield', 'shield.json'), JSON.stringify({ version: 1, rules: RULES, refresh: false, ...shield }));
-  const tabs = [{ url: at('news', '/') }];
-  writeFileSync(join(data, 'session.json'), JSON.stringify({ version: 1, active: 0, workspaces: [{ name: 'Test', active: 0, tabs }] }));
   asked = new Set(); told = null;
-  const app = spawn(exe, [], { env: { ...process.env, AUREN_DATA: data }, stdio: 'ignore' });
-  const gone = new Promise((done) => app.on('exit', done));
-  for (let waited = 0; !told && waited < 45_000; waited += 200) await sleep(200);
-  // Asks the window to close, as its button does.
-  execFile('taskkill', ['/pid', String(app.pid)], () => {});
-  const code = await Promise.race([gone, sleep(12_000).then(() => 'none, it had to be stopped')]);
-  if (app.exitCode === null) app.kill();
-  const { counts } = JSON.parse(readFileSync(join(data, 'Shield', 'shield.json')));
-  return { asked, told, code, counts };
+  const run = await once(exe, data, at('news', '/'), { rules: RULES, ...shield }, () => told);
+  return { asked, told, ...run };
 }
 
 await new Promise((done) => server.listen(port, '::', done));
-const data = mkdtempSync(join(tmpdir(), 'auren-coverage-'));
+const data = profile();
 const wrong = [];
 const expect = (what, right) => { if (!right) wrong.push(what); };
 try {
@@ -180,11 +166,7 @@ try {
   console.log(`${probes.length} probes, ${stopped} stopped, ${on.counts.blocked} counted`);
 } finally {
   server.close(); server.closeAllConnections();
-  // The engine's processes let go of the profile a little after the window is gone.
-  for (let tries = 0; tries < 20; tries++) {
-    await sleep(1000);
-    try { rmSync(data, { recursive: true, force: true }); break; } catch { if (tries === 19) console.log('Left behind:', data); }
-  }
+  await discard(data);
 }
 console.log(wrong.length ? `\nNot as it should be:\n- ${wrong.join('\n- ')}` : '\nAll as it should be.');
 process.exit(wrong.length ? 1 : 0);
