@@ -87,6 +87,9 @@ struct Ready {
     controller: ICoreWebView2Controller,
     composition: ICoreWebView2CompositionController,
     core: ICoreWebView2,
+    /// The same, for handlers that need it once a page has answered. The runtime keeps those of a page that closes
+    /// before it does, so they hold this weakly.
+    lent: Rc<ICoreWebView2>,
     /// Which of the slot's surfaces the page draws into. Rune makes a new one if the GPU is reset.
     bound: Cell<u64>,
     bounds: Cell<[i32; 4]>,
@@ -254,7 +257,8 @@ impl WebView2 {
             shared.borrow_mut().clearing += 1;
             let ended = shared.clone();
             let done = ClearBrowsingDataCompletedHandler::create(Box::new(move |_| {
-                note(&ended, |s| s.clearing -= 1);
+                // An order from before the engine went down may still end after it, when none is counted.
+                note(&ended, |s| s.clearing = s.clearing.saturating_sub(1));
                 Ok(())
             }));
             // SAFETY: a live profile on its own thread.
@@ -674,12 +678,14 @@ impl Engine for WebView2 {
 
     fn pause(&mut self, tab: TabId) {
         let from = self.origin(tab);
-        let Some((_, core)) = self.page(tab) else { return };
-        let Ok(core) = core.cast::<ICoreWebView2_3>() else { return };
+        let Some(Page { view: View::Ready(ready), .. }) = self.tabs.get(&tab) else { return };
+        let core = &ready.core;
+        let lent = Rc::downgrade(&ready.lent);
         let shared = self.shared.clone();
         let look = {
-            let core = core.clone();
             ExecuteScriptCompletedHandler::create(Box::new(move |status, answer| {
+                let Some(core) = lent.upgrade() else { return Ok(()) };
+                let core = core.cast::<ICoreWebView2_3>()?;
                 // Not knowing counts as edited, so nothing typed is ever thrown away on a guess.
                 let answer = status.ok().and_then(|()| serde_json::from_str::<(bool, i32, i32)>(&answer).ok());
                 let (edited, x, y) = answer.unwrap_or((true, 0, 0));
@@ -2035,6 +2041,7 @@ fn prepare(
         Ok(Ready {
             controller,
             composition,
+            lent: Rc::new(core.clone()),
             core,
             bound: Cell::new(0),
             bounds: Cell::new([0; 4]),
