@@ -3,7 +3,7 @@
 use auren_core::{
     Bookmark, Dwell, Home, InternalPage, Layout, Linger, Location, Material, Memory, Motion, Power, Preferences,
     Quality, SearchEngine, SearchProvider, Sense, SidebarMode, Startup, Tab, ThemePreference, Tracking, Visit,
-    display_url, site,
+    display_url,
 };
 use chrono::{DateTime, Local, NaiveDate};
 use rune::{Align, El, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row, spacer, text, text_input};
@@ -15,12 +15,11 @@ use crate::glyph::{Glyph, glyph, mark};
 use crate::keymap::{self, ACTIONS, Action};
 use crate::sidebar::tab_count;
 use crate::theme::{
-    BODY, CLOCK, CLOCK_LARGE, COLUMN_W, HEADING, INPUT, LABEL, MONOGRAM, PANEL_RADIUS, RADIUS, SMALL, STRONG, TITLE,
-    Theme,
+    BODY, CLOCK, CLOCK_LARGE, COLUMN_W, HEADING, INPUT, LABEL, PANEL_RADIUS, RADIUS, SMALL, STRONG, TITLE, Theme,
 };
 use crate::widgets::{button, field, glass, hairline, rim, row_button, runs, segmented, toggle};
-use crate::{Kept, Rest, Retitled, Shell, SiteIcon};
-use crate::{profiles, shield, worksets};
+use crate::{Kept, Rest, Retitled, Shell};
+use crate::{favourites, profiles, shield, worksets};
 
 /// History rows drawn at once. Older visits are still found by typing in the filter.
 const MOST_VISITS: usize = 150;
@@ -146,18 +145,9 @@ fn offers(s: &Shell, t: &Theme) -> Vec<El> {
     let library = &s.browser.library;
     let shortcuts = s.browser.prefs.shortcuts;
     let mut parts = Vec::new();
-    let favourites: Vec<El> = library
-        .bookmarks()
-        .iter()
-        .filter_map(|b| Some((b, Location::from_url(&b.url)?)))
-        .take(if shortcuts { FAVOURITES } else { 0 })
-        .enumerate()
-        .map(|(i, (b, location))| favourite(i, b, location, s.site_icon(&b.url), t))
-        .collect();
-    let some = !favourites.is_empty();
-    if some {
-        parts.push(row().key("favourites").w_full().justify_center().gap(12.0).mt(28.0).children(favourites));
-    }
+    let favourites = if shortcuts { favourites::tiles(s, t) } else { None };
+    let some = favourites.is_some();
+    parts.extend(favourites);
 
     let mut seen: Vec<&str> = library.bookmarks().iter().map(|b| b.url.as_str()).collect();
     let mut recent = Vec::new();
@@ -219,52 +209,8 @@ fn date() -> String {
     Local::now().format("%A, %-d %B").to_string()
 }
 
-/// Bookmarks a new tab shows as tiles, and recent pages under them.
-const FAVOURITES: usize = 5;
+/// Recent pages a new tab shows.
 const RECENT: usize = 4;
-
-/// A bookmark as a tile: its site's icon, or the first letter of its name in a colour that stays the
-/// site's own.
-fn favourite(i: usize, b: &Bookmark, location: Location, icon: Option<&SiteIcon>, t: &Theme) -> El {
-    let here = site(&b.url);
-    let name = here.strip_prefix("www.").unwrap_or(here);
-    let title = if b.title.is_empty() { name } else { &b.title };
-    let initial = title.chars().find(|c| c.is_alphanumeric()).unwrap_or('·').to_uppercase().to_string();
-    let hue = name.bytes().fold(0u8, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte));
-    let letter = el()
-        .size(52.0, 52.0)
-        .center()
-        .radius(15.0)
-        .fill(t.overlay)
-        .border_gradient(1.0, t.edge.0, t.edge.1)
-        .shadow(2.0, 8.0, t.shadow.alpha(0.2))
-        .child(match icon.filter(|icon| icon.shows_on(t.dark)) {
-            Some(SiteIcon { icon, pixels, .. }) => {
-                // A small one looks worse the more it is enlarged.
-                let side = if icon.width < 32 { 18.0 } else { 26.0 };
-                el().size(side, side).radius(side * 0.19).pixels_fit(pixels, SurfaceFit::Fit)
-            }
-            None => text(initial).font(MONOGRAM).color(t.workspace(hue)),
-        });
-    col()
-        .key(format!("favourite-{i}"))
-        .role("link")
-        .label(title.to_owned())
-        .focusable(true)
-        .press_on_return()
-        .w(104.0)
-        .items_center()
-        .gap(8.0)
-        .px(6.0)
-        .py(10.0)
-        .radius(14.0)
-        .hover(t.hover)
-        .press(t.press)
-        .on_middle_press(runs(Command::OpenInNewTab(location.clone())))
-        .on_press(runs(Command::Open(location)))
-        .child(letter)
-        .child(text(title.to_owned()).font(SMALL).color(t.text).align(Align::Center).w_full().truncate())
-}
 
 /// The icon of a page's site, or a sign for what the row is.
 pub fn site_mark(s: &Shell, url: &str, or: Glyph, t: &Theme) -> El {

@@ -4,6 +4,7 @@ mod carry;
 mod closing;
 mod command;
 mod engine;
+mod favourites;
 mod find;
 mod finder;
 mod glyph;
