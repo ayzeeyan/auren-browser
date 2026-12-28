@@ -23,6 +23,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GW_OWNER, GetWindow, IsWindowVisible};
 use windows::core::{BOOL, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Result};
 
+use crate::drags::Drag;
 use crate::drops;
 use crate::glass::{Scene, Shape, Sheet};
 use crate::guard::Guard;
@@ -134,6 +135,8 @@ struct Shared {
     window: Option<HWND>,
     /// The link that is dragged over Auren's own controls.
     link: Option<CarriedLink>,
+    /// What a page is dragging.
+    drag: Option<Drag>,
 }
 
 /// Which page something came from. A tab can have several one after the other, and late news of one that is
@@ -1016,7 +1019,11 @@ impl Engine for WebView2 {
             }
         }
         let window = shared.window;
+        let dragged = shared.drag.take_if(|drag| drag.is_over());
         drop(shared);
+        if let Some(drag) = dragged {
+            drag.finish();
+        }
         let told = self.shared.clone();
         let tell = move || Rc::new(move |link| note(&told, |s| s.link = link)) as drops::Tell;
         if window != self.drops && window.is_some_and(|window| drops::attach(window, tell())) {
@@ -1416,6 +1423,22 @@ fn connect_capture(core: &ICoreWebView2, tab: Origin, shared: &Rc<RefCell<Shared
         unsafe { core.add_ScreenCaptureStarting(&screen, &mut token)? };
     }
     Ok(())
+}
+
+/// Runs links dragged out of the page beside the window's thread, if the runtime is new enough to leave that to Auren.
+fn connect_drags(composition: &ICoreWebView2CompositionController, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+    let shared = shared.clone();
+    let mut token = 0;
+    let starting = DragStartingEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let waker = shared.borrow().waker.clone();
+        if let Ok(Some(drag)) = Drag::begin(&args, waker) {
+            shared.borrow_mut().drag = Some(drag);
+        }
+        Ok(())
+    }));
+    // SAFETY: a live view on its own thread, writing to a local.
+    unsafe { composition.cast::<ICoreWebView2CompositionController5>()?.add_DragStarting(&starting, &mut token) }
 }
 
 fn connect_full_screen(core: &ICoreWebView2, tab: Origin, shared: &Rc<RefCell<Shared>>) -> Result<()> {
@@ -1973,6 +1996,7 @@ fn prepare(
             &mut token,
         )?;
         connect_extras(&core, tab, here_now.clone(), shared);
+        connect_drags(&composition, shared).ok();
         Ok(Ready {
             controller,
             composition,

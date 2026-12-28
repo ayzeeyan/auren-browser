@@ -6,6 +6,7 @@
 #   size:W,H   click:X,Y   middle:X,Y   right:X,Y   hover:X,Y   wheel:X,Y,DELTA   type:TEXT   enter   esc
 #   drag:X1,Y1,X2,Y2   rdrag:X1,Y1,X2,Y2 (with the right button)
 #   hold:X1,Y1,X2,Y2 (a drag with the real button that is not let go)   carry:X,Y (takes it on)   letgo
+#   giveup (presses the real Esc while something is held)
 #   crash (ends the engine's main process, as a crash would)   crashpage (ends the processes of pages)
 #   film (records the window from here on, without pictures of the steps)   cut (ends it: artifacts\drive\NAME.mp4)
 #   close (asks the window to close, as its button does)
@@ -72,6 +73,7 @@ public static class Drive {
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Pt point);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint which);
     [DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, uint data, IntPtr extra);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint what, IntPtr extra);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
 
     /// The process's largest visible window.
@@ -123,6 +125,11 @@ public static class Drive {
         for (int i = 1; i <= 16; i++) {
             SetCursorPos(from.X + (point.X - from.X) * i / 16, from.Y + (point.Y - from.Y) * i / 16); Thread.Sleep(16);
         }
+    }
+    public static bool GiveUp(IntPtr main) {
+        if (!Held || GetForegroundWindow() != main) { return false; }
+        keybd_event(27, 1, 0, IntPtr.Zero); Thread.Sleep(80); keybd_event(27, 1, 2, IntPtr.Zero);
+        return true;
     }
     public static void LetGo() { if (Held) { mouse_event(4, 0, 0, 0, IntPtr.Zero); Held = false; } }
 
@@ -274,6 +281,7 @@ try {
             }
             'carry' { [Drive]::Carry($window, [int]$n[0], [int]$n[1]) }
             'letgo' { [Drive]::LetGo() }
+            'giveup' { if (-not [Drive]::GiveUp($window)) { Write-Warning 'Nothing is held, or Auren is not in front.' } }
             'wheel' { [Drive]::Wheel($window, [int]$n[0], [int]$n[1], [int]$n[2]) }
             'rdrag' { [Drive]::RightDrag($window, [int]$n[0], [int]$n[1], [int]$n[2], [int]$n[3]) }
             'type' { [Drive]::Type($window, $rest.Replace('_', ' ')) }

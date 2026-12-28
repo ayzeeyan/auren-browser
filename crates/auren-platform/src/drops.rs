@@ -143,7 +143,7 @@ fn within(target: &Target, point: POINT) -> POINT {
 
 /// The web address that is carried, if that is what it is. Nothing else is worth taking: a file or another scheme could
 /// start a program.
-fn address(carried: &IDataObject) -> Option<String> {
+pub fn address(carried: &IDataObject) -> Option<String> {
     const LONGEST: usize = 8192;
     let format = FORMATETC {
         cfFormat: CF_UNICODETEXT.0,
