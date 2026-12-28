@@ -106,6 +106,11 @@ impl Carry {
         }
     }
 
+    /// The same, but not for the tabs of a group that is carried by its name.
+    pub fn has_tab(&self, tab: &Tab) -> bool {
+        matches!(&self.cargo, Some(Cargo::Tabs(ids)) if ids.contains(&tab.id()))
+    }
+
     pub fn has_group(&self, id: GroupId) -> bool {
         self.cargo == Some(Cargo::Group(id))
     }

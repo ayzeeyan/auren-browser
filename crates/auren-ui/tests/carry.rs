@@ -190,7 +190,8 @@ fn held_at_the_edge_the_list_scrolls_and_the_line_with_it() {
     let (mut rt, t) = with_tabs(60);
     // The tools below the list make room for the shelf while something is carried.
     let foot = |rt: &Runtime<Shell>| rt.find("Settings").or(rt.find("carry-shelf"));
-    let shown = |rt: &Runtime<Shell>, id| rt.find(&tab(id)).unwrap().1 < foot(rt).unwrap().1 - 24.0;
+    // Rows far out of sight are not even built.
+    let shown = |rt: &Runtime<Shell>, id| rt.find(&tab(id)).is_some_and(|(_, y)| y < foot(rt).unwrap().1 - 24.0);
     let lowest = |rt: &Runtime<Shell>| t.iter().rposition(|id| shown(rt, *id)).unwrap();
     drive(&mut rt, Command::SelectTab(t[0]));
     rest(&mut rt);

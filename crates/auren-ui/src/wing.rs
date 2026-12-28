@@ -115,14 +115,11 @@ impl Wing {
         *self = if self.wing != Contact::None || (self.by_touch && heir.is_some()) { kept } else { Self::default() };
     }
 
-    /// Where in the list wings hang: one place for each line, whatever tab is on it. Icons slide when one is
-    /// closed, and a wing that slid along would leave the pointer over the page meanwhile.
-    pub fn seats(&self, tops: &[f32]) -> impl Iterator<Item = El> {
-        let spent = self.spent;
-        tops.iter().copied().enumerate().map(move |(i, top)| {
-            let top = spent.filter(|(at, _)| *at == i).map_or(top, |(_, top)| top);
-            el().key(seat(i)).absolute(0.0, top).w_full().h(ROW_H).inert()
-        })
+    /// Where in the list the wing of line `i` hangs, whatever tab is on it. Icons slide when one is closed, and a
+    /// wing that slid along would leave the pointer over the page meanwhile.
+    pub fn seat(&self, i: usize, top: f32) -> El {
+        let top = self.spent.filter(|(at, _)| *at == i).map_or(top, |(_, top)| top);
+        el().key(seat(i)).absolute(0.0, top).w_full().h(ROW_H).inert()
     }
 
     /// Folds it away once nothing holds it. Returns whether it did, and when to look again.

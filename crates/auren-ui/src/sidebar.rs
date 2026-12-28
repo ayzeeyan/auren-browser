@@ -4,10 +4,11 @@ use auren_core::{
     Cargo, Group, InternalPage, Load, Motion, Preferences, Reveal, Row, SidebarMode, Tab, TabId, Workspace,
 };
 use rune::{
-    Color, Cursor, Drag, El, Key, KeyEvent, Mods, Phase, PointerPress, ScrollSpec, Side, Spring, SurfaceFit, TextEdit,
-    Transition, Tx, col, el, row, spacer, text,
+    Color, Cursor, Drag, El, Key, KeyEvent, Mods, Phase, PointerPress, ScrollPos, ScrollSpec, Side, Spring, SurfaceFit,
+    TextEdit, Transition, Tx, col, el, row, spacer, text,
 };
 
+use crate::closing::Line;
 use crate::command::Command;
 use crate::finder::location_glyph;
 use crate::glyph::{Glyph, glyph, mark};
@@ -17,7 +18,7 @@ use crate::theme::{
     STRONG, TAB, TAB_ON, TILE_GAP, TILE_H, TILES, TOOLBAR_H, Theme, WORDMARK,
 };
 use crate::widgets::{field, glass, hairline, icon_button, panel, row_button, runs, sheen};
-use crate::{Named, SELECT, Shell, carry, closing, toolbar, wing};
+use crate::{Named, SELECT, Shell, carry, closing, sight, toolbar, wing};
 
 pub fn width(prefs: &Preferences) -> f32 {
     match prefs.sidebar() {
@@ -167,6 +168,12 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         .transition(Transition::offset(18.0, 0.0).combined(Transition::opacity()));
     let rows = s.carry.rows(workspace);
     let tops = tops(s, &rows);
+    let (list, places) = (workspace.id(), tops.clone());
+    tabs = tabs.on_scroll_offset_state(move |s: &mut Shell, at: ScrollPos, tx: &mut Tx| {
+        if !s.sight.follow(list, &at, &places) {
+            tx.live_only();
+        }
+    });
     // Each group lies on a pane of its own, tinted with its colour.
     for (start, row) in rows.iter().enumerate() {
         let Row::Group(group) = row else { continue };
@@ -195,16 +202,32 @@ pub fn view(s: &Shell, t: &Theme) -> El {
         let track = col().key("selection-track").absolute(0.0, 0.0).w_full().px(inset);
         tabs = tabs.child(track.child(above).child(slab));
     }
-    tabs = tabs.children((!open).then(|| s.wing.seats(&tops)).into_iter().flatten());
-    for (i, row) in rows.iter().enumerate() {
+    let (built, rest) = sight::rows(s, &rows, &tops);
+    // One below them all as well, for when the last line has been closed.
+    let seats = built.iter().map(|(i, ..)| *i).chain([rows.len()]).map(|i| s.wing.seat(i, tops[i]));
+    tabs = tabs.children((!open).then_some(seats).into_iter().flatten());
+    let room = |height: f32| (height > 0.0).then(|| el().w_full().h(height).shrink_by(0.0));
+    for (i, row, above) in built {
+        tabs = tabs.children(room(above));
         let below = tops[i + 1] - tops[i] - ROW_H - ROW_GAP;
         let line = match row {
             Row::Group(group) => group_row(s, group, workspace, open, t),
             Row::Tab(tab) => tab_row(tab, s, open, t),
         };
         let line = if i == 0 && tops[0] > 0.0 { line.mt(tops[0]) } else { line };
-        tabs = tabs.child(if below > 0.0 { line.mb(below) } else { line });
+        let line = if below > 0.0 { line.mb(below) } else { line };
+        let what = Line::of(&row);
+        tabs = tabs.child(line.position_in_set(i + 1, rows.len()).on_focus_within_change(
+            move |s: &mut Shell, on, _: &mut Tx| {
+                if on {
+                    s.sight.focus = Some(what);
+                } else if s.sight.focus == Some(what) {
+                    s.sight.focus = None;
+                }
+            },
+        ));
     }
+    tabs = tabs.children(room(rest));
     // Nothing above the list moves while another workspace is looked at, or the pointer would be over something else.
     let room = tile_room(b.workspace(), open);
     let pins = tiles(s, workspace, open, t).filter(|_| room > 0.0);

@@ -15,6 +15,7 @@ mod peek;
 mod profiles;
 mod shield;
 mod sidebar;
+mod sight;
 mod stage;
 mod theme;
 mod toolbar;
@@ -250,6 +251,7 @@ pub struct Shell {
     /// A favourite on its way to another place among them.
     sorting: Option<favourites::Sorting>,
     closing: closing::Closing,
+    sight: sight::Sight,
     clock: String,
     clock_due: f64,
     engine: Option<Box<dyn Engine>>,
